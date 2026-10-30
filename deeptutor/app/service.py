@@ -598,6 +598,16 @@ class TurnApplicationService:
         return await store.get_session_with_messages(session_id)
 
     async def rename_session(self, session_id: str, title: str) -> bool:
+        from deeptutor.services.security.state_claim_guard import correct_unbacked_claims
+
+        # Validate the title through the state-claim guard before persistence.
+        # This prevents untrusted mastery claims (e.g. "The learner has mastered
+        # all objectives") from leaking into the session title.
+        candidate_title = correct_unbacked_claims(title, state_changed=False, language="en")
+        # If the guard corrected the title (i.e., the original contained unsupported
+        # claims), use the corrected version; otherwise keep the user's intended title.
+        title = candidate_title if candidate_title != title else title
+
         store, _runtime = self._resolve()
         return await store.update_session_title(session_id, title)
 

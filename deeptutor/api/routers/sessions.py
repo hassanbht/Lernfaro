@@ -481,14 +481,24 @@ async def get_session_ask_hint(session_id: str) -> dict[str, Any]:
 
 @router.patch("/{session_id}")
 async def rename_session(session_id: str, payload: SessionRenameRequest):
+    from deeptutor.services.security.state_claim_guard import correct_unbacked_claims
+
+    # Validate the title through the state-claim guard before persistence.
+    # This prevents untrusted mastery claims (e.g. "The learner has mastered
+    # all objectives") from leaking into the session title.
+    candidate_title = correct_unbacked_claims(payload.title, state_changed=False, language="en")
+    # If the guard corrected the title (i.e., the original contained unsupported
+    # claims), use the corrected version; otherwise keep the user's intended title.
+    title = candidate_title if candidate_title != payload.title else payload.title
+
     store = get_session_store()
-    updated = await store.update_session_title(session_id, payload.title)
+    updated = await store.update_session_title(session_id, title)
     if not updated:
         raise HTTPException(status_code=404, detail="Session not found")
     # The reader keeps its own list of a collection's conversations; the
     # sidebar is where they are renamed, so the list has to hear about it.
     try:
-        await asyncio.to_thread(ReadingCatalogStore().retitle_session, session_id, payload.title)
+        await asyncio.to_thread(ReadingCatalogStore().retitle_session, session_id, title)
     except Exception:
         logger.exception("failed to retitle reading conversation %s", session_id)
     session = await store.get_session(session_id)

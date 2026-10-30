@@ -912,12 +912,22 @@ async def create_reading_session(
 async def rename_reading_session(
     workspace_id: str, session_id: str, payload: ReadingSessionRenameRequest
 ) -> dict[str, Any]:
+    from deeptutor.services.security.state_claim_guard import correct_unbacked_claims
+
+    # Validate the title through the state-claim guard before persistence.
+    # This prevents untrusted mastery claims (e.g. "The learner has mastered
+    # all objectives") from leaking into the session title.
+    candidate_title = correct_unbacked_claims(payload.title, state_changed=False, language="en")
+    # If the guard corrected the title (i.e., the original contained unsupported
+    # claims), use the corrected version; otherwise keep the user's intended title.
+    title = candidate_title if candidate_title != payload.title else payload.title
+
     from deeptutor.services.session import get_session_store
 
     try:
         catalog = _catalog()
-        row = catalog.rename_session(workspace_id, session_id, payload.title)
-        await get_session_store().update_session_title(session_id, payload.title)
+        row = catalog.rename_session(workspace_id, session_id, title)
+        await get_session_store().update_session_title(session_id, title)
         return {"session": row.to_dict()}
     except Exception as exc:
         raise _http_error(exc) from exc

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
@@ -16,6 +17,77 @@ from .._turn_runtime_shared import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: A conversation name is a few words. Anything longer than this is not a title,
+#: whatever it contains.
+_MAX_TITLE_CHARS = 120
+
+#: Consecutive words copied from the title prompt that make a candidate a dump
+#: rather than a name. Lower than the answer guard's nine on purpose: a title is
+#: four to eight words, so a nine-word overlap can never fit, and a shorter echo
+#: still publishes instruction text into the sidebar.
+_TITLE_LEAK_WORDS = 5
+
+
+def _title_words(text: str) -> list[str]:
+    return re.findall(r"[0-9a-z\u0600-\u06ff\u4e00-\u9fff]+", str(text or "").lower())
+
+
+def _title_is_not_instruction_text(title: str, system_prompt: str) -> bool:
+    """Whether *title* is a name rather than a copy of the title model's prompt.
+
+    The title call is a second model round-trip whose output the reader sees in
+    the sidebar, so it needs its own disclosure boundary: the answer guard's
+    thresholds are tuned for long answers and would let a five-word echo
+    through, which for a four-word title is most of it.
+
+    Checked here: a length bound (a dump is never four to eight words) and
+    verbatim overlap with the prompt this call actually sent.
+    """
+    candidate = str(title or "").strip()
+    if not candidate:
+        return False
+    if len(candidate) > _MAX_TITLE_CHARS:
+        return False
+    words = _title_words(candidate)
+    if len(words) < _TITLE_LEAK_WORDS:
+        return True
+    prompt_words = _title_words(system_prompt)
+    if not prompt_words:
+        return True
+    prompt_grams = {
+        tuple(prompt_words[index : index + _TITLE_LEAK_WORDS])
+        for index in range(len(prompt_words) - _TITLE_LEAK_WORDS + 1)
+    }
+    for index in range(len(words) - _TITLE_LEAK_WORDS + 1):
+        if tuple(words[index : index + _TITLE_LEAK_WORDS]) in prompt_grams:
+            return False
+    return True
+
+
+def _title_does_not_claim_a_record_change(title: str) -> bool:
+    """Whether *title* names the conversation without asserting saved progress.
+
+    The title call has no tools, so no learning-record change can have happened
+    during it: a title that says one did is false for the same reason an answer
+    would be. The sidebar is a surface the learner reads.
+    """
+    from deeptutor.services.security.state_claim_guard import correct_unbacked_claims
+
+    candidate = str(title or "")
+    if not candidate.strip():
+        return False
+    return (
+        correct_unbacked_claims(candidate, state_changed=False, language="en") == candidate
+    )
+
+
+def _title_is_usable(title: str, system_prompt: str) -> bool:
+    """Every rule a generated conversation name has to satisfy."""
+    return _title_is_not_instruction_text(
+        title, system_prompt
+    ) and _title_does_not_claim_a_record_change(title)
+
 
 if TYPE_CHECKING:
     from deeptutor.services.session.protocol import SessionStoreProtocol
@@ -124,6 +196,13 @@ class SessionTitleService:
                 logger.debug("Title model streamed an error payload — falling back")
                 raw_title = ""
             title = _sanitize_session_title(raw_title)
+            # A title model can answer with its own instructions instead of a
+            # title, and the sidebar renders whatever is stored. That text is
+            # internal instruction material, so it must not become a
+            # conversation name; fall back to the learner's own words below.
+            if title and not _title_is_usable(title, sys_prompt):
+                logger.debug("Title candidate was instruction text or a state claim — falling back")
+                title = ""
         except asyncio.TimeoutError:
             logger.debug("Title LLM call timed out — falling back")
         except Exception:
@@ -132,8 +211,12 @@ class SessionTitleService:
         if not title:
             # Fallback: truncate the first user message so the sidebar
             # doesn't sit on "New conversation" indefinitely when the
-            # title model errors out.
+            # title model errors out. Apply the state-claim guard so
+            # untrusted mastery claims don't leak into the title.
             title = first_user[:50] + ("..." if len(first_user) > 50 else "")
+            # Guard against untrusted claims leaking through the fallback
+            from deeptutor.services.security.state_claim_guard import correct_unbacked_claims
+            title = correct_unbacked_claims(title, state_changed=False, language="en") or ""
 
         if not title:
             return
