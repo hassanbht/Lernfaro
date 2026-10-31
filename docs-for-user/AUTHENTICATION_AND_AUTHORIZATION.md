@@ -224,7 +224,7 @@ There is **no user-to-user sharing** of reading materials or knowledge bases.
 | Attachments on a shared root | `GET /files/attachments/{sid}/{aid}/{file}` | session id was the only boundary | session must exist in the caller's own session DB when `chat_attachment_dir` is set | `test_attachment_authorization.py` |
 | WebSocket messages | `unified_ws`, `partners`, `partner_groups` | identity checked at handshake only | account re-checked before each message; closed with 4001 | `test_ws_account_authorization.py` |
 | PocketBase token validation | `validate_pb_token` | any error → "invalid" | rejected token → invalid; outage → unavailable (503) | `test_account_revalidation.py` |
-| Course resources (Phase 4.4.1) | `/api/courses/resource-candidates`, `POST /api/courses/{id}/resources`, course state | learner could list/attach unassigned or out-of-surface resources | policy-filtered index; attach resolves through it (403 otherwise) | `test_course_authorization.py` |
+| Course resources (Phase 4.4.1; feature removed upstream in v1.7.0) | `/api/courses/resource-candidates`, `POST /api/courses/{id}/resources`, course state | learner could list/attach unassigned or out-of-surface resources | policy-filtered index; attach resolves through it (403 otherwise) | `test_course_authorization.py` |
 | MarginNote 4 session routes (Phase 4.4.1) | `/api/marginnote4/{pair,devices,status}` | `require_auth` only (a learner reached them) | `require_learning_surface` | `test_marginnote_device_binding.py` |
 | API docs / schema (Phase 4.4.1) | `/docs`, `/redoc`, `/openapi.json` | public | not mounted in production | `test_api_docs_policy.py` |
 
@@ -443,7 +443,12 @@ No Phase 4.4 regression was found in this re-check, so no production change was 
 repository is still **not** claimed to be green: the failures above are baseline failures (Windows paths and
 modes, missing optional SDKs, a pip install in the plugin test) that were left alone.
 
-### 10.4 `/api/courses` authorization contract
+### 10.4 `/api/courses` authorization contract (removed upstream)
+
+> **Removed in the HKUDS v1.7.0 integration (2026-10-31).** Upstream deleted the Courses API,
+> pages and the `course_study` capability (HKUDS `28c11e2a`), so the hardening below and
+> `test_course_authorization.py` went with them. Kept here as a record of the contract
+> that applied while the feature existed. See `UPSTREAM_SYNC.md`.
 
 Courses are stored in the caller's own workspace, so another account (including an administrator) can
 neither list nor open a course by id (404) — verified with two real accounts and an admin. The open gap was

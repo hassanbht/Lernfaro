@@ -21,7 +21,11 @@ data/
 /artifacts/
 /.github/tdd/
 /site/
-.claude
+# Local agent state stays out of the repository, except this product's shared
+# agent skills (see docs-for-user/UPSTREAM_SYNC.md).
+/.claude/*
+!/.claude/skills/
+/*/**/.claude/
 .agents/
 .workbuddy/
 

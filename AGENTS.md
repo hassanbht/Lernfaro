@@ -1,5 +1,11 @@
 # DeepTutor — Agent-Native Architecture
 
+> **This checkout is the SmartTutor product, a private customization of
+> HKUDS/DeepTutor.** Before substantial work, follow the
+> `deeptutor-upstream-maintainer` skill (`.claude/skills/deeptutor-upstream-maintainer/SKILL.md`;
+> full procedure and product invariants in `docs-for-user/UPSTREAM_SYNC.md`).
+> `upstream` is fetch-only: publish only to `origin`, never force-push.
+
 ## Overview
 
 DeepTutor is an **agent-native** intelligent learning companion organized
