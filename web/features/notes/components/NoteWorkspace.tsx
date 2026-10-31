@@ -21,6 +21,7 @@ import {
 import { exportCoWriterDocx } from '@/lib/co-writer-api'
 import { notifyCoWriterChanged } from '@/lib/co-writer-events'
 import { browserStorage } from '@/shared/storage'
+import { draftQuestionsHref, stashDraftFocus } from '@/lib/question-draft-handoff'
 import { useAuthStatus } from '@/hooks/useAuthStatus'
 import { researchOutline } from '../model/research'
 import type { NoteAsk, NoteEditorHandle } from './NoteEditor'
@@ -682,6 +683,14 @@ export default function NoteWorkspace({
                   if (version.current !== savedVersion.current) void flush().catch(() => {})
                 }}
                 onAI={ask}
+                onDraftQuestions={
+                  embedded
+                    ? undefined
+                    : ({ blockId, quote }) => {
+                        stashDraftFocus(docId, blockId, quote ?? '')
+                        router.push(draftQuestionsHref(docId, blockId))
+                      }
+                }
                 threads={threads.threads}
                 activeThread={threads.open}
                 threadsInteractive={!embedded}

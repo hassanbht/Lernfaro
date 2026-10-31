@@ -3,14 +3,16 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, Check, Info, RefreshCw, X } from "lucide-react";
+import { ArrowRight, Check, Info, RefreshCw, Sparkles, X } from "lucide-react";
 
 import { LearningShell } from "@/components/learning/LearningShell";
 import { PracticeAuthor } from "@/components/learning/PracticeAuthor";
+import { QuestionDrafts, type NotebookDraftSource } from "@/components/learning/QuestionDrafts";
 import { Button } from "@/components/ui/Button";
 import { normalizeLanguage } from "@/i18n/languages";
 import { apiUrl } from "@/lib/api";
 import { formatDate, type Language } from "@/lib/datetime";
+import { clearDraftFocus, readDraftFocus } from "@/lib/question-draft-handoff";
 import {
   PracticeError,
   fetchPracticeOverview,
@@ -95,6 +97,24 @@ export function AdaptivePractice() {
   const [saved, setSaved] = useState<{ target: PracticeTarget; item: PracticeItemSummary } | null>(
     null,
   );
+  const [drafting, setDrafting] = useState<{
+    target: { path_id: string; objective_id: string } | null;
+    notebook: NotebookDraftSource | null;
+  } | null>(null);
+
+  // The Notebook's "Create practice questions" action links here with the
+  // selected block; the server resolves its source, so these are only hints.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("draft") !== "notebook") return;
+    const doc = params.get("doc") ?? "";
+    const block = params.get("block") ?? "";
+    if (!doc || !block) return;
+    setDrafting({
+      target: null,
+      notebook: { doc_id: doc, block_id: block, focus: readDraftFocus(doc, block) },
+    });
+  }, []);
 
   const describe = useCallback(
     (reason: unknown): string => {
@@ -168,6 +188,8 @@ export function AdaptivePractice() {
     setSelected("");
     setAuthoring(null);
     setSaved(null);
+    setDrafting(null);
+    clearDraftFocus();
     void load();
   }, [load]);
 
@@ -215,7 +237,30 @@ export function AdaptivePractice() {
         </div>
       )}
 
-      {authoring ? (
+      {drafting ? (
+        <QuestionDrafts
+          initialTarget={drafting.target}
+          notebookSource={drafting.notebook}
+          onClose={leave}
+          onWriteManually={(target) => {
+            const known = [...(overview?.authorable ?? []), ...(overview?.due ?? [])].find(
+              (row) => row.path_id === target.path_id && row.objective_id === target.objective_id,
+            );
+            setDrafting(null);
+            setAuthoring(
+              known ?? {
+                ...target,
+                path_name: "",
+                objective_name: "",
+                kind: "authorable",
+                due_at: null,
+                practicable: false,
+                availability: "needs_question",
+              },
+            );
+          }}
+        />
+      ) : authoring ? (
         <PracticeAuthor
           target={authoring}
           onCancel={() => setAuthoring(null)}
@@ -295,6 +340,12 @@ export function AdaptivePractice() {
           locale={locale}
           onStart={() => void begin()}
           onAuthor={setAuthoring}
+          onDraft={(target) =>
+            setDrafting({
+              target: target ? { path_id: target.path_id, objective_id: target.objective_id } : null,
+              notebook: null,
+            })
+          }
         />
       ) : null}
     </LearningShell>
@@ -308,6 +359,7 @@ function OverviewView({
   locale,
   onStart,
   onAuthor,
+  onDraft,
 }: {
   overview: PracticeOverview;
   emptyReason: EmptyReason | null;
@@ -315,6 +367,7 @@ function OverviewView({
   locale: Language;
   onStart: () => void;
   onAuthor: (target: PracticeTarget) => void;
+  onDraft: (target: PracticeTarget | null) => void;
 }) {
   const { t } = useTranslation();
   const mode = entryMode(overview);
@@ -367,6 +420,10 @@ function OverviewView({
               <ArrowRight size={14} className="ms-1.5 rtl:rotate-180" aria-hidden="true" />
             </Button>
           )}
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDraft(null)}>
+            <Sparkles size={14} className="me-1.5" aria-hidden="true" />
+            {t("Draft questions from a source")}
+          </Button>
           <Link
             href="/learning/mastery"
             className="ms-auto text-sm text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
@@ -447,15 +504,20 @@ function OverviewView({
                     {item.path_name} · {t(availabilityKey(item.availability))}
                   </span>
                   {canAuthorFor(item) && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      className="ms-auto"
-                      disabled={busy}
-                      onClick={() => onAuthor(item)}
-                    >
-                      {t("Add a practice question")}
-                    </Button>
+                    <span className="ms-auto flex flex-wrap gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => onAuthor(item)}
+                      >
+                        {t("Add a practice question")}
+                      </Button>
+                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDraft(item)}>
+                        <Sparkles size={14} className="me-1.5" aria-hidden="true" />
+                        {t("Draft with AI")}
+                      </Button>
+                    </span>
                   )}
                 </li>
               ))}

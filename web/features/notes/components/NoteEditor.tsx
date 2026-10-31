@@ -41,6 +41,7 @@ import {
   Underline,
   Strikethrough,
   Code,
+  ListChecks,
   Sparkles,
   GripVertical,
   ArrowUp,
@@ -711,6 +712,7 @@ export default function NoteEditor({
   onOpenThread,
   onDeleteThread,
   onFocusBlock,
+  onDraftQuestions,
 }: {
   page: NotePage
   suggestions: NoteSuggestion[]
@@ -722,6 +724,8 @@ export default function NoteEditor({
   onChange: (blocks: NoteBlock[]) => void
   onReady: (handle: NoteEditorHandle) => void
   onAI: (ask: NoteAsk) => void
+  /** Draft practice questions from the selected passage (reviewed in Adaptive Practice). */
+  onDraftQuestions?: (ask: { blockId: string; quote?: string }) => void
   threads: NoteThreadView[]
   activeThread: { sessionId: string | null; blockId: string } | null
   threadsInteractive: boolean
@@ -780,10 +784,10 @@ export default function NoteEditor({
   const uploadAnchor = useRef<string | null>(null)
   const uploadRetry = useRef<string | null>(null)
   const initialized = useRef(false)
-  const latest = useRef({ onChange, onReady, onAI, onFocusBlock })
+  const latest = useRef({ onChange, onReady, onAI, onFocusBlock, onDraftQuestions })
   useLayoutEffect(() => {
-    latest.current = { onChange, onReady, onAI, onFocusBlock }
-  }, [onChange, onReady, onAI, onFocusBlock])
+    latest.current = { onChange, onReady, onAI, onFocusBlock, onDraftQuestions }
+  }, [onChange, onReady, onAI, onFocusBlock, onDraftQuestions])
   const editor = useCreateBlockNote(
     {
       schema,
@@ -1359,6 +1363,22 @@ export default function NoteEditor({
               <Sparkles size={14} />
               {t('Ask about the selection…')}
             </button>
+            {latest.current.onDraftQuestions && (
+              <button
+                role="menuitem"
+                onMouseDown={keep}
+                onClick={() => {
+                  setPanel(null)
+                  latest.current.onDraftQuestions?.({
+                    blockId: editor.getTextCursorPosition().block.id,
+                    quote: editor.getSelectedText().trim() || undefined,
+                  })
+                }}
+              >
+                <ListChecks size={14} />
+                {t('Create practice questions')}
+              </button>
+            )}
           </div>
         )}
         {panel === 'color' && (

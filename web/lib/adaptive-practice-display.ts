@@ -177,6 +177,7 @@ export function canAuthorFor(target: Pick<PracticeTarget, "availability">): bool
 
 export const ORIGIN_KEYS: Record<PracticeSession["origin"], string> = {
   learner_authored: "Written by you. Not independently verified.",
+  learner_approved_ai_draft: "AI-drafted, reviewed and approved by you. Not independently verified.",
   mastery_path: "From your study session with the tutor.",
 };
 

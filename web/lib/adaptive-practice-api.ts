@@ -117,8 +117,8 @@ export interface PracticeSession {
   status: "awaiting_answer" | "graded";
   question: PracticeQuestionCard;
   grounding: PracticeGrounding;
-  /** A learner-authored question is never presented as verified. */
-  origin: "learner_authored" | "mastery_path";
+  /** A learner-authored (or learner-approved AI draft) question is never presented as verified. */
+  origin: "learner_authored" | "learner_approved_ai_draft" | "mastery_path";
   citation: PracticeCitation | null;
   hints: PracticeHints;
   // Present when the session was just planned, absent when it is resumed.
@@ -266,7 +266,7 @@ export interface PracticeItemSummary {
   option_count: number;
   hint_count: number;
   difficulty: string;
-  origin: "learner_authored";
+  origin: "learner_authored" | "learner_approved_ai_draft";
   status: "published" | "retired";
   citation: PracticeCitation | null;
   created_at: number;
@@ -292,4 +292,166 @@ export async function retirePracticeItem(pathId: string, itemId: string): Promis
     `/items/${encodeURIComponent(pathId)}/${encodeURIComponent(itemId)}`,
     { method: "DELETE" },
   );
+}
+
+// --------------------------------------------------------------------------
+// AI question drafts: generated on request, reviewed and approved by the learner
+// --------------------------------------------------------------------------
+
+export interface DraftingStatus {
+  enabled: boolean;
+  /** Why drafting is off (e.g. `provider_not_approved`); empty when enabled. */
+  reason: string;
+  provider: string;
+  model: string;
+  languages: string[];
+  /** True for the deterministic test generator: drafts prove the flow, not quality. */
+  test_provider: boolean;
+  max_questions: number;
+  max_pages: number;
+}
+
+export interface DraftObjective {
+  path_id: string;
+  path_name: string;
+  objective_id: string;
+  objective_name: string;
+}
+
+export type DraftSourceInput =
+  | { kind: "pdf_pages"; kb_ref: string; document_key: string; pages: number[]; focus?: string }
+  | { kind: "notebook_block"; doc_id: string; block_id: string; focus?: string };
+
+export interface DraftEvidence extends PracticeCitation {
+  /** The exact excerpt the server found on the cited page. */
+  quote: string;
+}
+
+export type DraftStatus = "needs_review" | "approved" | "rejected" | "stale_source";
+
+export interface QuestionDraft {
+  draft_id: string;
+  batch_id: string;
+  objective_id: string;
+  language: string;
+  prompt: string;
+  options: { text: string; correct: boolean }[];
+  explanation: string;
+  hints: string[];
+  difficulty: string;
+  evidence: DraftEvidence[];
+  source: {
+    kind: string;
+    document: string;
+    pages: number[];
+    notebook: { doc_id?: string; block_id?: string };
+  };
+  status: DraftStatus;
+  source_status: "" | "available" | "changed" | "unavailable";
+  edited: boolean;
+  approved_item_id: string;
+  revision: number;
+  generation: {
+    provider_id: string;
+    model_id: string;
+    test_provider: boolean;
+    prompt_version: string;
+    schema_version: string;
+    generated_at: number;
+  };
+  created_at: number;
+  updated_at: number;
+}
+
+export interface DraftBatch {
+  batch_id: string;
+  status: "completed" | "generation_failed";
+  error_code: string;
+  draft_ids: string[];
+  generation: {
+    validation?: {
+      proposed: number;
+      accepted: number;
+      rejected: { index: number; code: string }[];
+    };
+  };
+}
+
+export interface GenerateDraftsInput {
+  path_id: string;
+  objective_id: string;
+  language: string;
+  count: number;
+  /** Client-generated; resending the same id returns the same drafts. */
+  request_id: string;
+  source: DraftSourceInput;
+}
+
+export interface DraftUpdateInput {
+  revision: number;
+  objective_id: string;
+  prompt: string;
+  options: { text: string; correct: boolean }[];
+  explanation: string;
+  hints: string[];
+  difficulty: string | null;
+  evidence: { page: number; quote: string }[];
+}
+
+export function fetchDraftingStatus(): Promise<DraftingStatus> {
+  return request<DraftingStatus>("/drafting/status");
+}
+
+export async function fetchDraftObjectives(): Promise<DraftObjective[]> {
+  return (await request<{ objectives: DraftObjective[] }>("/drafting/objectives")).objectives;
+}
+
+export function generateDrafts(
+  input: GenerateDraftsInput,
+  signal?: AbortSignal,
+): Promise<{ batch: DraftBatch; drafts: QuestionDraft[]; replayed: boolean }> {
+  return request("/drafts/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    signal,
+  });
+}
+
+export async function listDrafts(pathId: string): Promise<QuestionDraft[]> {
+  const query = new URLSearchParams({ path_id: pathId });
+  return (await request<{ drafts: QuestionDraft[] }>(`/drafts?${query.toString()}`)).drafts;
+}
+
+function draftUrl(pathId: string, draftId: string): string {
+  return `/drafts/${encodeURIComponent(pathId)}/${encodeURIComponent(draftId)}`;
+}
+
+export async function updateDraft(
+  pathId: string,
+  draftId: string,
+  input: DraftUpdateInput,
+): Promise<QuestionDraft> {
+  const data = await request<{ draft: QuestionDraft }>(draftUrl(pathId, draftId), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return data.draft;
+}
+
+export function approveDraft(
+  pathId: string,
+  draftId: string,
+  revision: number,
+): Promise<{ draft: QuestionDraft; item_id: string }> {
+  return post(`${draftUrl(pathId, draftId)}/approve`, { revision });
+}
+
+export async function rejectDraft(pathId: string, draftId: string): Promise<QuestionDraft> {
+  return (await post<{ draft: QuestionDraft }>(`${draftUrl(pathId, draftId)}/reject`, {})).draft;
+}
+
+export async function deleteDraft(pathId: string, draftId: string): Promise<void> {
+  await request<{ status: string }>(draftUrl(pathId, draftId), { method: "DELETE" });
 }
