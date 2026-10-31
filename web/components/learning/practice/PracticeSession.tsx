@@ -3,6 +3,7 @@
 import Markdown from '@/components/common/MarkdownRenderer'
 import { practiceMarkdown } from '@/lib/practice-content'
 import { randomUuid } from '@/lib/random-uuid'
+import { getLocale, type Language } from '@/lib/datetime'
 import { WorkspaceLabel } from '../LibraryWorkspace'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -40,7 +41,8 @@ export function PracticeSession({
   )
   const [total] = useState(queue.length)
   const [skipped, setSkipped] = useState(0)
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = getLocale(i18n.language as Language)
   const [index, setIndex] = useState(0)
   const [saved, setSaved] = useState(0)
   const [saving, setSaving] = useState(false)
@@ -85,7 +87,7 @@ export function PracticeSession({
           )}
           {nextDue && (
             <p className="mt-2 text-xs text-muted-foreground">
-              {t('Next review: {{date}}', { date: new Date(nextDue * 1000).toLocaleDateString() })}
+              {t('Next review: {{date}}', { date: new Date(nextDue * 1000).toLocaleDateString(locale) })}
             </p>
           )}
           <button
@@ -414,7 +416,7 @@ function PracticeTurn({
                           (!!submission.current && submission.current.rating !== rating.value)
                         }
                         onClick={() => void rate(rating.value)}
-                        className="rounded-xl border border-border p-3 text-left transition hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-35"
+                        className="rounded-xl border border-border p-3 text-start transition hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-35"
                       >
                         <span className="block text-sm font-semibold">{t(rating.label)}</span>
                         <span className="mt-1 block text-xs text-muted-foreground">

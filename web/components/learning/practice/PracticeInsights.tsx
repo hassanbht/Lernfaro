@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { BarChart3, ChartNoAxesCombined, RefreshCw } from "lucide-react";
 import { practiceRoute } from "@/lib/learning-routes";
+import { getLocale, type Language } from "@/lib/datetime";
 import Tooltip from "@/shared/ui/Tooltip";
 import {
   getPracticeAnalytics,
@@ -25,12 +26,16 @@ const SOURCES: Record<string, string> = {
   partner_chat: "Partner Chat",
   import: "Imported",
 };
-const number = (value: number) => value.toLocaleString();
-const dateLabel = (date: string) =>
-  new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+// Both helpers take the active locale instead of `undefined`: the browser
+// default is not the app language, so a Persian reader would otherwise see
+// Gregorian, English-formatted dates next to Persian labels.
+const number = (value: number, locale: string) => value.toLocaleString(locale);
+const dateLabel = (date: string, locale: string) =>
+  new Date(`${date}T12:00:00`).toLocaleDateString(locale, { month: "short", day: "numeric" });
 
 export function PracticeInsights({ courseId, revision, workspaceId }: { courseId: string; revision: number; workspaceId?: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = getLocale(i18n.language as Language);
   const search = useSearchParams();
   const router = useRouter();
   const days = [7, 30, 90].includes(Number(search.get("stats_days")))
@@ -94,7 +99,7 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
           <h2 className="text-sm font-semibold">{t("Practice activity")}</h2>
           <p className="mt-1 text-xs text-muted-foreground">
             {data
-              ? `${dateLabel(data.start_date)} – ${dateLabel(data.end_date)}`
+              ? `${dateLabel(data.start_date, locale)} – ${dateLabel(data.end_date, locale)}`
               : t("Daily activity and sources")}
           </p>
         </div>
@@ -139,7 +144,7 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
             type="button"
             aria-pressed={metric.key === item.key}
             onClick={() => setView("stats_metric", item.key)}
-            className={`relative min-w-0 px-2 pb-4 pt-2 text-left sm:px-3 ${metric.key === item.key ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+            className={`relative min-w-0 px-2 pb-4 pt-2 text-start sm:px-3 ${metric.key === item.key ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
           >
             <span className="flex items-center gap-1.5 text-[11px] sm:text-xs">
               <span
@@ -149,7 +154,7 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
               {t(item.label)}
             </span>
             <span className="mt-2 block text-2xl font-semibold tabular-nums tracking-tight">
-              {data ? number(data.totals[item.key]) : "—"}
+              {data ? number(data.totals[item.key], locale) : "—"}
             </span>
             {metric.key === item.key && (
               <span
@@ -192,7 +197,7 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
               style={style}
             />
           </div>
-          <div className="border-t border-border px-5 py-4 lg:border-l lg:border-t-0">
+          <div className="border-t border-border px-5 py-4 lg:border-s lg:border-t-0">
             <div className="mb-4 flex items-center justify-between gap-2 text-xs">
               <h3 className="font-medium">{t("Sources in this period")}</h3>
               <span className="text-muted-foreground">{t(metric.label)}</span>
@@ -204,7 +209,7 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
                     <div className="mb-1.5 flex items-center justify-between gap-3 text-xs">
                       <span>{t(SOURCES[source.source] || "Other")}</span>
                       <span className="whitespace-nowrap tabular-nums">
-                        {number(source[metric.key])}
+                        {number(source[metric.key], locale)}
                         <span className="ml-2 text-muted-foreground">
                           {Math.round((source[metric.key] / total) * 100)}%
                         </span>
@@ -248,11 +253,11 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
               {t("View daily data")}
             </summary>
             <div className="mt-2 max-h-60 overflow-auto">
-              <table className="w-full text-right tabular-nums">
+              <table className="w-full text-end tabular-nums">
                 <caption className="sr-only">{t("Daily practice data")}</caption>
                 <thead className="sticky top-0 bg-card">
                   <tr>
-                    <th scope="col" className="py-2 text-left">
+                    <th scope="col" className="py-2 text-start">
                       {t("Date")}
                     </th>
                     {METRICS.map(item => (
@@ -265,11 +270,11 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
                 <tbody>
                   {data.daily.map(row => (
                     <tr key={row.date} className="border-t border-border/60">
-                      <th scope="row" className="py-2 text-left font-normal">
+                      <th scope="row" className="py-2 text-start font-normal">
                         {row.date}
                       </th>
                       {METRICS.map(item => (
-                        <td key={item.key}>{number(row[item.key])}</td>
+                        <td key={item.key}>{number(row[item.key], locale)}</td>
                       ))}
                     </tr>
                   ))}
@@ -296,7 +301,8 @@ function DailyChart({
   label: string;
   style: "line" | "bars";
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = getLocale(i18n.language as Language);
   const id = useId();
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
@@ -331,10 +337,10 @@ function DailyChart({
   return (
     <div ref={container}>
       <div className="mb-1 flex min-h-6 items-center justify-between gap-2 text-xs">
-        <span className="text-muted-foreground">{dateLabel(active.date)}</span>
+        <span className="text-muted-foreground">{dateLabel(active.date, locale)}</span>
         <span className="font-medium tabular-nums">
           {label}
-          <span className="ml-2">{number(active[metric])}</span>
+          <span className="ml-2">{number(active[metric], locale)}</span>
         </span>
       </div>
       <div
@@ -448,7 +454,7 @@ function DailyChart({
               fill="currentColor"
               className="text-muted-foreground"
             >
-              {dateLabel(rows[i].date)}
+              {dateLabel(rows[i].date, locale)}
             </text>
           ))}
           {rows.map((row, i) => (

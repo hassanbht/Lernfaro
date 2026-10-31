@@ -607,6 +607,7 @@ from deeptutor.api.routers import (
     learning_journal,
     marginnote4,
     mastery_path,
+    mastery_practice,
     mcp_settings,
     memory,
     notebook,
@@ -729,6 +730,14 @@ app.include_router(
     mastery_path.router,
     prefix="/api/mastery-paths",
     tags=["mastery-path"],
+    dependencies=_auth,
+)
+# Adaptive Practice & Review is a view over the same Mastery Path records, so it
+# carries the same learning-surface (authentication + adults-only) dependency.
+app.include_router(
+    mastery_practice.router,
+    prefix="/api/mastery-paths/practice",
+    tags=["mastery-practice"],
     dependencies=_auth,
 )
 app.include_router(

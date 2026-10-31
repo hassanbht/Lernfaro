@@ -1,0 +1,295 @@
+import { apiFetch, apiUrl } from "@/lib/api";
+
+/**
+ * Client for Adaptive Practice & Review.
+ *
+ * Every value here is something the server read from the learner's own Mastery
+ * Path records. The client never grades, schedules or scores: it renders the
+ * question card (which carries no answer key), submits the learner's choice and
+ * shows the verified result the server returns.
+ */
+
+export type PracticeKind =
+  | "due_review"
+  | "recommended"
+  | "selected"
+  | "prerequisite_review";
+
+/**
+ * Why an objective can or cannot be practised right now. `needs_question` and
+ * `source_changed` both offer the authoring path; `blocked` means a tutor
+ * question is waiting on the path.
+ */
+export type Availability = "ready" | "needs_question" | "source_changed" | "blocked";
+
+export interface PracticeTarget {
+  path_id: string;
+  path_name: string;
+  objective_id: string;
+  objective_name: string;
+  kind: PracticeKind | "authorable";
+  /** Epoch seconds the scheduler says the review became due. */
+  due_at: number | null;
+  /** False when no verified question exists yet for this objective. */
+  practicable: boolean;
+  availability: Availability;
+}
+
+export interface PracticeOverview {
+  rules_version: string;
+  due_count: number;
+  due: PracticeTarget[];
+  /** Open objectives where the learner can add a question (never the queue itself). */
+  authorable: PracticeTarget[];
+  recommended: PracticeTarget | null;
+  resumable: { path_id: string; session_id: string } | null;
+  blocked_paths: string[];
+  unavailable: string[];
+}
+
+export interface PracticeQuestionCard {
+  question_id: string;
+  prompt: string;
+  question_type: string;
+  objective: { id: string; name: string };
+  difficulty: string;
+  attempt: number;
+  options: { label: string; body: string }[];
+}
+
+export interface PracticeGrounding {
+  status: "source_verified" | "no_source_scope";
+  sources: { document: string; page: string }[];
+}
+
+/** A cited PDF page. The link and preview exist only once the answer is graded. */
+export interface PracticeCitation {
+  status: "available" | "changed" | "unavailable";
+  document?: string;
+  page?: number;
+  page_label?: string;
+  /** True when the learner's excerpt was found on the cited page at authoring time. */
+  quote_matched?: boolean;
+  url?: string;
+  preview_url?: string;
+}
+
+export interface PracticeHints {
+  /** How many hints exist; their text is served only on request. */
+  available: number;
+  revealed: string[];
+}
+
+export interface HintResult {
+  level: number;
+  text: string;
+  revealed: string[];
+  remaining: number;
+}
+
+export type PracticeOutcome = "correct" | "incorrect" | "ungraded";
+
+export interface PracticeFeedback {
+  outcome: PracticeOutcome;
+  replayed: boolean;
+  hints_used: number;
+  learner_label: string;
+  learner_body: string;
+  correct_label: string;
+  correct_body: string;
+  explanation: string;
+  next_step: "continue" | "reviewThenRetry" | "retry";
+  mastery: {
+    value: number | null;
+    threshold: number | null;
+    verified_mastered: boolean;
+    attempts: number;
+    strength: "supported" | "limited";
+  };
+  review: { next_review_at: number | null; review_count: number };
+}
+
+export interface PracticeSession {
+  session_id: string;
+  path_id: string;
+  path_name: string;
+  objective: { id: string; name: string };
+  status: "awaiting_answer" | "graded";
+  question: PracticeQuestionCard;
+  grounding: PracticeGrounding;
+  /** A learner-authored question is never presented as verified. */
+  origin: "learner_authored" | "mastery_path";
+  citation: PracticeCitation | null;
+  hints: PracticeHints;
+  // Present when the session was just planned, absent when it is resumed.
+  kind?: PracticeKind;
+  reason?: { key: string; params: Record<string, string> };
+  difficulty?: { requested: string; reason_key: string; applied: string };
+  interleaved?: boolean;
+  evidence?: { attempts: number; strength: "supported" | "limited" };
+  resumed?: boolean;
+  feedback?: PracticeFeedback;
+}
+
+export type EmptyReason =
+  | "nothingToPractice"
+  | "noQuestionYet"
+  | "dueWithoutQuestion"
+  | "sourceChanged"
+  | "pendingElsewhere";
+
+export interface StartResult {
+  session: PracticeSession | null;
+  empty_reason?: EmptyReason;
+  due_count?: number;
+}
+
+export class PracticeError extends Error {
+  status: number;
+  /** Stable machine code (e.g. `need_one_correct`); the UI localizes it. */
+  code: string;
+  field: string;
+
+  constructor(message: string, status: number, code = "", field = "") {
+    super(message);
+    this.name = "PracticeError";
+    this.status = status;
+    this.code = code;
+    this.field = field;
+  }
+}
+
+interface ErrorDetail {
+  message: string;
+  code: string;
+  field: string;
+}
+
+function extractDetail(value: unknown): ErrorDetail | null {
+  if (typeof value !== "object" || value === null || !("detail" in value)) return null;
+  const detail = (value as { detail: unknown }).detail;
+  if (typeof detail === "string") return { message: detail, code: "", field: "" };
+  if (typeof detail === "object" && detail !== null) {
+    const record = detail as Record<string, unknown>;
+    return {
+      message: typeof record.message === "string" ? record.message : "Request failed",
+      code: typeof record.code === "string" ? record.code : "",
+      field: typeof record.field === "string" ? record.field : "",
+    };
+  }
+  return null;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await apiFetch(apiUrl(`/api/mastery-paths/practice${path}`), init);
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const detail = extractDetail(data);
+    throw new PracticeError(
+      detail?.message ?? "Request failed",
+      res.status,
+      detail?.code ?? "",
+      detail?.field ?? "",
+    );
+  }
+  return data as T;
+}
+
+function post<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function fetchPracticeOverview(): Promise<PracticeOverview> {
+  return request<PracticeOverview>("/overview");
+}
+
+export interface StartPracticeInput {
+  path_id?: string;
+  objective_id?: string;
+  previous_path_id?: string;
+  previous_session_id?: string;
+}
+
+export function startPractice(input: StartPracticeInput = {}): Promise<StartResult> {
+  return post<StartResult>("/start", input);
+}
+
+export function submitPracticeAnswer(
+  session: Pick<PracticeSession, "path_id" | "session_id">,
+  answer: string,
+): Promise<PracticeSession> {
+  return post<PracticeSession>(
+    `/sessions/${encodeURIComponent(session.path_id)}/${encodeURIComponent(session.session_id)}/answer`,
+    { answer },
+  );
+}
+
+export function requestPracticeHint(
+  session: Pick<PracticeSession, "path_id" | "session_id">,
+  level: number,
+): Promise<HintResult> {
+  return post<HintResult>(
+    `/sessions/${encodeURIComponent(session.path_id)}/${encodeURIComponent(session.session_id)}/hint`,
+    { level },
+  );
+}
+
+export interface AuthorSourceInput {
+  kb_ref: string;
+  document_key: string;
+  /** 1-based physical page. */
+  page: number;
+  /** Optional excerpt the server must find on that page. */
+  quote?: string;
+}
+
+export interface AuthorInput {
+  path_id: string;
+  objective_id: string;
+  prompt: string;
+  options: { text: string; correct: boolean }[];
+  explanation: string;
+  hints: string[];
+  difficulty?: "easy" | "medium" | "hard" | null;
+  source?: AuthorSourceInput | null;
+}
+
+/** Management view of an authored question: never its key, explanation or hints. */
+export interface PracticeItemSummary {
+  item_id: string;
+  objective_id: string;
+  prompt: string;
+  option_count: number;
+  hint_count: number;
+  difficulty: string;
+  origin: "learner_authored";
+  status: "published" | "retired";
+  citation: PracticeCitation | null;
+  created_at: number;
+}
+
+export async function authorPracticeItem(input: AuthorInput): Promise<PracticeItemSummary> {
+  const data = await post<{ item: PracticeItemSummary }>("/items", input);
+  return data.item;
+}
+
+export async function listPracticeItems(
+  pathId: string,
+  objectiveId = "",
+): Promise<PracticeItemSummary[]> {
+  const query = new URLSearchParams({ path_id: pathId });
+  if (objectiveId) query.set("objective_id", objectiveId);
+  const data = await request<{ items: PracticeItemSummary[] }>(`/items?${query.toString()}`);
+  return data.items;
+}
+
+export async function retirePracticeItem(pathId: string, itemId: string): Promise<void> {
+  await request<{ status: string }>(
+    `/items/${encodeURIComponent(pathId)}/${encodeURIComponent(itemId)}`,
+    { method: "DELETE" },
+  );
+}

@@ -7,6 +7,7 @@ import { ArrowRight, CalendarCheck, Check, ClipboardList, FileUp, Loader2, X } f
 import { QuestionBankSection } from "@/components/space/question-bank";
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
 import { practiceRoute, questionBankRoute } from "@/lib/learning-routes";
+import { getLocale, type Language } from "@/lib/datetime";
 import { getPracticeQueue, getPracticeSummary, type PracticeSummary } from "@/lib/practice-api";
 import { LearningErrorState, LearningShell } from "../LearningShell";
 import { ReviewHome } from "./ReviewHome";
@@ -24,7 +25,8 @@ export function PracticePage({ mode = "practice" }: { mode?: "practice" | "libra
 }
 
 function ScopedPracticePage({ mode, initialImport }: { mode: "practice" | "library"; initialImport: boolean }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = getLocale(i18n.language as Language);
   const libraryOnly = mode === "library";
   const pageRoute = libraryOnly ? questionBankRoute : practiceRoute;
   const router = useRouter();
@@ -197,7 +199,7 @@ function ScopedPracticePage({ mode, initialImport }: { mode: "practice" | "libra
                             {" "}
                             ·{" "}
                             {t("Next review: {{date}}", {
-                              date: new Date(summary.next_due_at * 1000).toLocaleDateString(),
+                              date: new Date(summary.next_due_at * 1000).toLocaleDateString(locale),
                             })}
                           </>
                         )}
