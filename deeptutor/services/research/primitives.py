@@ -115,6 +115,13 @@ class ResearchClient:
         self.github_token = github_token
 
     async def fetch(self, url: str, *, limit: int, accept: str = "application/json") -> bytes:
+        from deeptutor.services.security.egress import ExternalProviderDenied, require_provider
+
+        host = urlsplit(url).hostname or ""
+        try:
+            require_provider("research:github" if "github" in host else "research:arxiv")
+        except ExternalProviderDenied as exc:
+            raise ResearchError(str(exc)) from exc
         async with asyncio.timeout(45):
             async with self.client_factory() as client:
                 for _ in range(4):
@@ -308,77 +315,138 @@ def parse_feed(raw: bytes) -> list[dict]:
     return rows
 
 
-def read_pdf(raw: bytes, pages: list[int] | None, figures: bool) -> tuple[dict, list[bytes]]:
+_PDF_UNREADABLE = "Primary PDF is unreadable or damaged; no page evidence was extracted."
+
+
+_PDF_ENCRYPTED = "Primary PDF is encrypted; no page evidence was extracted."
+
+
+def _pdf_page_texts(raw: bytes, pages: tuple[int, ...] | None) -> tuple[int, dict[int, str]]:
+    """``(total_pages, {page number: text})`` for ``raw`` from the shared PDF text boundary.
+
+    ``pages`` lists the original 1-based pages whose text is needed; ``None`` means
+    every page and ``()`` means none (the page count alone).  Whatever engine
+    ``get_pdf_text_backend()`` selects decides what text is visible; this reader
+    neither opens PDF text itself nor falls back to another parser.  Any failure,
+    and a result that does not carry exactly the requested pages, is a controlled
+    ``ResearchError`` that carries no library message and no page text.
+    """
+    from deeptutor.utils import pdf_text
+    from deeptutor.utils.document_extractor import CorruptDocumentError
+
+    try:
+        result = pdf_text.get_pdf_text_backend().extract_text(
+            raw, filename="primary.pdf", pages=pages
+        )
+    except CorruptDocumentError as exc:
+        raise ResearchError(_PDF_ENCRYPTED) from exc
+    except Exception as exc:
+        raise ResearchError(_PDF_UNREADABLE) from exc
+    total = result.total_pages
+    texts = {page.page_number: page.text for page in result.pages}
+    expected = range(1, total + 1) if pages is None else pages
+    if len(texts) != len(result.pages) or set(texts) != set(expected):
+        raise ResearchError(_PDF_UNREADABLE)
+    return total, texts
+
+
+def _render_source_pages(
+    raw: bytes, numbers: tuple[int, ...], total: int
+) -> tuple[list[bytes], list[int]]:
+    """Faithful PNG renders of the first two renderable pages in ``numbers`` (PyMuPDF only).
+
+    Rendering is the one thing this reader still needs PyMuPDF for.  The document is
+    opened here, only when figures were requested, and must agree with the page count
+    the text boundary reported.
+    """
     import fitz
 
     images: list[bytes] = []
-    rendered_pages = []
+    rendered_pages: list[int] = []
     try:
         opened = fitz.open(stream=raw, filetype="pdf")
     except (RuntimeError, ValueError) as exc:
-        raise ResearchError(
-            "Primary PDF is unreadable or damaged; no page evidence was extracted."
-        ) from exc
+        raise ResearchError(_PDF_UNREADABLE) from exc
     with opened as document:
-        if not document.page_count:
-            raise ResearchError("Primary PDF has no source pages.")
-        if document.page_count > 500:
-            raise ResearchError(
-                "Research PDF exceeds 500 pages; use the knowledge-base long-document workflow."
-            )
-        caption_pages = (
-            [
-                index + 1
-                for index in range(document.page_count)
-                if re.search(
-                    r"(?m)^\s*(?:Figure|Fig\.?|图)\s*\d+\s*[:：.]", document[index].get_text(), re.I
-                )
-            ]
-            if figures and pages is None
-            else []
-        )
-        selected = pages or (
-            caption_pages[:20]
-            if caption_pages
-            else list(range(1, min(document.page_count, 20) + 1))
-        )
-        if len(selected) > 20 or any(
-            isinstance(page, bool)
-            or not isinstance(page, int)
-            or not 1 <= page <= document.page_count
-            for page in selected
-        ):
-            raise ResearchError("Choose at most 20 valid one-based source pages.")
-        rows = []
-        text_budget = 36000
-        for number in dict.fromkeys(selected):
+        if document.is_encrypted and not document.authenticate(""):
+            raise ResearchError(_PDF_ENCRYPTED)
+        if document.page_count != total:
+            raise ResearchError(_PDF_UNREADABLE)
+        for number in numbers:
+            if len(images) >= 2:
+                break
             page = document[number - 1]
-            text = page.get_text()[: min(4000, text_budget)]
-            text_budget -= len(text)
-            rows.append(
-                {"page": number, "text": text, "text_truncated": len(page.get_text()) > len(text)}
-            )
-            if figures and len(images) < 2:
-                scale = min(2.0, 1800 / max(page.rect.width, page.rect.height))
-                png = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False).tobytes("png")
-                if len(png) <= 5 * 1024 * 1024:
-                    images.append(png)
-                    rendered_pages.append(number)
-        return {
-            "pages": rows,
-            "total_pages": document.page_count,
-            "text_status": "extracted"
-            if any(row["text"].strip() for row in rows)
-            else "no_extractable_text",
-            "figure_discovery": "caption_candidate_pages"
-            if caption_pages
-            else "explicit_pages_or_page_fallback",
-            "partial": not any(row["text"].strip() for row in rows)
-            or len(rows) != document.page_count
-            or any(row["text_truncated"] for row in rows),
-            "visual_scope": "faithful source-page renders; these are not automatically identified figure crops",
-            "rendered_pages": rendered_pages,
-        }, images
+            scale = min(2.0, 1800 / max(page.rect.width, page.rect.height))
+            png = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False).tobytes("png")
+            if len(png) <= 5 * 1024 * 1024:
+                images.append(png)
+                rendered_pages.append(number)
+    return images, rendered_pages
+
+
+def read_pdf(raw: bytes, pages: list[int] | None, figures: bool) -> tuple[dict, list[bytes]]:
+    # Text comes from the shared PDF text boundary, page by page.  Caption discovery
+    # (``figures`` with no explicit pages) must read every page, so it asks for all
+    # of them; otherwise the page count is requested alone and then only the pages
+    # that will be returned are extracted.  Rendering keeps PyMuPDF.
+    all_text = figures and pages is None
+    total, texts = _pdf_page_texts(raw, None if all_text else ())
+    if not total:
+        raise ResearchError("Primary PDF has no source pages.")
+    if total > 500:
+        raise ResearchError(
+            "Research PDF exceeds 500 pages; use the knowledge-base long-document workflow."
+        )
+    caption_pages = (
+        [
+            number
+            for number in range(1, total + 1)
+            if re.search(r"(?m)^\s*(?:Figure|Fig\.?|图)\s*\d+\s*[:：.]", texts[number], re.I)
+        ]
+        if all_text
+        else []
+    )
+    selected = pages or (
+        caption_pages[:20] if caption_pages else list(range(1, min(total, 20) + 1))
+    )
+    if len(selected) > 20 or any(
+        isinstance(page, bool) or not isinstance(page, int) or not 1 <= page <= total
+        for page in selected
+    ):
+        raise ResearchError("Choose at most 20 valid one-based source pages.")
+    numbers = tuple(dict.fromkeys(selected))
+    if not all_text:
+        checked_total, texts = _pdf_page_texts(raw, numbers)
+        if checked_total != total:
+            raise ResearchError(_PDF_UNREADABLE)
+    rows = []
+    text_budget = 36000
+    for number in numbers:
+        text = texts[number][: min(4000, text_budget)]
+        text_budget -= len(text)
+        rows.append(
+            {
+                "page": number,
+                "text": text,
+                "text_truncated": len(texts[number]) > len(text),
+            }
+        )
+    images, rendered_pages = _render_source_pages(raw, numbers, total) if figures else ([], [])
+    return {
+        "pages": rows,
+        "total_pages": total,
+        "text_status": "extracted"
+        if any(row["text"].strip() for row in rows)
+        else "no_extractable_text",
+        "figure_discovery": "caption_candidate_pages"
+        if caption_pages
+        else "explicit_pages_or_page_fallback",
+        "partial": not any(row["text"].strip() for row in rows)
+        or len(rows) != total
+        or any(row["text_truncated"] for row in rows),
+        "visual_scope": "faithful source-page renders; these are not automatically identified figure crops",
+        "rendered_pages": rendered_pages,
+    }, images
 
 
 def choose_files(paths: list[str]) -> list[str]:

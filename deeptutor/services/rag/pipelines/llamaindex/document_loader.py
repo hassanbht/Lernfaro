@@ -22,7 +22,11 @@ from typing import Any, Callable, Iterable
 from llama_index.core import Document
 from llama_index.core.schema import ImageNode
 
-from deeptutor.services.config.runtime_settings import DOCUMENT_PARSING_ENGINE_LITEPARSE
+from deeptutor.runtime.isolated_worker import IsolatedWorkerError, run_in_isolated_process_sync
+from deeptutor.services.config.runtime_settings import (
+    DOCUMENT_PARSING_ENGINE_LITEPARSE,
+    DOCUMENT_PARSING_ENGINE_TEXT_ONLY,
+)
 from deeptutor.services.embedding import get_embedding_client
 from deeptutor.services.llm.image_caption_batch import ImageCaptionBatcher
 from deeptutor.services.llm.image_caption_cache import complete_image_caption
@@ -30,6 +34,7 @@ from deeptutor.services.llm.image_description import get_image_description_clien
 from deeptutor.services.rag.file_routing import FileTypeRouter
 from deeptutor.services.rag.source_pages import SourcePageError
 from deeptutor.services.rag.visual_assets import VisualAssetCandidate, collect_visual_assets
+from deeptutor.utils.document_extractor import pdf_content_lines
 from deeptutor.utils.document_validator import DocumentValidator
 
 from .config import image_description_batch_size, image_description_limits
@@ -49,6 +54,17 @@ IMAGE_DESCRIPTION_PROMPT = (
 # LiteParse is the only automatic fallback candidate: it performs local OCR,
 # has no model download, and can run without changing the user's global parser.
 _PDF_OCR_FALLBACK_ENGINE = DOCUMENT_PARSING_ENGINE_LITEPARSE
+
+
+# What a *successfully parsed* PDF turned out to hold.  Only ``_PDF_IMAGE_ONLY``
+# (an image-only document, with image evidence) and ``_PDF_NO_TEXT`` (another
+# engine returned nothing; the pre-existing rule) may be sent to OCR.
+_PDF_HAS_TEXT = "text"
+_PDF_IMAGE_ONLY = "image_only"
+_PDF_BLANK = "blank"
+_PDF_NO_TEXT = "no_text"
+
+_PDF_IMAGE_INSPECTION_TASK = "deeptutor.runtime.worker_tasks:inspect_pdf_images"
 
 
 @dataclass(frozen=True)
@@ -85,6 +101,7 @@ class LlamaIndexDocumentLoader:
         documents: list[Any] = []
         image_sources: list[_ImageSource] = []
         classification = FileTypeRouter.classify_files(list(file_paths))
+        from deeptutor.services.parsing import ParserError
 
         for file_path_str in classification.parser_files:
             file_path = Path(file_path_str)
@@ -97,11 +114,12 @@ class LlamaIndexDocumentLoader:
                 text, extracted_images, parse_engine = await asyncio.to_thread(
                     self._parse_document, file_path, kb_dir=kb_dir
                 )
-                scanned_pdf_needs_ocr = (
-                    file_path.suffix.lower() == ".pdf"
-                    and not text.strip()
-                    and parse_engine != _PDF_OCR_FALLBACK_ENGINE
-                )
+                pdf_state, image_evidence = _PDF_HAS_TEXT, 0
+                if file_path.suffix.lower() == ".pdf" and parse_engine != _PDF_OCR_FALLBACK_ENGINE:
+                    pdf_state, image_evidence = await asyncio.to_thread(
+                        self._classify_parsed_pdf, file_path, text, parse_engine
+                    )
+                scanned_pdf_needs_ocr = pdf_state in (_PDF_IMAGE_ONLY, _PDF_NO_TEXT)
                 if scanned_pdf_needs_ocr:
                     fallback = await asyncio.to_thread(
                         self._parse_document,
@@ -117,8 +135,29 @@ class LlamaIndexDocumentLoader:
                         self._log_scanned_pdf_without_ocr(
                             file_path,
                             parse_engine,
-                            len(extracted_images),
+                            len(extracted_images) or image_evidence,
+                            image_only=pdf_state == _PDF_IMAGE_ONLY,
                         )
+                        if pdf_state == _PDF_IMAGE_ONLY:
+                            from deeptutor.knowledge.indexing_run import current_run
+
+                            if run := current_run():
+                                run.document(
+                                    file_path,
+                                    "failed",
+                                    reason="invalid_output",
+                                    detail="Image-only PDF: automatic OCR produced no text.",
+                                )
+            except ParserError as exc:
+                # Only a failed PDF parse reaches here (see ``_parse_document``):
+                # a failure is not evidence of a scanned document, so record it
+                # and move on without any OCR or parser fallback.
+                from deeptutor.knowledge.indexing_run import current_run, failure_code
+
+                self._pdf_documents.pop(str(file_path), None)
+                if run := current_run():
+                    run.document(file_path, "failed", reason=exc.reason or failure_code(exc))
+                continue
             except SourcePageError as exc:
                 # Parsing can succeed while the original PDF is unreadable.
                 # Keep that document's failure isolated and visible (#1982).
@@ -128,6 +167,25 @@ class LlamaIndexDocumentLoader:
                 self.logger.warning("Skipped %s: %s", file_path.name, exc)
                 if run := current_run():
                     run.document(file_path, "failed", reason="invalid_source", detail=str(exc))
+                continue
+            if pdf_state == _PDF_BLANK:
+                # Parsed fine, but there is neither text nor an image to read: not a
+                # scan, nothing to OCR, and page markers alone are not a document.
+                from deeptutor.knowledge.indexing_run import current_run
+
+                self._pdf_documents.pop(str(file_path), None)
+                self.logger.warning(
+                    "Skipped %s: the PDF has no extractable text and no embedded images; "
+                    "OCR was not attempted.",
+                    file_path.name,
+                )
+                if run := current_run():
+                    run.document(
+                        file_path,
+                        "failed",
+                        reason="invalid_output",
+                        detail="PDF has no extractable text and no embedded images.",
+                    )
                 continue
             if not scanned_pdf_needs_ocr:
                 page_documents = self._pdf_documents.pop(str(file_path), [])
@@ -231,10 +289,33 @@ class LlamaIndexDocumentLoader:
         LightRAG/GraphRAG pipelines — rather than aborting the whole batch.
         """
         from deeptutor.services.parsing import ParserError, get_parse_service
+        from deeptutor.services.parsing.types import is_terminal_extraction_failure
 
         try:
             parsed = (parse_service or get_parse_service()).parse(file_path, engine=engine)
         except ParserError as exc:
+            if not engine and file_path.suffix.lower() == ".pdf":
+                # The active engine failed on a PDF.  A failure says nothing about
+                # whether the document is scanned, so no OCR or parser fallback
+                # may be tried; only a successful parse that found no text is
+                # eligible (see ``_pdf_parse_found_text``).
+                if is_terminal_extraction_failure(exc):
+                    # Native extraction failed closed (encrypted, unreadable,
+                    # unsafe geometry, internal error).  The message is not
+                    # logged because it can quote the library's own detail.
+                    self.logger.warning(
+                        "Skipped %s: native PDF extraction failed (%s); "
+                        "no OCR or parser fallback is attempted.",
+                        file_path.name,
+                        exc.reason,
+                    )
+                else:
+                    self.logger.warning(
+                        f"Skipped {file_path.name}: the active document-parsing engine could "
+                        f"not handle it ({exc}). No OCR or parser fallback is attempted; "
+                        f"change the engine in Settings → Document Parsing."
+                    )
+                raise
             if engine:
                 self.logger.warning(
                     "Automatic OCR fallback failed for %s with the %s engine: %s",
@@ -313,13 +394,68 @@ class LlamaIndexDocumentLoader:
                 )
             )
 
+    def _classify_parsed_pdf(self, file_path: Path, text: str, engine: str) -> tuple[str, int]:
+        """Say what a *successfully parsed* PDF holds, and how many images it has.
+
+        Only the text-only engine is judged here: it writes a ``--- Page N ---``
+        line per page and an image marker (plus a "left out" note) for the images
+        it extracted, so its text is never empty.  Other engines keep the plain
+        rule: no text means OCR-eligible.
+
+        A line that merely *looks* like an image marker proves nothing (authored
+        text can be identical), so the file is asked: a worker re-runs the
+        extractor's own image step and returns the exact lines it generates plus
+        an image count.  Text-only content counts as image-only only when every
+        remaining line is one of those generated lines.  If the file cannot be
+        inspected the answer is never "image-only": no OCR is attempted.
+        """
+        if engine != DOCUMENT_PARSING_ENGINE_TEXT_ONLY:
+            return (_PDF_HAS_TEXT if text.strip() else _PDF_NO_TEXT), 0
+        lines = pdf_content_lines(text)
+        if any(not (line.startswith("[") and line.endswith("]")) for line in lines):
+            return _PDF_HAS_TEXT, 0
+        try:
+            inspected = run_in_isolated_process_sync(_PDF_IMAGE_INSPECTION_TASK, str(file_path))
+            generated = frozenset(inspected["lines"])
+            images = int(inspected["images"])
+        except (IsolatedWorkerError, OSError, KeyError, TypeError, ValueError):
+            self.logger.warning(
+                "Could not inspect %s for embedded images; OCR is not attempted.", file_path.name
+            )
+            return (_PDF_HAS_TEXT if lines else _PDF_BLANK), 0
+        if images and all(line in generated for line in lines):
+            return _PDF_IMAGE_ONLY, images
+        return (_PDF_HAS_TEXT if lines else _PDF_BLANK), 0
+
     def _log_scanned_pdf_without_ocr(
         self,
         file_path: Path,
         parse_engine: str,
         extracted_image_count: int,
+        *,
+        image_only: bool = False,
     ) -> None:
+        if image_only:
+            self.logger.warning(
+                "Skipped image-only PDF: %s. It has %d embedded image(s) and no extractable "
+                "text, and no usable local OCR fallback was available. Install LiteParse "
+                "under Settings, Document Parsing, or switch to an OCR-capable engine with "
+                "OCR enabled.",
+                file_path.name,
+                extracted_image_count,
+            )
+            return
         engine_label = parse_engine or "the active parser"
+        if not extracted_image_count:
+            self.logger.warning(
+                "Skipped PDF with no extractable text: %s. The %s engine returned no text "
+                "or images, and no usable local OCR fallback was available. Install LiteParse "
+                "under Settings, Document Parsing, or switch to an OCR-capable engine with "
+                "OCR enabled.",
+                file_path.name,
+                engine_label,
+            )
+            return
         self.logger.warning(
             "Skipped scanned PDF: %s. The %s engine extracted %d image(s) but no text, "
             "and no usable local OCR fallback was available. Install LiteParse under "
@@ -395,6 +531,14 @@ class LlamaIndexDocumentLoader:
                 "LLM provider/model does not support multimodal image input "
                 f"(binding={llm_client.config.binding}, model={llm_client.config.model})",
             )
+            return []
+        # Production egress: both providers must be approved before any image
+        # bytes or file names are read or sent.
+        from deeptutor.services.security.egress import vision_egress_refusal
+
+        refusal = vision_egress_refusal(llm_client, embedding_client)
+        if refusal:
+            self._log_skipped_images(sources, refusal)
             return []
 
         embedded: list[_ImageSource] = []

@@ -24,6 +24,7 @@ from deeptutor.services.rag.source_pages import (
     SOURCE_SCHEMA_VERSION,
     SourcePageError,
     SourceRef,
+    native_page_texts,
     public_source,
     render_source_page,
     resolve_source,
@@ -110,21 +111,55 @@ def _balanced_candidates(groups: list[list[dict[str, Any]]]) -> list[dict[str, A
 
 
 def _enrich_pages(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Read only retrieved, authorized physical pages; retain parsed/OCR text."""
-    import pymupdf
+    """Read only retrieved, authorized physical pages; retain parsed/OCR text.
 
+    Candidates are processed in three steps so that a file is read once per call, not once per
+    candidate: (1) each candidate is authorized, in candidate order, and the pages wanted from
+    each file are collected; (2) every file is read with one ``native_page_texts`` request for
+    exactly its distinct wanted pages; (3) the page texts are merged into the candidates, in
+    candidate order.  Nothing is cached beyond this call.
+
+    Any failure is terminal and happens before step 3, so no candidate is enriched when the call
+    raises (the legacy loop had already enriched the candidates before the failing one).  A failure
+    on one requested page fails the whole request for that file: pages are never returned partially
+    or as empty text.  Which of several failing candidates is reported can differ from the
+    candidate-by-candidate order: authorization failures are found first, then read failures per
+    file in order of first appearance.
+    """
+    from deeptutor.utils.document_extractor import CorruptDocumentError
+    from deeptutor.utils.pdf_text import PdfPageSelectionError
+
+    authorized: dict[tuple[str, str, str], Path] = {}  # one authorization per document identity
+    wanted: dict[Path, list[int]] = {}  # file -> its distinct 1-based pages, first-seen order
+    plan: list[tuple[dict[str, Any], Path, int]] = []
     for candidate in candidates:
         ref = SourceRef.model_validate(candidate["ref"])
+        number = ref.page_index + 1
+        identity = (ref.kb_ref, ref.document_key, ref.source_digest)
         try:
-            path = resolve_source(ref)
-            with pymupdf.open(path) as pdf:
-                if not 0 <= ref.page_index < len(pdf):
-                    raise SourcePageError("The retrieved physical page is unavailable.")
-                native = pdf[ref.page_index].get_text(sort=True).strip()
+            if identity not in authorized:
+                authorized[identity] = resolve_source(ref)
         except SourcePageError as exc:
             raise LessonUnavailable(str(exc)) from exc
-        except (RuntimeError, ValueError) as exc:
+        path = authorized[identity]
+        pages = wanted.setdefault(path, [])
+        if number not in pages:
+            pages.append(number)
+        plan.append((candidate, path, number))
+
+    natives: dict[Path, dict[int, str]] = {}
+    for path, pages in wanted.items():
+        try:
+            # The same layout-sorted text the pages were indexed with (see native_page_texts).
+            natives[path] = native_page_texts(path, pages)
+        except PdfPageSelectionError as exc:
+            raise LessonUnavailable("The retrieved physical page is unavailable.") from exc
+        except (CorruptDocumentError, OSError, RuntimeError, ValueError) as exc:
+            # OSError: the file vanished after its digest was verified.
             raise LessonUnavailable("The retrieved PDF page could not be read.") from exc
+
+    for candidate, path, number in plan:
+        native = natives[path][number]
         parsed = candidate["text"]
         # Native page text supplies the surrounding explanation a short chunk
         # omits. Scanned PDFs still use OCR; original pixels remain mandatory.

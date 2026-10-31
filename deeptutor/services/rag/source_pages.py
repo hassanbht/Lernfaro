@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import hashlib
 import json
 import os
@@ -103,10 +104,50 @@ def public_source(ref: SourceRef) -> dict[str, Any]:
     }
 
 
+def native_page_texts(path: Path, page_numbers: Sequence[int]) -> dict[int, str]:
+    """Native text of the given original 1-based pages, in the one definition both readers share.
+
+    The text is the shared PDF boundary's ``layout_sorted`` page text (today PyMuPDF
+    ``get_text(sort=True)``; not a guarantee of correct reading order) with surrounding
+    whitespace stripped.  The index (``build_pdf_documents``) and the lesson reader
+    (``lesson_evidence._enrich_pages``) must both call this: ``_enrich_pages`` finds an indexed
+    chunk with ``chunk in native``, which only holds while both sides use the same text.
+
+    One call reads the file once (``read_bytes``) and makes one boundary request, so one document
+    open, however many pages are asked for; callers with several pages of one file should batch
+    them into one call.  Nothing is cached between calls.
+
+    Raises what the boundary raises, unchanged and with its ``__cause__``:
+    ``CorruptDocumentError`` for an encrypted file, ``PdfTextExtractionError`` (``reason`` as the
+    adapter set it) for an unreadable file or page, ``PdfPageSelectionError`` for a page beyond the
+    document, ``OSError`` when the file cannot be read.  The request is all-or-nothing: a failure on
+    any requested page raises and discards the pages already read; a page that could not be read is
+    never returned as empty text, and a partial result is never returned.  Pages that were not
+    requested are not read, so they cannot fail the call.
+    """
+    from deeptutor.utils.pdf_text import PdfTextExtractionError, PdfTextOrder, get_pdf_text_backend
+
+    wanted = tuple(dict.fromkeys(page_numbers))
+    if not wanted:
+        return {}
+    result = get_pdf_text_backend().extract_text(
+        path.read_bytes(), filename=path.name, pages=wanted, order=PdfTextOrder.LAYOUT_SORTED
+    )
+    texts = {page.page_number: page.text.strip() for page in result.pages}
+    if len(result.pages) != len(wanted) or set(texts) != set(wanted):
+        raise PdfTextExtractionError(
+            f"{path.name}: the PDF text backend returned pages other than those requested",
+            reason="internal",
+        )
+    return texts
+
+
 def build_pdf_documents(path: Path, parsed: Any, kb_dir: Path) -> list[Any]:
     """Prefer located IR; native PDF pages provide physical locators otherwise."""
     from llama_index.core import Document
     import pymupdf
+
+    from deeptutor.utils.document_extractor import CorruptDocumentError
 
     resolved = path.resolve()
     raw = (kb_dir / "raw").resolve()
@@ -134,11 +175,32 @@ def build_pdf_documents(path: Path, parsed: Any, kb_dir: Path) -> list[Any]:
             unlocated.append(text)
     documents = []
     with pymupdf.open(path) as pdf:
+        if not pdf.is_pdf:
+            # MuPDF also opens HTML, SVG, images and zip books under a ``.pdf`` name, and
+            # ``get_label()`` below asserts on them.  The engine's verdict, checked before any
+            # PDF-only call and whether or not the parser located the pages (so it never forces
+            # a text read), is a failure of the original like a damaged or locked file: it is
+            # isolated per document by the loader (``invalid_source``).
+            raise SourcePageError(
+                "The original file is not a PDF document and cannot supply teaching evidence."
+            )
         if pdf.needs_pass:
             raise SourcePageError("Password protected PDFs cannot supply teaching evidence.")
+        located_text = ["\n\n".join(grouped.get(i, [])) for i in range(pdf.page_count)]
+        # Native text is only used where the parser located nothing, so only those pages are read.
+        # Intentional (Phase 3.9/3.10): a page the parser located is never extracted, so a native
+        # text failure on it no longer fails indexing; a failure on a page that is read still does.
+        try:
+            natives = native_page_texts(
+                path, [i + 1 for i, text in enumerate(located_text) if not text.strip()]
+            )
+        except CorruptDocumentError as exc:
+            raise SourcePageError(
+                "Password protected PDFs cannot supply teaching evidence."
+            ) from exc
         for index, page in enumerate(pdf):
-            located = "\n\n".join(grouped.get(index, []))
-            native = page.get_text(sort=True).strip()
+            located = located_text[index]
+            native = natives.get(index + 1, "")
             text = located.strip() or native
             metadata = {
                 "file_name": path.name,

@@ -32,7 +32,10 @@ def _plan(source: Path) -> list[tuple[int, float]]:
 
     changes: list[tuple[int, float]] = []
     with pymupdf.open(source) as doc:
-        if doc.is_encrypted:
+        # Not applicable, so the source goes to MinerU as it is: this planner only knows PDF
+        # pages.  On a tiny image opened under a ``.pdf`` name ``page.xref`` below crashes the
+        # interpreter (an access violation, observed on PyMuPDF 2.0 / MuPDF 1.28.5).
+        if doc.is_encrypted or not doc.is_pdf:
             return changes
         for index, page in enumerate(doc):
             rect = page.rect

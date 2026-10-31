@@ -74,6 +74,13 @@ def parse_cloud(
     Raises :class:`MinerUError` on any misconfiguration, API error, timeout,
     or extraction failure.
     """
+    from deeptutor.services.security.egress import ExternalProviderDenied, require_provider
+
+    # Production egress policy: refused before the file is read or uploaded.
+    try:
+        require_provider("parse:mineru_cloud")
+    except ExternalProviderDenied as exc:
+        raise MinerUError(str(exc)) from exc
     if not config.api_keys:
         raise MinerUError(
             "MinerU cloud mode is selected but no API token is configured. "

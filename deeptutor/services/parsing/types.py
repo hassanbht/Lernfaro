@@ -17,7 +17,32 @@ class ParserError(RuntimeError):
     """Raised when a parse fails or is gated (engine missing, models not ready,
     misconfiguration). Carries a user-facing message; the capability/stream
     layers surface it as a stream error. Engine-specific errors (e.g.
-    ``MinerUError``) subclass this so callers can catch a single type."""
+    ``MinerUError``) subclass this so callers can catch a single type.
+
+    ``reason`` is an optional stable machine-readable code.  Callers branch on it
+    instead of the message; ``""`` means the failure carries no classification
+    and is an ordinary parser failure.  See ``TERMINAL_EXTRACTION_REASONS``.
+    """
+
+    def __init__(self, *args: object, reason: str = "") -> None:
+        super().__init__(*args)
+        self.reason = reason
+
+
+#: Reasons for which a native PDF extraction failed and nothing may be tried
+#: instead: ``encrypted`` and ``unreadable`` (cannot be opened), ``geometry``
+#: (visible page box, filtering or character mapping could not be established),
+#: ``too_large`` (over the size limit), ``timeout`` (extraction did not finish)
+#: and ``internal`` (any other failure).
+#: A parse that succeeded but found no text is *not* terminal.
+TERMINAL_EXTRACTION_REASONS: frozenset[str] = frozenset(
+    {"encrypted", "unreadable", "geometry", "too_large", "timeout", "internal"}
+)
+
+
+def is_terminal_extraction_failure(exc: BaseException) -> bool:
+    """Whether ``exc`` marks a native PDF extraction that failed closed."""
+    return getattr(exc, "reason", "") in TERMINAL_EXTRACTION_REASONS
 
 
 @dataclass(frozen=True)
@@ -49,4 +74,9 @@ class ParsedDocument:
         return bool(self.blocks)
 
 
-__all__ = ["ParsedDocument", "ParserError"]
+__all__ = [
+    "ParsedDocument",
+    "ParserError",
+    "TERMINAL_EXTRACTION_REASONS",
+    "is_terminal_extraction_failure",
+]

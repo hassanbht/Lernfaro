@@ -126,7 +126,13 @@ class ParseService:
             return result
         except Exception as exc:
             if run:
-                run.document(source, "failed", reason=failure_code(exc), detail=_redact(str(exc)))
+                reason = getattr(exc, "reason", "")
+                run.document(
+                    source,
+                    "failed",
+                    reason=reason if isinstance(reason, str) and reason else failure_code(exc),
+                    detail=_redact(str(exc)),
+                )
             raise
 
     def _parse(

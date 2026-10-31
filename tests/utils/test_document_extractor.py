@@ -478,6 +478,237 @@ class TestExtractPdf:
         assert "Hello PDF world" in text
         assert "--- Page 1 ---" in text
 
+    def test_multi_page_extraction_preserves_order(self) -> None:
+        pytest.importorskip("fitz")
+        import fitz  # noqa: WPS433
+
+        doc = fitz.open()
+        for label in ("First page", "Second page", "Third page"):
+            page = doc.new_page()
+            page.insert_text((72, 72), label)
+        buf = io.BytesIO()
+        doc.save(buf)
+        doc.close()
+        data = buf.getvalue()
+
+        text = extract_text_from_bytes("pages.pdf", data)
+        assert text.index("First page") < text.index("Second page") < text.index("Third page")
+        assert "--- Page 1 ---" in text
+        assert "--- Page 2 ---" in text
+        assert "--- Page 3 ---" in text
+
+    def test_encrypted_pdf_raises_corrupt(self) -> None:
+        pytest.importorskip("fitz")
+        import fitz  # noqa: WPS433
+
+        doc = fitz.open()
+        page = doc.new_page()
+        page.insert_text((72, 72), "Secret")
+        buf = io.BytesIO()
+        doc.save(buf, encryption=fitz.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="secret")
+        doc.close()
+        data = buf.getvalue()
+
+        with pytest.raises(CorruptDocumentError):
+            extract_text_from_bytes("locked.pdf", data)
+
+
+_VISIBLE_SENTINEL = "VISIBLESENTINEL"
+_OFF_PAGE_SENTINEL = "OFFPAGESENTINEL"
+
+
+def _make_off_page_pdf() -> bytes:
+    """One page: a sentinel inside the CropBox and another below it."""
+    fitz = pytest.importorskip("fitz")
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 100), _VISIBLE_SENTINEL, fontsize=12)
+    page.insert_text((50, 700), _OFF_PAGE_SENTINEL, fontsize=12)
+    page.set_cropbox(fitz.Rect(0, 0, 595, 400))
+    buf = io.BytesIO()
+    doc.save(buf)
+    doc.close()
+    return buf.getvalue()
+
+
+class _FailingBackend:
+    name = "failing"
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    def extract_text(self, data: bytes, *, filename: str = ""):
+        raise self.error
+
+
+def _select_backend(monkeypatch: pytest.MonkeyPatch, backend: object) -> None:
+    from deeptutor.utils import pdf_text
+
+    monkeypatch.setattr(pdf_text, "get_pdf_text_backend", lambda: backend)
+
+
+def _count_pypdf_reads(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Record every pypdf reader constructed; the fallback must never make one."""
+    pypdf = pytest.importorskip("pypdf")
+    real_reader = pypdf.PdfReader
+    calls: list[object] = []
+
+    def recording_reader(*args: object, **kwargs: object):
+        calls.append(args)
+        return real_reader(*args, **kwargs)
+
+    monkeypatch.setattr(pypdf, "PdfReader", recording_reader)
+    return calls
+
+
+class TestExtractPdfFailsClosed:
+    """Phase 3.1: a failed PDF text backend must not fall back to pypdf.
+
+    pypdf returns text outside the visible page box, so the old fallback could
+    hand hidden content to callers (and, once its scope bug was fixed, would
+    have done so silently).  These tests go through ``extract_text_from_bytes``.
+    """
+
+    def test_premise_pypdf_returns_the_off_page_text(self) -> None:
+        pypdf = pytest.importorskip("pypdf")
+        reader = pypdf.PdfReader(io.BytesIO(_make_off_page_pdf()))
+        text = reader.pages[0].extract_text()
+        assert _VISIBLE_SENTINEL in text
+        assert _OFF_PAGE_SENTINEL in text
+
+    def test_default_backend_returns_only_visible_text(self) -> None:
+        text = extract_text_from_bytes("crop.pdf", _make_off_page_pdf())
+        assert _VISIBLE_SENTINEL in text
+        assert _OFF_PAGE_SENTINEL not in text
+
+    def test_pypdfium2_backend_returns_only_visible_text(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from deeptutor.utils.pdf_text import Pypdfium2TextBackend
+
+        pytest.importorskip("pypdfium2")
+        _select_backend(monkeypatch, Pypdfium2TextBackend())
+        text = extract_text_from_bytes("crop.pdf", _make_off_page_pdf())
+        assert _VISIBLE_SENTINEL in text
+        assert _OFF_PAGE_SENTINEL not in text
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param("extraction", id="PdfTextExtractionError"),
+            pytest.param(RuntimeError("boom"), id="RuntimeError"),
+            pytest.param(ValueError("bad"), id="ValueError"),
+        ],
+    )
+    def test_backend_failure_raises_corrupt_and_never_reads_with_pypdf(
+        self, monkeypatch: pytest.MonkeyPatch, error: object
+    ) -> None:
+        from deeptutor.utils.pdf_text import PdfTextExtractionError
+
+        original = (
+            PdfTextExtractionError("the visible page box is unavailable")
+            if error == "extraction"
+            else error
+        )
+        _select_backend(monkeypatch, _FailingBackend(original))  # type: ignore[arg-type]
+        pypdf_reads = _count_pypdf_reads(monkeypatch)
+
+        with pytest.raises(CorruptDocumentError) as info:
+            extract_text_from_bytes("crop.pdf", _make_off_page_pdf())
+
+        assert type(info.value) is CorruptDocumentError
+        assert info.value.__cause__ is original
+        assert info.value.filename == "crop.pdf"
+        assert _OFF_PAGE_SENTINEL not in str(info.value)
+        assert pypdf_reads == []
+
+    def test_real_pypdfium2_geometry_failure_leaks_nothing_and_closes_the_document(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from deeptutor.utils import pdf_text
+
+        pdfium = pytest.importorskip("pypdfium2")
+        closed: list[bool] = []
+
+        class SpyDocument(pdfium.PdfDocument):
+            def close(self) -> None:
+                closed.append(True)
+                super().close()
+
+        def unavailable(page: object) -> None:
+            raise pdf_text.PdfTextExtractionError("the visible page box is unavailable")
+
+        monkeypatch.setattr(pdfium, "PdfDocument", SpyDocument)
+        monkeypatch.setattr(pdf_text, "_visible_region", unavailable)
+        _select_backend(monkeypatch, pdf_text.Pypdfium2TextBackend())
+        pypdf_reads = _count_pypdf_reads(monkeypatch)
+
+        with caplog.at_level("DEBUG"), pytest.raises(CorruptDocumentError) as info:
+            extract_text_from_bytes("crop.pdf", _make_off_page_pdf())
+
+        assert isinstance(info.value.__cause__, pdf_text.PdfTextExtractionError)
+        assert closed
+        assert pypdf_reads == []
+        assert _OFF_PAGE_SENTINEL not in str(info.value)
+        assert _VISIBLE_SENTINEL not in caplog.text
+        assert _OFF_PAGE_SENTINEL not in caplog.text
+
+    def test_default_backend_open_failure_raises_corrupt_and_never_reads_with_pypdf(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fitz = pytest.importorskip("fitz")
+        from deeptutor.utils.pdf_text import PdfTextExtractionError
+
+        data = _make_off_page_pdf()
+
+        def cannot_open(*args: object, **kwargs: object):
+            raise RuntimeError("cannot open")
+
+        monkeypatch.setattr(fitz, "open", cannot_open)
+        pypdf_reads = _count_pypdf_reads(monkeypatch)
+
+        with pytest.raises(CorruptDocumentError) as info:
+            extract_text_from_bytes("crop.pdf", data)
+
+        assert isinstance(info.value.__cause__, PdfTextExtractionError)
+        assert pypdf_reads == []
+
+    def test_encrypted_error_from_the_backend_is_propagated_unchanged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original = CorruptDocumentError(
+            "locked.pdf is encrypted and cannot be read", filename="locked.pdf"
+        )
+        _select_backend(monkeypatch, _FailingBackend(original))
+        pypdf_reads = _count_pypdf_reads(monkeypatch)
+
+        with pytest.raises(CorruptDocumentError) as info:
+            extract_text_from_bytes("locked.pdf", _make_off_page_pdf())
+
+        assert info.value is original
+        assert "failed to read PDF" not in str(info.value)
+        assert pypdf_reads == []
+
+    def test_encrypted_pdf_through_pypdfium2_keeps_the_encrypted_message(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from deeptutor.utils.pdf_text import Pypdfium2TextBackend
+
+        pytest.importorskip("pypdfium2")
+        fitz = pytest.importorskip("fitz")
+        doc = fitz.open()
+        doc.new_page().insert_text((72, 72), "Secret")
+        buf = io.BytesIO()
+        doc.save(buf, encryption=fitz.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="secret")
+        doc.close()
+        _select_backend(monkeypatch, Pypdfium2TextBackend())
+
+        with pytest.raises(CorruptDocumentError, match="encrypted and cannot be read"):
+            extract_text_from_bytes("locked.pdf", buf.getvalue())
+
+    def test_the_module_no_longer_carries_the_pypdf_fallback_state(self) -> None:
+        assert not hasattr(document_extractor_module, "PdfReader")
+        assert not hasattr(document_extractor_module, "_PypdfNotDecryptedError")
 
 # ---------------------------------------------------------------------------
 # Failure modes
@@ -683,3 +914,97 @@ class TestExtractDocumentsFromRecords:
         assert updated[0]["extracted_chars"] <= 10 + len(
             "... (truncated, 40 chars total; turn quota hit)"
         )
+
+
+class TestHasSubstantivePdfText:
+    """Phase 3.4: which extracted PDF text counts as "the parse found text"."""
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "",
+            "   \n\t\n",
+            "--- Page 1 ---",
+            "--- Page 1 ---\n",
+            "--- Page 1 ---\n\n\n--- Page 2 ---\n",
+            "--- Page 1 ---\r\n\r\n\r\n--- Page 2 ---\r\n",
+            "--- Page 1 ---\r\r--- Page 12 ---\r",
+            "\n  \n--- Page 10 ---\n \n",
+        ],
+    )
+    def test_generated_markers_and_whitespace_alone_are_not_text(self, text: str) -> None:
+        from deeptutor.utils.document_extractor import has_substantive_pdf_text
+
+        assert has_substantive_pdf_text(text) is False
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "0",
+            "7",
+            "x=1",
+            "E=mc2",
+            "---",
+            "--- Page 1 ---\n0",
+            "--- Page 1 ---\r\nx^2",
+            "--- Page 1 ---\r\n---",
+            "--- Page 1 --- extra",
+            "--- Page one ---",
+            "-- Page 1 ---",
+            "--- page 1 ---",
+            "# --- Page 1 ---",
+            " --- Page 1 ---",
+            "--- Page 1 ----",
+            "--- Page 1 ---\n[图片 1: image-01.png]",
+        ],
+    )
+    def test_anything_else_counts_however_short(self, text: str) -> None:
+        from deeptutor.utils.document_extractor import has_substantive_pdf_text
+
+        assert has_substantive_pdf_text(text) is True
+
+    def test_content_lines_drop_only_blank_and_page_marker_lines(self) -> None:
+        from deeptutor.utils.document_extractor import pdf_content_lines
+
+        text = "--- Page 1 ---\r\n\r\n0\r\n  \r\n[图片 1: image-01.png]\r--- Page 2 ---\n---\n"
+
+        assert pdf_content_lines(text) == ["0", "[图片 1: image-01.png]", "---"]
+
+    def test_it_does_not_change_its_argument(self) -> None:
+        from deeptutor.utils.document_extractor import has_substantive_pdf_text
+
+        text = "--- Page 1 ---\r\n\r\n--- Page 2 ---\r\n"
+        has_substantive_pdf_text(text)
+
+        assert text == "--- Page 1 ---\r\n\r\n--- Page 2 ---\r\n"
+
+    @pytest.mark.parametrize("pages", [1, 3])
+    def test_the_real_extractor_output_for_blank_pages_is_only_markers(self, pages: int) -> None:
+        # Pins the pattern to the real producer: if ``_extract_pdf`` changes its marker
+        # format, this fails instead of silently disabling the OCR eligibility check.
+        fitz = pytest.importorskip("fitz")
+        from deeptutor.utils.document_extractor import (
+            extract_text_from_bytes,
+            has_substantive_pdf_text,
+        )
+
+        doc = fitz.open()
+        for _ in range(pages):
+            doc.new_page()
+        text = extract_text_from_bytes("blank.pdf", doc.tobytes(), max_bytes=None, max_chars=None)
+
+        assert text.count("--- Page ") == pages
+        assert has_substantive_pdf_text(text) is False
+
+    def test_the_real_extractor_output_for_a_zero_is_text(self) -> None:
+        fitz = pytest.importorskip("fitz")
+        from deeptutor.utils.document_extractor import (
+            extract_text_from_bytes,
+            has_substantive_pdf_text,
+        )
+
+        doc = fitz.open()
+        doc.new_page().insert_text((72, 72), "0", fontsize=12)
+        text = extract_text_from_bytes("zero.pdf", doc.tobytes(), max_bytes=None, max_chars=None)
+
+        assert has_substantive_pdf_text(text) is True

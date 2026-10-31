@@ -94,6 +94,12 @@ def page_image(
 
     try:
         with pymupdf.open(source) as document:
+            if not document.is_pdf:
+                # MuPDF renders HTML, SVG and images under a ``.pdf`` name just as well, which
+                # would be served as a "source page" of a document that has none.
+                raise ValueError(
+                    "The source is not a PDF document. Open the original document."
+                )
             if document.needs_pass:
                 raise ValueError("PDF is encrypted; provide an unlocked source.")
             if not 1 <= page <= len(document):
@@ -288,6 +294,11 @@ def retrieve_visual(
 
                         matches = []
                         with pymupdf.open(source) as pdf:
+                            if not pdf.is_pdf:
+                                return VisualEvidence(
+                                    "The source is not a PDF document. Open the original document.",
+                                    error="page_unavailable",
+                                )
                             if len(pdf) > 2000 or pdf.needs_pass:
                                 return VisualEvidence(
                                     "Exact page discovery is limited to unlocked PDFs of at most 2000 pages. Select a known page directly.",

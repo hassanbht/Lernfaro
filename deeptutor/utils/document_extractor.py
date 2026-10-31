@@ -36,6 +36,7 @@ from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
 
 from deeptutor.services.rag.file_routing import FileTypeRouter
+from deeptutor.utils.public_error import redact_paths
 from deeptutor.utils.document_images import (
     EmbeddedImage,
     build_marker,
@@ -52,8 +53,6 @@ logger = logging.getLogger(__name__)
 # ``None`` to force the pure-OOXML fallback.
 _NOT_LOADED = object()
 fitz: Any = _NOT_LOADED
-PdfReader: Any = _NOT_LOADED
-_PypdfNotDecryptedError: Any = _NOT_LOADED
 DocxDocument: Any = _NOT_LOADED
 load_workbook: Any = _NOT_LOADED
 PptxPresentation: Any = _NOT_LOADED
@@ -147,11 +146,17 @@ _EPUB_BLOCK_TAGS: frozenset[str] = frozenset(
 
 
 class DocumentExtractionError(Exception):
-    """Base class for extraction failures. ``str(exc)`` is user-friendly."""
+    """Base class for extraction failures. ``str(exc)`` is user-friendly.
 
-    def __init__(self, message: str, filename: str = "") -> None:
+    ``reason`` is an optional stable machine-readable code (``"encrypted"``,
+    ``"unreadable"``, ``"geometry"``, ``"internal"`` for PDFs).  Callers branch on
+    it instead of the message; it is empty when no classification is known.
+    """
+
+    def __init__(self, message: str, filename: str = "", reason: str = "") -> None:
         super().__init__(message)
         self.filename = filename
+        self.reason = reason
 
 
 class UnsupportedDocumentError(DocumentExtractionError):
@@ -219,7 +224,9 @@ def _check_magic(ext: str, data: bytes, filename: str) -> None:
     if ext == ".pdf":
         if not data.startswith(_PDF_MAGIC):
             raise CorruptDocumentError(
-                f"{filename} does not look like a PDF (bad header)", filename=filename
+                f"{filename} does not look like a PDF (bad header)",
+                filename=filename,
+                reason="unreadable",
             )
     elif ext in {".docx", ".xlsx", ".pptx"}:
         if not data.startswith(_OOXML_MAGIC):
@@ -349,7 +356,10 @@ async def extract_text_from_path_isolated(
         error_type = error_types.get(exc.remote_type)
         if error_type is not None:
             filename = str(exc.remote_attrs.get("filename") or filename_hint or path.name)
-            raise error_type(str(exc), filename=filename) from exc
+            reason = str(exc.remote_attrs.get("reason") or "")
+            # A worker's exception text travels back as a string; whatever it
+            # names about this deployment's disk does not travel further.
+            raise error_type(redact_paths(str(exc)), filename=filename, reason=reason) from exc
         if exc.remote_module == "builtins" and exc.remote_type in {
             "OSError",
             "FileNotFoundError",
@@ -365,83 +375,85 @@ async def extract_text_from_path_isolated(
     return result
 
 
+# ``_extract_pdf`` writes one ``--- Page N ---`` line before each page's text, so a
+# parsed PDF with no text layer is still a non-empty string.  The pattern must
+# match that format exactly (a test pins it to the real extractor output).
+_PDF_PAGE_MARKER_LINE = re.compile(r"--- Page [0-9]+ ---")
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
+
+
+def pdf_content_lines(text: str) -> list[str]:
+    """The lines of extracted PDF text that are neither blank nor a page marker.
+
+    Only whole lines that are exactly a page marker are dropped; every other
+    non-blank line is returned unchanged, however short (``0``, a formula,
+    ``---``, an image marker).  The text itself is not modified.
+    """
+    return [
+        line
+        for line in _LINE_BREAK.split(text)
+        if line.strip() and not _PDF_PAGE_MARKER_LINE.fullmatch(line)
+    ]
+
+
+def has_substantive_pdf_text(text: str) -> bool:
+    """Whether text extracted from a PDF holds anything besides generated page markers.
+
+    This answers "did the native parse find text?" and says nothing about why it
+    did not (scan, blank page, vector-only content).  Image-marker lines count
+    as text here: whether they stand for real images is a question about the
+    file, not about this string (see the KB loader).
+    """
+    return bool(pdf_content_lines(text))
+
+
 def _extract_pdf(data: bytes, filename: str) -> str:
-    global fitz, PdfReader, _PypdfNotDecryptedError
-    if fitz is _NOT_LOADED:
-        try:
-            import fitz as fitz_module  # pymupdf
+    # Pilot path: text extraction goes through the capability-oriented backend.
+    # Rendering, image extraction, metadata, and annotations remain in their
+    # existing call sites for later migration stages.
+    from deeptutor.utils.pdf_text import get_pdf_text_backend
 
-            fitz = fitz_module
-        except ImportError:  # pragma: no cover
-            fitz = None
-
-    if fitz is not None:
-        try:
-            with fitz.open(stream=data, filetype="pdf") as doc:
-                if doc.is_encrypted and not doc.authenticate(""):
-                    raise CorruptDocumentError(
-                        f"{filename} is encrypted and cannot be read", filename=filename
-                    )
-                pages = [
-                    f"--- Page {i} ---\n{page.get_text() or ''}" for i, page in enumerate(doc, 1)
-                ]
-            pdf_images = extract_pdf_images(data)
-            if pdf_images.collection.images:
-                marker_by_page: dict[int, list[str]] = {}
-                for page_number, indices in pdf_images.page_map:
-                    marker_by_page[page_number] = [
-                        build_marker(pdf_images.collection.images[index]) for index in indices
-                    ]
-                pages = [
-                    page_text + ("\n" + "\n".join(marker_by_page[i]) if i in marker_by_page else "")
-                    for i, page_text in enumerate(pages, 1)
-                ]
-                note = pdf_images.collection.summary_note()
-                if note:
-                    pages.append(note)
-            return "\n\n".join(pages)
-        except CorruptDocumentError:
-            raise
-        except Exception as exc:
-            logger.warning("pymupdf failed on %s: %s — falling back to pypdf", filename, exc)
-
-    if PdfReader is _NOT_LOADED:
-        try:
-            from pypdf import PdfReader as reader_type
-            from pypdf.errors import FileNotDecryptedError
-
-            PdfReader = reader_type
-            _PypdfNotDecryptedError = FileNotDecryptedError
-        except ImportError:  # pragma: no cover
-            PdfReader = None
-            _PypdfNotDecryptedError = Exception
-
-    if PdfReader is None:
-        raise CorruptDocumentError(
-            f"{filename}: no PDF reader available (install pymupdf or pypdf)",
-            filename=filename,
-        )
     try:
-        reader = PdfReader(io.BytesIO(data))
-        if getattr(reader, "is_encrypted", False):
-            raise CorruptDocumentError(
-                f"{filename} is encrypted and cannot be read", filename=filename
-            )
-        pages = [
-            f"--- Page {i} ---\n{page.extract_text() or ''}"
-            for i, page in enumerate(reader.pages, 1)
-        ]
-        return "\n\n".join(pages)
+        result = get_pdf_text_backend().extract_text(data, filename=filename)
     except CorruptDocumentError:
+        # Encrypted / password-protected documents keep their own message.
         raise
-    except _PypdfNotDecryptedError as exc:
-        raise CorruptDocumentError(
-            f"{filename} is encrypted and cannot be read", filename=filename
-        ) from exc
     except Exception as exc:
+        # Fail closed.  pypdf used to be the fallback here, but it returns every
+        # text object in the content stream, including text outside the visible
+        # page box, so it cannot honour the backend's visible-page contract.
+        # Never return text the backend could not establish as visible.
+        logger.warning(
+            "PDF text backend failed on %s (%s); no fallback is attempted",
+            filename,
+            type(exc).__name__,
+        )
+        reason = getattr(exc, "reason", "")
+        # The backend's explanation names the file it opened on this machine, so
+        # it stays in the chain for the log rather than in the message that may
+        # reach a chat turn, a KB preview or a reading upload.
         raise CorruptDocumentError(
-            f"{filename}: failed to read PDF ({exc})", filename=filename
+            f"{filename}: failed to read PDF. The file may be damaged or incomplete.",
+            filename=filename,
+            reason=reason if isinstance(reason, str) and reason else "internal",
         ) from exc
+
+    pages = [f"--- Page {page.page_number} ---\n{page.text}" for page in result.pages]
+    pdf_images = extract_pdf_images(data)
+    if pdf_images.collection.images:
+        marker_by_page: dict[int, list[str]] = {}
+        for page_number, indices in pdf_images.page_map:
+            marker_by_page[page_number] = [
+                build_marker(pdf_images.collection.images[index]) for index in indices
+            ]
+        pages = [
+            page_text + ("\n" + "\n".join(marker_by_page[i]) if i in marker_by_page else "")
+            for i, page_text in enumerate(pages, 1)
+        ]
+        note = pdf_images.collection.summary_note()
+        if note:
+            pages.append(note)
+    return "\n\n".join(pages)
 
 
 def _extract_docx(data: bytes, filename: str) -> str:
@@ -524,7 +536,7 @@ def _extract_xlsx(data: bytes, filename: str) -> str:
         if fallback.strip():
             return fallback
         raise CorruptDocumentError(
-            f"{filename}: failed to open XLSX ({exc})", filename=filename
+            f"{filename}: failed to open XLSX ({redact_paths(str(exc))})", filename=filename
         ) from exc
     try:
         sheets: list[str] = []
@@ -581,7 +593,7 @@ def _extract_pptx(data: bytes, filename: str) -> str:
         if fallback.strip():
             return fallback
         raise CorruptDocumentError(
-            f"{filename}: failed to open PPTX ({exc})", filename=filename
+            f"{filename}: failed to open PPTX ({redact_paths(str(exc))})", filename=filename
         ) from exc
     slides: list[str] = []
     for i, slide in enumerate(prs.slides, 1):
@@ -604,7 +616,7 @@ def _extract_text_like(data: bytes, filename: str) -> str:
         return FileTypeRouter.decode_bytes(data)
     except Exception as exc:  # pragma: no cover - decode_bytes never raises
         raise CorruptDocumentError(
-            f"{filename}: failed to decode text ({exc})", filename=filename
+            f"{filename}: failed to decode text ({redact_paths(str(exc))})", filename=filename
         ) from exc
 
 
@@ -1030,11 +1042,11 @@ def normalize_epub_archive(data: bytes, filename: str) -> bytes:
             return output.getvalue()
     except zipfile.BadZipFile as exc:
         raise CorruptDocumentError(
-            f"{filename}: failed to open Office ZIP package ({exc})", filename=filename
+            f"{filename}: failed to open Office ZIP package ({redact_paths(str(exc))})", filename=filename
         ) from exc
     except OSError as exc:
         raise CorruptDocumentError(
-            f"{filename}: failed to normalize EPUB archive ({exc})", filename=filename
+            f"{filename}: failed to normalize EPUB archive ({redact_paths(str(exc))})", filename=filename
         ) from exc
 
 
@@ -1078,7 +1090,7 @@ def _open_ooxml(data: bytes, filename: str) -> zipfile.ZipFile:
         return zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
         raise CorruptDocumentError(
-            f"{filename}: failed to open Office ZIP package ({exc})", filename=filename
+            f"{filename}: failed to open Office ZIP package ({redact_paths(str(exc))})", filename=filename
         ) from exc
 
 
@@ -1095,7 +1107,7 @@ def _parse_xml_member(zf: zipfile.ZipFile, member: str, filename: str) -> Any | 
         return DefusedElementTree.fromstring(raw)
     except (DefusedElementTree.ParseError, DefusedXmlException) as exc:
         raise CorruptDocumentError(
-            f"{filename}: failed to parse {member} ({exc})", filename=filename
+            f"{filename}: failed to parse {member} ({redact_paths(str(exc))})", filename=filename
         ) from exc
 
 
@@ -1348,7 +1360,7 @@ def extract_documents_from_records(
         try:
             data = base64.b64decode(b64, validate=False)
         except Exception as exc:
-            doc_texts.append(f"[File: {filename} — could not be read: invalid base64 ({exc})]")
+            doc_texts.append(f"[File: {filename} — could not be read: invalid base64 ({redact_paths(str(exc))})]")
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
@@ -1373,7 +1385,7 @@ def extract_documents_from_records(
             )
         except DocumentExtractionError as exc:
             logger.info("Document extraction failed for %s: %s", filename, exc)
-            doc_texts.append(f"[File: {filename} — could not be read: {exc}]")
+            doc_texts.append(f"[File: {filename} — could not be read: {redact_paths(str(exc))}]")
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)

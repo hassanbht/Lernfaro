@@ -49,6 +49,15 @@ def parse_remote(
             "Docling remote mode has no server URL configured. Set one under "
             "Settings → Document Parsing."
         )
+    from deeptutor.services.security.egress import ExternalProviderDenied, require_provider
+
+    # The raw file goes to this server: local on loopback, otherwise approval.
+    try:
+        require_provider(
+            "parse:docling_remote", endpoint=config.api_base_url, local_capable=True
+        )
+    except ExternalProviderDenied as exc:
+        raise ParserError(str(exc)) from exc
 
     def report(message: str) -> None:
         if on_output:
