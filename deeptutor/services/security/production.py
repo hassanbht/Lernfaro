@@ -195,6 +195,19 @@ def collect_violations() -> list[Violation]:
             )
         )
 
+    # AI question drafting (mastery module) is off unless an operator approves a
+    # generator. Its deterministic test generator must never run in production.
+    # Checked here from the environment so this core module needs no feature import.
+    drafting = os.environ.get("DEEPTUTOR_QUESTION_DRAFTING_PROVIDER", "").strip().lower()
+    if drafting and drafting != "configured-llm":
+        violations.append(
+            Violation(
+                "question_drafting_provider_invalid",
+                "DEEPTUTOR_QUESTION_DRAFTING_PROVIDER must be unset or `configured-llm` in "
+                "production; the test generator and unknown generators are refused.",
+            )
+        )
+
     from deeptutor.services.app_update import upstream_updates_allowed
 
     if upstream_updates_allowed():

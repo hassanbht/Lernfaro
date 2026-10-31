@@ -302,6 +302,53 @@ def _signature(kp_id: str, prompt: str, options: list[PendingOption]) -> tuple:
     return (kp_id, _norm(prompt), tuple(sorted(_norm(option.body) for option in options)))
 
 
+def new_item(
+    *,
+    objective_id: str,
+    item: ValidatedItem,
+    citation: dict[str, Any] | None = None,
+    origin: str = "learner_authored",
+    draft_id: str = "",
+) -> PracticeItem:
+    return PracticeItem(
+        item_id=uuid.uuid4().hex,
+        knowledge_point_id=objective_id,
+        prompt=item.prompt,
+        options=item.options,
+        expected_label=item.expected_label,
+        explanation=item.explanation,
+        hints=item.hints,
+        difficulty=item.difficulty,
+        origin=origin,
+        citation=citation or {},
+        draft_id=draft_id,
+    )
+
+
+def add_item_in_tx(tx, created: PracticeItem) -> None:
+    """Append ``created`` inside an open path transaction, enforcing every limit.
+
+    Shared by hand authoring and draft approval so both publish through one
+    rule set: the objective must exist, per-objective and per-path limits hold,
+    and an identical live question is refused.
+    """
+
+    objective_id = created.knowledge_point_id
+    kp, _module_id, _module_name = find_knowledge_point(tx.progress, objective_id)
+    if kp is None:
+        raise AuthoringNotFound("objective_not_found", "That objective was not found.")
+    live = [p for p in tx.progress.practice_items if p.status == "published"]
+    if len(live) >= MAX_ITEMS_PER_PATH or (
+        sum(1 for p in live if p.knowledge_point_id == objective_id) >= MAX_ITEMS_PER_OBJECTIVE
+    ):
+        raise AuthoringConflict("item_limit", "This objective has reached its question limit.")
+    signature = _signature(objective_id, created.prompt, created.options)
+    if any(_signature(p.knowledge_point_id, p.prompt, p.options) == signature for p in live):
+        raise AuthoringConflict("duplicate_item", "That question already exists.")
+    tx.progress.practice_items.append(created)
+    tx.touch()
+
+
 def create_item(
     service,
     *,
@@ -312,35 +359,9 @@ def create_item(
 ) -> PracticeItem:
     """Publish a validated item. Not an attempt: no evidence, mastery or schedule change."""
 
-    created = PracticeItem(
-        item_id=uuid.uuid4().hex,
-        knowledge_point_id=objective_id,
-        prompt=item.prompt,
-        options=item.options,
-        expected_label=item.expected_label,
-        explanation=item.explanation,
-        hints=item.hints,
-        difficulty=item.difficulty,
-        citation=citation or {},
-    )
-
-    def add(tx):
-        kp, _module_id, _module_name = find_knowledge_point(tx.progress, objective_id)
-        if kp is None:
-            raise AuthoringNotFound("objective_not_found", "That objective was not found.")
-        live = [p for p in tx.progress.practice_items if p.status == "published"]
-        if len(live) >= MAX_ITEMS_PER_PATH or (
-            sum(1 for p in live if p.knowledge_point_id == objective_id) >= MAX_ITEMS_PER_OBJECTIVE
-        ):
-            raise AuthoringConflict("item_limit", "This objective has reached its question limit.")
-        signature = _signature(objective_id, item.prompt, item.options)
-        if any(_signature(p.knowledge_point_id, p.prompt, p.options) == signature for p in live):
-            raise AuthoringConflict("duplicate_item", "That question already exists.")
-        tx.progress.practice_items.append(created)
-        tx.touch()
-
+    created = new_item(objective_id=objective_id, item=item, citation=citation)
     try:
-        service.store.mutate(path_id, add)
+        service.store.mutate(path_id, lambda tx: add_item_in_tx(tx, created))
     except KeyError as exc:
         raise AuthoringNotFound("path_not_found", "That learning path was not found.") from exc
     return created

@@ -628,7 +628,8 @@ class PracticeItem(BaseModel):
     """One learner-authored multiple-choice practice question.
 
     Stored on the path aggregate (one store, one owner) and registered as a
-    real interaction only when practised. ``origin`` is always the learner:
+    real interaction only when practised. ``origin`` is always the learner (a
+    hand-written item, or an AI draft the learner reviewed and approved):
     nothing here is system-verified. ``citation`` is a validated ``SourceRef``
     plus its public form when the learner cited a page of their own material;
     an empty citation means "no source claimed", never "verified".
@@ -644,9 +645,63 @@ class PracticeItem(BaseModel):
     explanation: str
     hints: list[str] = Field(default_factory=list)
     difficulty: str = ""
-    origin: Literal["learner_authored"] = "learner_authored"
+    origin: Literal["learner_authored", "learner_approved_ai_draft"] = "learner_authored"
     citation: dict[str, Any] = Field(default_factory=dict)
     status: Literal["published", "retired"] = "published"
+    created_at: float = Field(default_factory=time.time)
+    #: The reviewed AI draft this item was approved from; empty when hand-written.
+    draft_id: str = ""
+
+
+class QuestionDraftOption(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    text: str
+    correct: bool = False
+
+
+class QuestionDraft(BaseModel):
+    """One AI-proposed practice question awaiting the learner's review.
+
+    Never practised, never graded and never shown to Adaptive Practice: only an
+    explicit approval turns it into a :class:`PracticeItem`. ``evidence`` holds
+    citations the server resolved and checked against the selected source
+    pages; ``source`` pins the document version the draft was generated from.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    draft_id: str
+    batch_id: str
+    knowledge_point_id: str
+    language: str
+    prompt: str
+    options: list[QuestionDraftOption]
+    explanation: str
+    hints: list[str] = Field(default_factory=list)
+    difficulty: str = ""
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    source: dict[str, Any] = Field(default_factory=dict)
+    generation: dict[str, Any] = Field(default_factory=dict)
+    status: Literal["needs_review", "approved", "rejected", "stale_source"] = "needs_review"
+    edited: bool = False
+    approved_item_id: str = ""
+    revision: int = 1
+    created_at: float = Field(default_factory=time.time)
+    updated_at: float = Field(default_factory=time.time)
+
+
+class QuestionDraftBatch(BaseModel):
+    """One generation request, keyed by the client's request id for retries."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    batch_id: str
+    knowledge_point_id: str
+    status: Literal["completed", "generation_failed"]
+    error_code: str = ""
+    draft_ids: list[str] = Field(default_factory=list)
+    generation: dict[str, Any] = Field(default_factory=dict)
     created_at: float = Field(default_factory=time.time)
 
 
@@ -705,6 +760,10 @@ class LearningProgress(BaseModel):
     # ``exclude=True`` keeps keys/hints out of every ordinary ``model_dump``;
     # the store's persistence helper adds them back explicitly.
     practice_items: list[PracticeItem] = Field(default_factory=list, exclude=True)
+    # AI-proposed questions under review, and the requests that produced them.
+    # Excluded like ``practice_items``: drafts carry a proposed answer key.
+    question_drafts: list[QuestionDraft] = Field(default_factory=list, exclude=True)
+    question_draft_batches: list[QuestionDraftBatch] = Field(default_factory=list, exclude=True)
     feynman_retries: dict[str, int] = Field(default_factory=dict)
     feynman_explanations: dict[str, str] = Field(default_factory=dict)
     stage_failure_counts: dict[str, int] = Field(default_factory=dict)

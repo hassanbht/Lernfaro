@@ -1,5 +1,5 @@
 {
-  "fingerprint": "b1dcf2cefc93497478574dcc036bc5e0afcfd7b1a468bfe92f5da5c9b4f452aa",
+  "fingerprint": "fefbfbc56d21338fe5d9df1c277d70ddb660b890681d1c3da261a80b78385ed0",
   "routers": {
     "deeptutor.api.routers.auth:router": [
       {
@@ -6064,6 +6064,70 @@
       {
         "path": "/items/{path_id}/{item_id}",
         "name": "retire_practice_item",
+        "kind": "http",
+        "methods": [
+          "DELETE"
+        ]
+      },
+      {
+        "path": "/drafting/status",
+        "name": "drafting_status",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/drafting/objectives",
+        "name": "drafting_objectives",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/drafts/generate",
+        "name": "generate_drafts",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/drafts",
+        "name": "list_drafts",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/drafts/{path_id}/{draft_id}",
+        "name": "update_draft",
+        "kind": "http",
+        "methods": [
+          "PATCH"
+        ]
+      },
+      {
+        "path": "/drafts/{path_id}/{draft_id}/approve",
+        "name": "approve_draft",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/drafts/{path_id}/{draft_id}/reject",
+        "name": "reject_draft",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/drafts/{path_id}/{draft_id}",
+        "name": "delete_draft",
         "kind": "http",
         "methods": [
           "DELETE"

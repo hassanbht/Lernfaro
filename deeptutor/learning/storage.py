@@ -717,12 +717,18 @@ class LearningStore:
 
     @staticmethod
     def _dump_state(progress: LearningProgress) -> dict[str, Any]:
-        """The persisted form. ``practice_items`` hold answer keys and hints, so
+        """The persisted form. ``practice_items`` and ``question_drafts`` hold answer keys and hints, so
         the model excludes them from every ordinary ``model_dump`` (API, prompts,
         exports); only persistence adds them back."""
 
         data = progress.model_dump(mode="json")
         data["practice_items"] = [item.model_dump(mode="json") for item in progress.practice_items]
+        data["question_drafts"] = [
+            draft.model_dump(mode="json") for draft in progress.question_drafts
+        ]
+        data["question_draft_batches"] = [
+            batch.model_dump(mode="json") for batch in progress.question_draft_batches
+        ]
         return data
 
     @classmethod

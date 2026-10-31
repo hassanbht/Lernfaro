@@ -69,6 +69,8 @@ RULES_VERSION = "practice.v1"
 #: ever grade, resume or replace interactions that carry it, so a question the
 #: tutor posed in chat is never silently taken over (or abandoned) by practice.
 SESSION_PREFIX = "practice:"
+#: Item origins a learner is responsible for (never shown as verified).
+_LEARNER_ORIGINS = ("learner_authored", "learner_approved_ai_draft")
 
 TIER_FOUNDATION = "foundation"
 TIER_STANDARD = "standard"
@@ -818,8 +820,9 @@ def _session_fields(progress: LearningProgress, interaction: MasteryInteraction)
             attempt=attempt_number(progress, pending.knowledge_point_id),
         ),
         "grounding": _grounding(pending),
-        # Honest provenance: a learner-authored question is never "verified".
-        "origin": "learner_authored" if pending.origin == "learner_authored" else "mastery_path",
+        # Honest provenance: a learner-authored question, or an AI draft the
+        # learner approved, is never "verified".
+        "origin": pending.origin if pending.origin in _LEARNER_ORIGINS else "mastery_path",
         "citation": citation,
         # Counts and already-requested hints only; unrequested hint text and
         # the answer key never travel with a session.

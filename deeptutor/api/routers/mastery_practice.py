@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from deeptutor.api.routers import mastery_path
-from deeptutor.learning import practice, practice_authoring
+from deeptutor.learning import practice, practice_authoring, question_drafting
 
 router = APIRouter()
 
@@ -215,5 +215,174 @@ async def retire_practice_item(path_id: str, item_id: str) -> dict[str, Any]:
     def work() -> dict[str, Any]:
         practice_authoring.retire_item(_service(), path_id, item_id)
         return {"status": "retired"}
+
+    return await _run(work)
+
+
+# --------------------------------------------------------------------------
+# AI question drafts: generated on request, reviewed and approved by the learner
+# --------------------------------------------------------------------------
+
+
+class PdfPagesSource(_Strict):
+    kind: Literal["pdf_pages"]
+    kb_ref: str = Field(min_length=1, max_length=200)
+    document_key: str = Field(min_length=1, max_length=500)
+    pages: list[Annotated[int, Field(ge=1, le=100000)]] = Field(
+        min_length=1, max_length=question_drafting.MAX_PAGES
+    )
+    focus: str = Field(default="", max_length=question_drafting.MAX_FOCUS_CHARS * 2)
+
+
+class NotebookBlockSource(_Strict):
+    kind: Literal["notebook_block"]
+    doc_id: str = Field(min_length=1, max_length=64)
+    block_id: str = Field(min_length=1, max_length=80)
+    focus: str = Field(default="", max_length=question_drafting.MAX_FOCUS_CHARS * 2)
+
+
+class GenerateDraftsRequest(_Strict):
+    path_id: str = Field(min_length=1, max_length=128)
+    objective_id: str = Field(min_length=1, max_length=128)
+    language: str = Field(min_length=2, max_length=16)
+    count: int = Field(default=3, ge=1, le=question_drafting.MAX_QUESTIONS)
+    request_id: str = Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")
+    source: Annotated[PdfPagesSource | NotebookBlockSource, Field(discriminator="kind")]
+
+
+class EvidenceInput(_Strict):
+    page: int = Field(ge=1, le=100000)
+    quote: str = Field(min_length=1, max_length=practice_authoring.MAX_QUOTE * 2)
+
+
+class UpdateDraftRequest(_Strict):
+    revision: int = Field(ge=1)
+    objective_id: str = Field(min_length=1, max_length=128)
+    prompt: str = Field(max_length=practice_authoring.MAX_PROMPT * 2)
+    options: list[OptionInput] = Field(max_length=practice_authoring.MAX_OPTIONS * 2)
+    explanation: str = Field(max_length=practice_authoring.MAX_EXPLANATION * 2)
+    hints: list[Annotated[str, Field(max_length=practice_authoring.MAX_HINT * 2)]] = Field(
+        default_factory=list, max_length=practice_authoring.MAX_HINTS + 2
+    )
+    difficulty: str | None = Field(default=None, max_length=16)
+    evidence: list[EvidenceInput] = Field(min_length=1, max_length=3)
+
+
+class ApproveDraftRequest(_Strict):
+    revision: int | None = Field(default=None, ge=1)
+
+
+@router.get("/drafting/status")
+async def drafting_status() -> dict[str, Any]:
+    """Whether AI drafting is enabled here. Reads configuration; contacts no provider."""
+
+    return question_drafting.drafting_status()
+
+
+@router.get("/drafting/objectives")
+async def drafting_objectives() -> dict[str, Any]:
+    """The learner's own objectives a draft can be filed under (names only)."""
+
+    return await _run(lambda: {"objectives": question_drafting.list_objectives(_service())})
+
+
+@router.post("/drafts/generate", status_code=201)
+async def generate_drafts(body: GenerateDraftsRequest) -> dict[str, Any]:
+    """Draft questions from a source the learner can read. Nothing is published."""
+
+    _check_ids(body.path_id, body.objective_id)
+    source = body.source
+    if isinstance(source, PdfPagesSource):
+
+        def resolve():
+            return question_drafting.resolve_pdf_pages(
+                source.kb_ref, source.document_key, source.pages, focus=source.focus
+            )
+
+    else:
+
+        def resolve():
+            return question_drafting.resolve_notebook_block(
+                source.doc_id, source.block_id, focus=source.focus
+            )
+
+    try:
+        return await question_drafting.generate_drafts(
+            _service(),
+            path_id=body.path_id,
+            objective_id=body.objective_id,
+            language=body.language,
+            count=body.count,
+            request_id=body.request_id,
+            resolve_source=resolve,
+        )
+    except practice_authoring.AuthoringError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={"code": exc.code, "field": exc.field, "message": str(exc)},
+        ) from exc
+
+
+@router.get("/drafts")
+async def list_drafts(path_id: str, include_closed: bool = False) -> dict[str, Any]:
+    _check_ids(path_id)
+    return await _run(
+        lambda: {
+            "drafts": question_drafting.list_drafts(
+                _service(), path_id, include_closed=include_closed
+            )
+        }
+    )
+
+
+@router.patch("/drafts/{path_id}/{draft_id}")
+async def update_draft(path_id: str, draft_id: str, body: UpdateDraftRequest) -> dict[str, Any]:
+    _check_ids(path_id, draft_id, body.objective_id)
+    return await _run(
+        lambda: {
+            "draft": question_drafting.update_draft(
+                _service(),
+                path_id=path_id,
+                draft_id=draft_id,
+                expected_revision=body.revision,
+                prompt=body.prompt,
+                options=[(option.text, option.correct) for option in body.options],
+                explanation=body.explanation,
+                hints=body.hints,
+                difficulty=body.difficulty,
+                objective_id=body.objective_id,
+                evidence=[(row.page, row.quote) for row in body.evidence],
+            )
+        }
+    )
+
+
+@router.post("/drafts/{path_id}/{draft_id}/approve")
+async def approve_draft(path_id: str, draft_id: str, body: ApproveDraftRequest) -> dict[str, Any]:
+    """Publish a reviewed draft as a practice question. Not an attempt; no mastery change."""
+
+    _check_ids(path_id, draft_id)
+    return await _run(
+        lambda: question_drafting.approve_draft(
+            _service(), path_id=path_id, draft_id=draft_id, expected_revision=body.revision
+        )
+    )
+
+
+@router.post("/drafts/{path_id}/{draft_id}/reject")
+async def reject_draft(path_id: str, draft_id: str) -> dict[str, Any]:
+    _check_ids(path_id, draft_id)
+    return await _run(
+        lambda: {"draft": question_drafting.reject_draft(_service(), path_id, draft_id)}
+    )
+
+
+@router.delete("/drafts/{path_id}/{draft_id}")
+async def delete_draft(path_id: str, draft_id: str) -> dict[str, Any]:
+    _check_ids(path_id, draft_id)
+
+    def work() -> dict[str, Any]:
+        question_drafting.delete_draft(_service(), path_id, draft_id)
+        return {"status": "deleted"}
 
     return await _run(work)
