@@ -646,6 +646,7 @@ from deeptutor.api.routers.audience import router as audience_router  # noqa: E4
 from deeptutor.api.routers.audience import require_guardian_audience  # noqa: E402
 from deeptutor.api.routers.adaptive import router as adaptive_router  # noqa: E402
 from deeptutor.api.routers.learning_video import router as learning_video_router  # noqa: E402
+from deeptutor.api.routers import commerce as commerce_router  # noqa: E402
 
 # Auth router is public — login/logout/register/status require no token
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
@@ -713,6 +714,27 @@ app.include_router(
     prefix="/api/learning-video",
     tags=["learning-video"],
     dependencies=[Depends(require_auth)],
+)
+
+# Commerce is authenticated but not a learning surface: a restricted learning
+# account still owns its subscription and must be able to read it. The admin
+# router enforces `require_admin` per endpoint; the public webhook router is
+# registered separately because payment providers cannot hold a session.
+app.include_router(
+    commerce_router.router,
+    prefix="/api/commerce",
+    tags=["commerce"],
+    dependencies=[Depends(require_auth)],
+)
+app.include_router(
+    commerce_router.admin_router,
+    prefix="/api/commerce/admin",
+    tags=["commerce-admin"],
+)
+app.include_router(
+    commerce_router.webhook_router,
+    prefix="/api/commerce",
+    tags=["commerce-webhook"],
 )
 app.include_router(question.router, prefix="/api/question", tags=["question"], dependencies=_auth)
 app.include_router(knowledge.router, prefix="/api", tags=["knowledge-bases"], dependencies=_auth)

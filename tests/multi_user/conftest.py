@@ -64,6 +64,12 @@ def mu_isolated_root(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(grants, "GRANTS_DIR", system_root / "grants")
     monkeypatch.setattr(guardians, "GUARDIANS_FILE", system_root / "guardians.json")
     monkeypatch.setattr(audit, "SYSTEM_ROOT", system_root)
+
+    # Commerce records live under the same deployment tree, so a test that
+    # grants an entitlement must never write into the developer's data/system.
+    from deeptutor.commerce import paths as commerce_paths
+
+    monkeypatch.setattr(commerce_paths, "SYSTEM_ROOT", system_root)
     monkeypatch.setattr(
         device_credentials,
         "DEVICE_CREDENTIALS_FILE",
