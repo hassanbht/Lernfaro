@@ -9,7 +9,9 @@
 data/
 /multi-user/
 # Local development documents; public guides live in docs-for-user/.
-/docs/
+/docs/*
+# Inert upstream reference copies (disabled workflows / sync config) stay tracked.
+!/docs/upstream-reference/
 /design-qa.md
 /site/
 .claude
@@ -27,6 +29,7 @@ data/
 *.pdf
 !tests/fixtures/lightrag_bridge/original.pdf
 !tests/fixtures/lightrag_bridge/mineru-v2-current/*_origin.pdf
+!tests/fixtures/pdf_text/persian_mixed.pdf
 
 # ============================================
 # Python Related

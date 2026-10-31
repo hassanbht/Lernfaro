@@ -278,7 +278,7 @@ If Docker is not installed yet, [install Docker](https://docs.docker.com/get-doc
 docker run --rm --name deeptutor \
   -p 127.0.0.1:3782:3782 \
   -v deeptutor-data:/app/data \
-  ghcr.io/hkuds/deeptutor:latest
+  smarttutor:local
 ```
 
 Open [http://127.0.0.1:3782](http://127.0.0.1:3782), configure model providers in **Settings → Providers**, and press `Ctrl+C` when you are done. The named `deeptutor-data` volume keeps settings and local data for the next run.
@@ -411,10 +411,15 @@ deeptutor start --dev
 <details>
 <summary><b>Option 3 — Docker</b> · one self-contained container</summary>
 
+> **Private product note:** `ghcr.io/hkuds/deeptutor` is the upstream image and
+> is listed for reference only. The private product is not published there; build
+> it from this checkout with `docker build --target production -t smarttutor:local .`
+> (or use the Compose manifests) and run `smarttutor:local` instead.
+
 One container for the full Web app. Images on GitHub Container Registry:
 
-- `ghcr.io/hkuds/deeptutor:latest` — latest stable release
-- `ghcr.io/hkuds/deeptutor:<version>` — exact release without the leading `v` (for example `:1.6.3`); pre-releases receive only their version tag
+- `ghcr.io/hkuds/deeptutor:latest` — latest stable release (upstream reference only)
+- `ghcr.io/hkuds/deeptutor:<version>` — exact release without the leading `v` (for example `:1.6.3`); pre-releases receive only their version tag (upstream reference only)
 
 > See [CONTAINERIZATION.md](./docs-for-user/CONTAINERIZATION.md) for podman/rootless/read-only-rootfs deployments and the full per-installation guide.
 
@@ -422,7 +427,7 @@ One container for the full Web app. Images on GitHub Container Registry:
 docker run --rm --name deeptutor \
   -p 127.0.0.1:3782:3782 \
   -v deeptutor-data:/app/data \
-  ghcr.io/hkuds/deeptutor:latest
+  smarttutor:local
 ```
 
 To choose a host content folder at container startup, mount it at the stable
@@ -436,7 +441,7 @@ docker run --rm --name deeptutor \
   -v "$PWD/deeptutor-workspace:/workspace" \
   -e DEEPTUTOR_WORKSPACE_ROOT=/workspace \
   -e DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS=/workspace \
-  ghcr.io/hkuds/deeptutor:latest
+  smarttutor:local
 ```
 
 For Compose, set `DEEPTUTOR_WORKSPACE_HOST=/absolute/host/folder` before
@@ -487,7 +492,7 @@ docker run --rm --name deeptutor \
   -p 127.0.0.1:3782:3782 -p 127.0.0.1:8001:8001 \
   --add-host=host.docker.internal:host-gateway \
   -v deeptutor-data:/app/data \
-  ghcr.io/hkuds/deeptutor:latest
+  smarttutor:local
 ```
 
 Then in **Settings → Providers**, point the provider Base URL at `host.docker.internal`:

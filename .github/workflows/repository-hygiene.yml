@@ -10,6 +10,10 @@ on:
       - main
       - dev
 
+# Read-only token: the job only checks out and inspects files.
+permissions:
+  contents: read
+
 jobs:
   hygiene:
     name: Check tracked generated files

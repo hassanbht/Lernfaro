@@ -28,6 +28,22 @@ GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/HKUDS/DeepTutor/releas
 GITHUB_LATEST_RELEASE_WEB_URL = "https://github.com/HKUDS/DeepTutor/releases/latest"
 VERSION_CHECK_TTL_SECONDS = 24 * 60 * 60
 LAUNCHER_PID_ENV = "DEEPTUTOR_LAUNCHER_PID"
+
+# Product fail-closed gate. This private product is derived from HKUDS/DeepTutor,
+# and every check/update path in this module still points at the public upstream
+# release feed and the public ``deeptutor`` PyPI project. Running either would
+# replace the product with an upstream build, so they are blocked unless an
+# operator explicitly opts in with this *process* environment variable. It is
+# deliberately NOT a persisted runtime setting: ``system.json`` from an older
+# install (``version_check_enabled: true``) cannot re-enable it. A future reviewed
+# product release mechanism should replace the URLs above and the pip target in
+# ``deeptutor.runtime.update_worker`` before this switch is ever turned on.
+ALLOW_UPSTREAM_UPDATES_ENV = "DEEPTUTOR_ALLOW_UPSTREAM_UPDATES"
+UPSTREAM_UPDATES_DISABLED_REASON = (
+    "Upstream update checks and self-update are disabled for this product build. "
+    "Product updates are delivered by the operator's reviewed release process."
+)
+UPSTREAM_UPDATES_DISABLED_COMMAND = "Not available (upstream updates are disabled)"
 SYSTEMD_UPDATE_REASON = (
     "In-app updates are unavailable under a systemd service because systemd may stop "
     "the update worker with the service. Stop the service, upgrade DeepTutor with "
@@ -39,6 +55,23 @@ JobStatus = Literal["pending", "handoff", "running", "restarting", "succeeded", 
 
 _STABLE_VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 _CURRENT_VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)")
+
+
+def upstream_updates_allowed() -> bool:
+    """Return whether the operator explicitly re-enabled upstream updates."""
+    return os.getenv(ALLOW_UPSTREAM_UPDATES_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def product_self_update_allowed() -> bool:
+    """Whether this product build may perform managed self-updates.
+
+    The commercial product never replaces itself with the public upstream
+    ``deeptutor`` PyPI package.  This is deliberately not tied to any
+    environment variable: no ordinary runtime opt-in can enable it.  Low-level
+    update mechanics remain available to tests via dependency injection.
+    """
+
+    return False
 
 
 class VersionCheckError(RuntimeError):
@@ -217,6 +250,20 @@ def running_under_systemd_service() -> bool:
 
 
 def detect_installation() -> Installation:
+    """Classify the install, never advertising an upstream update when blocked."""
+
+    # The product never self-updates from the public upstream package, even
+    # when read-only upstream diagnostics are enabled.
+    installation = _classify_installation()
+    return replace(
+        installation,
+        automatic_update=False,
+        command=UPSTREAM_UPDATES_DISABLED_COMMAND,
+        reason=UPSTREAM_UPDATES_DISABLED_REASON,
+    )
+
+
+def _classify_installation() -> Installation:
     """Classify only layouts whose update ownership is unambiguous."""
 
     if _running_in_container():
@@ -309,6 +356,10 @@ class VersionCheckService:
         self._lock = asyncio.Lock()
 
     def cached(self) -> VersionCheckResult | None:
+        # Re-check the diagnostic gate at read time: a cache populated while
+        # upstream checks were enabled must not leak after they are disabled.
+        if not upstream_updates_allowed():
+            return None
         if self._cache is None or self._cached_at is None:
             return None
         if self._clock() - self._cached_at >= self._ttl_seconds:
@@ -316,6 +367,10 @@ class VersionCheckService:
         return replace(self._cache, cached=True)
 
     async def check(self, *, force: bool = False) -> VersionCheckResult:
+        if not upstream_updates_allowed():
+            # Checked before the cache and before any client is built: no
+            # request to the upstream release feed can leave this process.
+            raise VersionCheckError(UPSTREAM_UPDATES_DISABLED_REASON)
         async with self._lock:
             if not force and (cached := self.cached()) is not None:
                 return cached
@@ -664,10 +719,13 @@ def reset_version_check_service_for_tests(service: VersionCheckService | None = 
 
 
 __all__ = [
+    "ALLOW_UPSTREAM_UPDATES_ENV",
     "Installation",
     "LAUNCHER_PID_ENV",
     "ReleaseInfo",
     "SYSTEMD_UPDATE_REASON",
+    "UPSTREAM_UPDATES_DISABLED_COMMAND",
+    "UPSTREAM_UPDATES_DISABLED_REASON",
     "UpdateInProgressError",
     "UpdateJob",
     "UpdateJobStore",
@@ -675,6 +733,8 @@ __all__ = [
     "VersionCheckError",
     "VersionCheckResult",
     "VersionCheckService",
+    "product_self_update_allowed",
+    "upstream_updates_allowed",
     "detect_installation",
     "get_version_check_service",
     "launch_update_worker",

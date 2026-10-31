@@ -184,6 +184,15 @@ def resolve_branch_target(git: Git, branch: str) -> BranchTarget:
     )
 
 
+def is_upstream_target(git: Git, target: BranchTarget) -> bool:
+    """Return whether the selected target points at the upstream project."""
+    if target.remote == "upstream":
+        return True
+    url = git.run(["remote", "get-url", target.remote], check=False).stdout
+    lowered = url.lower()
+    return "hkuds/deeptutor" in lowered or "hkuds:deeptutor" in lowered
+
+
 def fetch_remote(git: Git, target: BranchTarget) -> None:
     print(f"Fetching latest refs from {target.remote} ...")
     git.run(["fetch", "--prune", target.remote], timeout=None)
@@ -353,11 +362,27 @@ def pull_updates(git: Git, target: BranchTarget) -> list[str]:
     return [line for line in changed.splitlines() if line.strip()]
 
 
-def run_update(repo_root: Path, *, assume_yes: bool) -> int:
+def run_update(repo_root: Path, *, assume_yes: bool, allow_upstream: bool = False) -> int:
     git = Git(repo_root)
     ensure_git_checkout(git)
     branch = current_branch(git)
     target = resolve_branch_target(git, branch)
+    upstream = is_upstream_target(git, target)
+    if upstream and not allow_upstream:
+        raise UpdateError(
+            "Upstream synchronization is disabled by default for this product. "
+            "The selected target is an upstream remote/branch "
+            f"({target.display_remote_ref}). Re-run with --allow-upstream only "
+            "after reviewing the target remote and branch."
+        )
+    if upstream:
+        print()
+        print("WARNING: upstream target selected:")
+        print(f"  remote: {target.remote}")
+        print(f"  branch: {target.remote_branch}")
+        print("This can replace the private product with upstream code.")
+        # Upstream targets always require explicit interactive confirmation.
+        assume_yes = False
     fetch_remote(git, target)
     verify_remote_branch(git, target)
     gap = analyze_gap(git, target)
@@ -408,6 +433,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Skip the interactive confirmation after printing the branch comparison.",
     )
     parser.add_argument(
+        "--allow-upstream",
+        action="store_true",
+        help="Explicitly allow synchronizing with an upstream remote/branch. "
+        "Requires interactive confirmation of the target remote and branch.",
+    )
+    parser.add_argument(
         "--repo",
         type=Path,
         default=PROJECT_ROOT,
@@ -419,7 +450,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     try:
-        return run_update(args.repo.resolve(), assume_yes=args.yes)
+        return run_update(args.repo.resolve(), assume_yes=args.yes, allow_upstream=args.allow_upstream)
     except KeyboardInterrupt:
         print()
         print("Update cancelled.")

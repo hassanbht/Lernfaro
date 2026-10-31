@@ -112,6 +112,38 @@ def test_update_refuses_diverged_branches(tmp_path: Path) -> None:
     assert _git(checkout, "rev-parse", "HEAD") != _git(checkout, "rev-parse", "origin/main")
 
 
+def test_update_refuses_an_upstream_remote_without_explicit_opt_in(tmp_path: Path) -> None:
+    update = _load_update_module()
+    seed, checkout = _create_checkout(tmp_path)
+    _push_remote_commit(seed, "main")
+    # A checkout tracking a remote named ``upstream`` is the product's upstream.
+    _git(checkout, "remote", "rename", "origin", "upstream")
+    before = _git(checkout, "rev-parse", "HEAD")
+
+    exit_code = update.main(["--repo", str(checkout), "--yes"])
+
+    assert exit_code == 1
+    assert _git(checkout, "rev-parse", "HEAD") == before
+    assert (checkout / "app.txt").read_text(encoding="utf-8") == "v1\n"
+    # Refused before any fetch: the remote-tracking ref never saw the new commit.
+    assert _git(checkout, "rev-parse", "upstream/main") == before
+
+
+def test_upstream_project_urls_are_recognised_under_any_remote_name(tmp_path: Path) -> None:
+    update = _load_update_module()
+    _seed, checkout = _create_checkout(tmp_path)
+    git = update.Git(checkout)
+    target = update.resolve_branch_target(git, "main")
+
+    assert update.is_upstream_target(git, target) is False
+    for url in (
+        "https://github.com/HKUDS/DeepTutor.git",
+        "git@github.com:HKUDS/DeepTutor.git",
+    ):
+        _git(checkout, "remote", "set-url", "origin", url)
+        assert update.is_upstream_target(git, target) is True
+
+
 def test_dependency_hints_cover_backend_and_frontend_manifests() -> None:
     update = _load_update_module()
 

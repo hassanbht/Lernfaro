@@ -31,6 +31,11 @@ on:
       - "web/**"
       - ".github/workflows/tests.yml"
 
+# Read-only token: jobs check out code, use caches, upload artifacts (runtime
+# token) and write the step summary; none needs a write scope.
+permissions:
+  contents: read
+
 jobs:
   lint:
     name: Lint and Format

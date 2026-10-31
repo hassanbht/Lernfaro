@@ -11,13 +11,19 @@ import pytest
 import yaml
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+# The upstream publish workflows are disabled in this product repository: they
+# live outside ``.github/workflows`` as inert reference copies (see
+# ``tests/test_fork_release_containment.py``). The tag-validation contract is
+# kept under test so re-enabling a reviewed product workflow starts from a
+# verified guard.
+DISABLED_WORKFLOWS = REPOSITORY_ROOT / "docs" / "upstream-reference" / "disabled-workflows"
 RELEASE_WORKFLOWS = {
     "docker": (
-        REPOSITORY_ROOT / ".github" / "workflows" / "docker-release.yml",
+        DISABLED_WORKFLOWS / "docker-release.yml.disabled",
         "build-and-push",
     ),
     "pypi": (
-        REPOSITORY_ROOT / ".github" / "workflows" / "pypi-release.yml",
+        DISABLED_WORKFLOWS / "pypi-release.yml.disabled",
         "build-and-publish",
     ),
 }

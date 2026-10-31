@@ -5,7 +5,10 @@ from pathlib import Path
 import pytest
 
 from deeptutor.runtime.update_worker import build_update_command, run_update_worker
-from deeptutor.services.app_update import UpdateJob, UpdateJobStore
+from deeptutor.services.app_update import (
+    UpdateJob,
+    UpdateJobStore,
+)
 
 
 def _handoff_job(tmp_path: Path) -> tuple[UpdateJobStore, UpdateJob]:
@@ -21,7 +24,8 @@ def _handoff_job(tmp_path: Path) -> tuple[UpdateJobStore, UpdateJob]:
     return store, job
 
 
-def test_worker_updates_then_restarts(tmp_path: Path) -> None:
+def test_worker_updates_then_restarts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("deeptutor.runtime.update_worker.product_self_update_allowed", lambda: True)
     store, job = _handoff_job(tmp_path)
     captured: dict[str, object] = {}
 
@@ -48,7 +52,8 @@ def test_worker_updates_then_restarts(tmp_path: Path) -> None:
     assert store.load().restart_count == 1
 
 
-def test_worker_failure_is_durable_and_restores_app(tmp_path: Path) -> None:
+def test_worker_failure_is_durable_and_restores_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("deeptutor.runtime.update_worker.product_self_update_allowed", lambda: True)
     store, _job = _handoff_job(tmp_path)
     restarted: list[UpdateJob] = []
 
@@ -66,7 +71,8 @@ def test_worker_failure_is_durable_and_restores_app(tmp_path: Path) -> None:
     assert restarted and restarted[0].status == "failed"
 
 
-def test_worker_recovery_reports_and_skips_on_corrupt_state(tmp_path: Path) -> None:
+def test_worker_recovery_reports_and_skips_on_corrupt_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("deeptutor.runtime.update_worker.product_self_update_allowed", lambda: True)
     store, _job = _handoff_job(tmp_path)
     restarted: list[UpdateJob] = []
     corrupt_state = "{ not valid json"
@@ -92,8 +98,45 @@ def test_worker_recovery_reports_and_skips_on_corrupt_state(tmp_path: Path) -> N
     assert "pip exited with status 7" in log
 
 
-def test_update_command_rejects_non_stable_or_injected_versions() -> None:
+def test_update_command_rejects_non_stable_or_injected_versions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "deeptutor.runtime.update_worker.product_self_update_allowed", lambda: True
+    )
     with pytest.raises(ValueError):
         build_update_command("1.7.0rc1")
     with pytest.raises(ValueError):
         build_update_command("1.7.0; touch /tmp/nope")
+
+
+def test_update_command_fail_closed_without_operator_opt_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(RuntimeError, match="disabled for this product build"):
+        build_update_command("1.7.0")
+
+
+def test_worker_never_runs_pip_for_a_stale_job_when_blocked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A durable job written before the gate existed must not reach upstream PyPI."""
+
+    store, _job = _handoff_job(tmp_path)
+    commands: list[list[str]] = []
+    restarted: list[UpdateJob] = []
+
+    result = run_update_worker(
+        store_root=store.root,
+        parent_pid=123,
+        wait_for_parent=lambda _pid: None,
+        command_runner=lambda command, _cwd, _log: commands.append(command) or 0,
+        restart_launcher=lambda value, _log: restarted.append(value),
+    )
+
+    assert result == 1
+    assert commands == []
+    assert store.load().status == "failed"
+    assert "disabled for this product build" in (store.load().error or "")
+    # The app is still restored on the same trusted restart vector.
+    assert restarted and restarted[0].status == "failed"

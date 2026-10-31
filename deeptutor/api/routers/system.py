@@ -22,6 +22,7 @@ from deeptutor.multi_user.context import get_current_user
 from deeptutor.runtime import memory_probe
 from deeptutor.services.app_update import (
     SYSTEMD_UPDATE_REASON,
+    UPSTREAM_UPDATES_DISABLED_REASON,
     Installation,
     UpdateInProgressError,
     UpdateJob,
@@ -34,6 +35,8 @@ from deeptutor.services.app_update import (
     launcher_available,
     running_under_systemd_service,
     update_store_root,
+    product_self_update_allowed,
+    upstream_updates_allowed,
 )
 from deeptutor.services.config import (
     get_runtime_settings_service,
@@ -203,7 +206,9 @@ def _update_payload(
 
 async def _checked_update_payload(*, force: bool = False) -> dict[str, Any]:
     settings = get_runtime_settings_service().load_system()
-    enabled = bool(settings["version_check_enabled"])
+    # The persisted/process setting alone never reaches the network: the product
+    # gate must also be open (see ``app_update.ALLOW_UPSTREAM_UPDATES_ENV``).
+    enabled = bool(settings["version_check_enabled"]) and upstream_updates_allowed()
     installation = get_update_installation()
     service = get_version_check_service()
     if not enabled:
@@ -268,6 +273,8 @@ async def get_update_job() -> dict[str, Any] | None:
 async def request_managed_update(_request: ManagedUpdateRequest) -> dict[str, Any]:
     """Reserve one safe update for the supervising launcher to apply."""
 
+    if not product_self_update_allowed():
+        raise HTTPException(status_code=409, detail=UPSTREAM_UPDATES_DISABLED_REASON)
     settings = get_runtime_settings_service().load_system()
     if not settings["version_check_enabled"]:
         raise HTTPException(status_code=409, detail="Version checks are disabled")

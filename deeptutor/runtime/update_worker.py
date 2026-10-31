@@ -11,11 +11,21 @@ import time
 from typing import Callable
 
 from deeptutor.runtime.process import is_process_alive
-from deeptutor.services.app_update import UpdateJob, UpdateJobStore
+from deeptutor.services.app_update import (
+    UPSTREAM_UPDATES_DISABLED_REASON,
+    UpdateJob,
+    UpdateJobStore,
+    product_self_update_allowed,
+)
 
 
 def build_update_command(target_version: str) -> list[str]:
     """Return the only package mutation the worker is allowed to execute."""
+
+    # ``deeptutor==<version>`` resolves against the public upstream PyPI project.
+    # A durable job written before this gate existed must not reach it.
+    if not product_self_update_allowed():
+        raise RuntimeError(UPSTREAM_UPDATES_DISABLED_REASON)
 
     # Round-trip through the job validator instead of accepting arbitrary text.
     validated = UpdateJob.from_dict(
