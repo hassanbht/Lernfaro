@@ -6,8 +6,11 @@ const fixture = vi.hoisted(() => ({
   calls: [] as Array<{ query: string; signal?: AbortSignal }>,
 }));
 
+// The real hook always exposes the i18n instance; the picker reads
+// `i18n.language` to format timestamps in the selected interface locale. A
+// fake that omits it makes the component throw before any search runs.
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
 vi.mock("@/components/common/PickerShell", () => ({
   default: ({

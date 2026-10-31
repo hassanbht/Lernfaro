@@ -6,6 +6,7 @@ import i18n from "i18next";
 import {
   ensureLanguage,
   initI18n,
+  languageDirection,
   normalizeLanguage,
   type AppLanguage,
 } from "./init";
@@ -46,8 +47,11 @@ export function I18nProvider({
         await i18n.changeLanguage(nextLang);
       }
       if (cancelled) return;
-      // Keep <html lang="..."> in sync for accessibility & Intl defaults.
+      // Keep <html lang="..."> in sync for accessibility & Intl defaults, and
+      // flip the document direction so the whole layout — not just the text —
+      // follows the selected locale. `fa-IR` is RTL; every other bundle is LTR.
       document.documentElement.lang = nextLang;
+      document.documentElement.dir = languageDirection(nextLang);
       setReadyLanguage(nextLang);
     });
     return () => {

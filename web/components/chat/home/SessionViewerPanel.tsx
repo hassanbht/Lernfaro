@@ -884,7 +884,7 @@ function TabBar({
                 onClick={() => onSelect(tab.id)}
                 aria-pressed={active}
                 aria-label={tab.label}
-                className={`inline-flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2.5 pr-1 text-left ${TAB_FOCUS}`}
+                className={`inline-flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2.5 pr-1 text-start ${TAB_FOCUS}`}
               >
                 <Icon size={13} strokeWidth={1.8} className="shrink-0" />
                 <span className="truncate">{tab.label}</span>
@@ -1084,7 +1084,7 @@ function ActivityOpener({
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className={`group flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[12.5px] font-medium text-[var(--foreground)] transition-colors ${ACTIVITY_ROW_HOVER} focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ring)]`}
+          className={`group flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[12.5px] font-medium text-[var(--foreground)] transition-colors ${ACTIVITY_ROW_HOVER} focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ring)]`}
         >
           <FileUp size={15} strokeWidth={1.7} aria-hidden="true" className="shrink-0 text-[var(--muted-foreground)]" />
           <span className="min-w-0 flex-1 truncate">{t("Open a local file")}</span>
@@ -1094,7 +1094,7 @@ function ActivityOpener({
           <button
             type="button"
             onClick={onOpenMarkdownNote}
-            className={`group flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[12.5px] font-medium text-[var(--foreground)] transition-colors ${ACTIVITY_ROW_HOVER} focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ring)]`}
+            className={`group flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[12.5px] font-medium text-[var(--foreground)] transition-colors ${ACTIVITY_ROW_HOVER} focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ring)]`}
           >
             <NotebookPen size={15} strokeWidth={1.7} aria-hidden="true" className="shrink-0 text-[var(--muted-foreground)]" />
             <span className="min-w-0 flex-1 truncate">{t("Markdown note")}</span>

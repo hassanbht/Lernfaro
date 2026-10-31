@@ -195,7 +195,7 @@ export default function StarterSuggestions({
                   disabled={disabled}
                   onClick={() => onPick(item.prompt)}
                   aria-label={item.prompt}
-                  className="group/line flex max-w-full items-baseline gap-2 py-[5px] text-left font-serif text-[15.5px] leading-[1.45] tracking-[-0.005em] text-[color-mix(in_srgb,var(--foreground)_72%,transparent)] transition-colors duration-200 hover:text-[var(--primary)] focus-visible:text-[var(--primary)] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
+                  className="group/line flex max-w-full items-baseline gap-2 py-[5px] text-start font-serif text-[15.5px] leading-[1.45] tracking-[-0.005em] text-[color-mix(in_srgb,var(--foreground)_72%,transparent)] transition-colors duration-200 hover:text-[var(--primary)] focus-visible:text-[var(--primary)] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <span className="truncate">{item.label}</span>
                   {/* The arrow is the invitation: coloured at rest so the line

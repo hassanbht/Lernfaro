@@ -4,6 +4,7 @@ import { PageHeader, PAGE_SECTION_TITLE_CLASS, pageGridClass } from '@/component
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
+import { localizeCopy } from "@/i18n/localized-copy";
 import { useCapabilityFilter } from "@/features/capabilities/useCapabilityCatalog";
 import {
   ArrowUpRight,
@@ -281,9 +282,12 @@ export function visibleGroups(
 export { GROUPS as DASHBOARD_GROUPS };
 
 export default function SpaceDashboard() {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const zh = i18n.language?.toLowerCase().startsWith("zh");
-  const tr = useCallback((l: Lang) => (zh ? l.zh : l.en), [zh]);
+  const tr = useCallback(
+    (l: Lang) => localizeCopy(l, i18n.language, t),
+    [i18n.language, t],
+  );
 
   const [counts, setCounts] = useState<Partial<Record<DashKey, number>>>({});
 

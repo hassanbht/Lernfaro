@@ -30,7 +30,10 @@ def _catalog(locale: str) -> dict[str, str]:
     return json.loads((WEB / f"locales/{locale}/app.json").read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("raw", ["de", "DE", " de ", "german", "deutsch", "de-DE", "de_AT"])
+# `de_AT` is deliberately absent: Austrian German is its own interface locale
+# (`de-AT`) since the Persian/Austrian release, so it must not collapse into
+# `de`. See tests/i18n/test_persian_and_austrian_locales.py.
+@pytest.mark.parametrize("raw", ["de", "DE", " de ", "german", "deutsch", "de-DE", "de-CH"])
 def test_normalizer_accepts_german_spellings(raw: str) -> None:
     assert _normalize_language(raw) == "de"
 

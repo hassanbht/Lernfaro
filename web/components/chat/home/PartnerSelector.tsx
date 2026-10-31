@@ -48,7 +48,7 @@ export default function PartnerSelector({
             key={partner.partner_id}
             onClick={() => onSelect(partner.partner_id)}
             aria-pressed={selected === partner.partner_id}
-            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--muted)]"
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-start text-sm hover:bg-[var(--muted)]"
           >
             <PartnerAvatar
               name={partner.name}

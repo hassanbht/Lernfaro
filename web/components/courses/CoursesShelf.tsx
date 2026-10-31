@@ -194,7 +194,7 @@ export default function CoursesShelf() {
                     {counts.get(course.id) ?? 0}
                   </span>
                   {lastActive.has(course.id) ? (
-                    <span className="ml-auto">
+                    <span className="ms-auto">
                       {formatRelativeTime(
                         lastActive.get(course.id) ?? 0,
                         i18n.language,
@@ -209,7 +209,7 @@ export default function CoursesShelf() {
           <button
             type="button"
             onClick={() => setDialogOpen(true)}
-            className="group flex min-h-32 flex-col items-start justify-center gap-2 rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)]/40 p-4 text-left transition-colors hover:border-[var(--foreground)]/25 hover:bg-[var(--card)]"
+            className="group flex min-h-32 flex-col items-start justify-center gap-2 rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)]/40 p-4 text-start transition-colors hover:border-[var(--foreground)]/25 hover:bg-[var(--card)]"
           >
             <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]">
               {courses.length === 0 ? (

@@ -322,7 +322,7 @@ export default function OrganizedSessionList({
             }
           }}
           className={`group/session flex min-w-0 items-center gap-1.5 rounded-lg py-1.5 pr-1 transition-colors ${
-            child ? "ml-4 border-l border-[var(--border)]/60 pl-2" : "pl-1.5"
+            child ? "ml-4 border-s border-[var(--border)]/60 pl-2" : "pl-1.5"
           } ${
             active
               ? "bg-background/60 text-[var(--foreground)]"
@@ -687,7 +687,7 @@ export default function OrganizedSessionList({
           // had it a hair smaller than a caption and uppercase, which shouted
           // in a list of 12.5px rows and did nothing whatsoever to the CJK
           // titles most of these groups actually carry.
-          className="group/heading flex w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-[12.5px] font-medium text-[var(--foreground)] transition-colors hover:bg-background/40 hover:text-[var(--foreground)]"
+          className="group/heading flex w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-start text-[12.5px] font-medium text-[var(--foreground)] transition-colors hover:bg-background/40 hover:text-[var(--foreground)]"
         >
           {!recent && <GroupMark entry={entry} />}
           <span className="min-w-0 truncate">{recent ? t("Recent") : entry.label}</span>
@@ -718,7 +718,7 @@ export default function OrganizedSessionList({
         )}
         </div>
         {collapsed ? null : (
-          <div className={recent ? "" : "ml-1.5 border-l border-[var(--border)]/40 pl-1"}>
+          <div className={recent ? "" : "ml-1.5 border-s border-[var(--border)]/40 pl-1"}>
             {visibleRows.map((session) => renderRow(session))}
             {entry.rows.length > limit && (
               <button type="button" className="px-2 py-1 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
@@ -802,7 +802,7 @@ function MenuButton({
       role="menuitem"
       disabled={disabled}
       onClick={onClick}
-      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--muted)] disabled:opacity-50 ${
+      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start transition-colors hover:bg-[var(--muted)] disabled:opacity-50 ${
         danger ? "text-[var(--destructive)]" : "text-[var(--foreground)]"
       }`}
     >

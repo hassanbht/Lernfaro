@@ -202,7 +202,7 @@ export default function PersonaSelector({
               <button
                 type="button"
                 onClick={() => pick("")}
-                className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors active:bg-[var(--muted)]/70 ${
+                className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-start transition-colors active:bg-[var(--muted)]/70 ${
                   !value
                     ? "bg-[var(--primary)]/[0.06]"
                     : "hover:bg-[var(--muted)]/45"
@@ -241,7 +241,7 @@ export default function PersonaSelector({
                   key={persona.name}
                   type="button"
                   onClick={() => pick(persona.name)}
-                  className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors active:bg-[var(--muted)]/70 ${
+                  className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-start transition-colors active:bg-[var(--muted)]/70 ${
                     selected
                       ? "bg-[var(--primary)]/[0.06]"
                       : "hover:bg-[var(--muted)]/45"

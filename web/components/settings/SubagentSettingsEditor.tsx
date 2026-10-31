@@ -5,6 +5,7 @@ import { useStagedSettings } from "@/features/settings/store/useStagedSettings";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { localizeCopy } from "@/i18n/localized-copy";
 
 import {
   SettingRow,
@@ -322,9 +323,12 @@ const APPROVALS: { value: string; label: Lang }[] = [
 ];
 
 export function SubagentSettingsEditor({ kind }: { kind: string }) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const zh = i18n.language?.toLowerCase().startsWith("zh");
-  const tr = useCallback((l: Lang) => (zh ? l.zh : l.en), [zh]);
+  const tr = useCallback(
+    (l: Lang) => localizeCopy(l, i18n.language, t),
+    [i18n.language, t],
+  );
 
   const [options, setOptions] = useState<SubagentBackendOptions | null>(null);
   const [liveConfig, setLiveConfig] = useState<SubagentBackendConfig>({

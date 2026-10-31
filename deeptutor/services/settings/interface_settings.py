@@ -19,7 +19,10 @@ from deeptutor.response_languages import SUPPORTED_RESPONSE_LANGUAGES
 from deeptutor.services.path_service import get_path_service
 from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
 
-UiLanguage = Literal["en", "zh", "fr", "de", "uk", "pl"]
+# Interface locales the web bundles ship. `fa-IR` and `de-AT` are region-qualified
+# on purpose: they are distinct products (Persian RTL; Austrian German), and a
+# bare `de`/`fa` would make the stored preference ambiguous.
+UiLanguage = Literal["en", "zh", "fr", "de", "uk", "pl", "fa-IR", "de-AT"]
 
 DEFAULT_UI_SETTINGS: dict[str, Any] = {
     # "snow" is the pure-white neutral theme, shown as "Default" in the UI.
@@ -94,6 +97,8 @@ def _normalize_language(language: Any, default: str = "en") -> str:
     - zh/chinese/cn -> zh
     - fr/french -> fr
     - de/german/deutsch -> de
+    - de-AT/austrian/österreichisch -> de-AT
+    - fa/persian/farsi -> fa-IR
     - uk/ukrainian/ua -> uk
     - pl/polish/polski -> pl
 
@@ -113,8 +118,15 @@ def _normalize_language(language: Any, default: str = "en") -> str:
             return "zh"
         if s == "french" or base == "fr":
             return "fr"
+        # Checked before the generic German branch so an Austrian preference
+        # cannot silently collapse back into `de`. A German region other than
+        # Austria still resolves to `de` (e.g. de-CH, de-DE).
+        if s == "de-at" or s in {"austrian", "österreichisch"}:
+            return "de-AT"
         if s in {"german", "deutsch"} or base == "de":
             return "de"
+        if s in {"persian", "farsi"} or base == "fa":
+            return "fa-IR"
         if s == "ukrainian" or base in {"uk", "ua"}:
             return "uk"
         if s in {"polish", "polski"} or base == "pl":

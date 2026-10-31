@@ -4,6 +4,7 @@ import { pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { localizeCopy } from "@/i18n/localized-copy";
 import { Cpu, Loader2, Plug, Plus, Trash2, X } from "lucide-react";
 
 import { agentGlyph } from "@/components/agents/agent-icons";
@@ -39,9 +40,12 @@ function backendLabel(kind: string): string {
 }
 
 export default function ConnectedAgents() {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const zh = i18n.language?.toLowerCase().startsWith("zh");
-  const tr = useCallback((l: Lang) => (zh ? l.zh : l.en), [zh]);
+  const tr = useCallback(
+    (l: Lang) => localizeCopy(l, i18n.language, t),
+    [i18n.language, t],
+  );
 
   const [backends, setBackends] = useState<SubagentBackendInfo[]>([]);
   const [connections, setConnections] = useState<SubagentConnection[]>([]);

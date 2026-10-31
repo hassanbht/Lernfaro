@@ -13,8 +13,10 @@ import {
   getSubagentSettings,
 } from "@/lib/subagents-api";
 
+// Legacy `{ zh, en }` labels are resolved through `t`, so the fake must expose
+// a translator as well as the language the real hook always provides.
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ i18n: { language: "en" } }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
 
 const staged = vi.hoisted(() => {

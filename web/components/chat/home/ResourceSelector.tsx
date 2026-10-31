@@ -186,7 +186,7 @@ export default function ResourceSelector({
                     disabled={unavailable && !active}
                     aria-pressed={active}
                     onClick={() => onToggle(option.id)}
-                    className={`flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors ${
+                    className={`flex w-full items-start gap-2.5 px-3 py-2.5 text-start transition-colors ${
                       unavailable && !active
                         ? "cursor-not-allowed opacity-45"
                         : active

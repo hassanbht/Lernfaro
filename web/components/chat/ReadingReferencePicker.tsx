@@ -335,7 +335,7 @@ export default function ReadingReferencePicker({
         ) : null}
 
         <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)]">
-          <aside className="flex min-h-0 flex-col border-b border-[var(--border)] bg-[var(--background)]/40 p-4 md:border-b-0 md:border-r">
+          <aside className="flex min-h-0 flex-col border-b border-[var(--border)] bg-[var(--background)]/40 p-4 md:border-b-0 md:border-e">
             <div className="relative mb-3">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted-foreground)]" />
               <input
@@ -367,7 +367,7 @@ export default function ReadingReferencePicker({
                         onClick={() =>
                           setActiveMaterialId(material.material_id)
                         }
-                        className={`flex w-full items-center gap-3 px-3 py-3 text-left transition-colors ${
+                        className={`flex w-full items-center gap-3 px-3 py-3 text-start transition-colors ${
                           active
                             ? "bg-[var(--primary)]/8"
                             : "hover:bg-[var(--muted)]/40"
@@ -442,7 +442,7 @@ export default function ReadingReferencePicker({
                         type="button"
                         key={unit.locator}
                         onClick={() => toggleUnit(unit)}
-                        className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors ${
+                        className={`flex w-full items-start gap-3 px-4 py-3 text-start transition-colors ${
                           checked
                             ? "bg-[var(--primary)]/8"
                             : "hover:bg-[var(--muted)]/30"

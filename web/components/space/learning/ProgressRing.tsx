@@ -23,7 +23,18 @@
  * the border it is drawn from. A ring is a footnote to the title next to it;
  * at 2.5px it read as the loudest thing on the card, and at low percentages
  * a thick round cap turns a real value into what looks like a stuck spinner.
+ *
+ * *Latin digits in a Persian UI*. The figure is the one number on the card, so
+ * it is written the way the rest of the locale writes numbers (`۲۵`, not `25`)
+ * — the ring is what a reader scans, and a numeral from another script reads
+ * as a different system leaking into theirs.
  */
+"use client";
+
+import { useTranslation } from "react-i18next";
+
+import { formatCount } from "@/lib/datetime";
+
 export function ProgressRing({
   value,
   size = 32,
@@ -36,10 +47,11 @@ export function ProgressRing({
   stroke?: number;
   showLabel?: boolean;
 }) {
+  const { i18n } = useTranslation();
   const safe = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
-  const percent = Math.round(safe * 100);
+  const percent = formatCount(safe * 100, i18n.language);
   const complete = safe >= 1;
 
   return (

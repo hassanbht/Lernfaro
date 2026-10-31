@@ -372,9 +372,17 @@
   .dt-select {
     background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23909090' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>");
     background-repeat: no-repeat;
+    /* Logical inset + logical padding so the painted arrow and the text that
+       must clear it both move to the inline-start side in RTL. */
     background-position: right 0.7rem center;
     background-size: 14px 14px;
     padding-right: 2.15rem;
+  }
+
+  [dir="rtl"] .dt-select {
+    background-position: left 0.7rem center;
+    padding-right: 0;
+    padding-left: 2.15rem;
   }
 }
 
@@ -1453,4 +1461,70 @@ a[href^="#dt-locator-"]:hover {
 .watching-surface[data-browsing] .watching-mobile-tabs {
   visibility: hidden;
   pointer-events: none;
+}
+
+/* ────────────────────────────────────────────────────────────────────────────
+   Writing direction (LTR / RTL)
+
+   `dir` is set on <html> before first paint by LanguageScript and kept in sync
+   by I18nProvider. Because it lives on the document element, block flow, inline
+   text order, flex row order, `text-align: start/end`, scrollbar side and
+   flow-relative `inset` all follow it with no rules here — which is why this
+   block is deliberately small. It covers only what `direction` does *not* fix:
+
+     1. Persian glyph coverage (local system fonts only, no downloaded font).
+     2. LTR isolation for technical values inside an RTL document.
+     3. Opt-in mirroring for directional icons (never applied automatically:
+        mirroring charts, players, diagrams or logos breaks them).
+
+   Layouts that hardcode physical utilities (ml-/mr-/pl-/pr-/left-/right-,
+   text-left/text-right) do not flip. The shell, auth and settings surfaces are
+   converted to logical utilities; remaining surfaces are tracked in
+   docs-for-user/PRODUCT_IDENTITY_AND_LOCALIZATION.md.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+html[dir="rtl"] body {
+  /* Geist/Lora carry no Arabic-script glyphs, so the stack continues into
+     locally installed Persian faces. Nothing is fetched from a CDN. */
+  font-family:
+    var(--font-sans),
+    "Vazirmatn",
+    "Noto Naskh Arabic",
+    "Iranian Sans",
+    "Segoe UI",
+    Tahoma,
+    system-ui,
+    sans-serif;
+}
+
+/* Code, URLs, identifiers, hashes and tokens keep LTR reading order even
+   inside an RTL paragraph, and are isolated so neighbouring punctuation is
+   not reordered around them. */
+html[dir="rtl"] pre,
+html[dir="rtl"] code,
+html[dir="rtl"] kbd,
+html[dir="rtl"] samp,
+html[dir="rtl"] .font-mono,
+html[dir="rtl"] [data-bidi="ltr"] {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: start;
+}
+
+/* A short Latin run (brand name, email, filename) inside RTL prose. */
+.bidi-isolate {
+  unicode-bidi: isolate;
+}
+
+/* Opt-in, so icons are mirrored deliberately rather than in bulk. */
+html[dir="rtl"] .dt-flip-rtl {
+  transform: scaleX(-1);
+}
+
+/* Native form controls inherit the document direction; the explicit rule keeps
+   Safari rendering the selection list on the correct side. */
+html[dir="rtl"] select,
+html[dir="rtl"] input,
+html[dir="rtl"] textarea {
+  text-align: start;
 }

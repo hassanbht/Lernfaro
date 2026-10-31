@@ -25,7 +25,10 @@ export type ResponseLanguage =
   | "ar"
   | "pl"
   | "uk"
-  | "ms";
+  | "ms"
+  // Persian. Bare `fa` on purpose: the *interface* locale is `fa-IR`, but the
+  // answer language is a model-output choice and must stay independent of it.
+  | "fa";
 
 const SUPPORTED_RESPONSE_LANGUAGE_CODES: readonly ResponseLanguage[] = [
   "en",
@@ -43,6 +46,7 @@ const SUPPORTED_RESPONSE_LANGUAGE_CODES: readonly ResponseLanguage[] = [
   "pl",
   "uk",
   "ms",
+  "fa",
 ];
 
 export function isResponseLanguage(value: unknown): value is ResponseLanguage {
@@ -68,6 +72,8 @@ const RESPONSE_LANGUAGE_ALIASES: Record<string, ResponseLanguage> = {
   malay: "ms",
   "bahasa melayu": "ms",
   "zh-cn": "zh",
+  persian: "fa",
+  farsi: "fa",
 };
 
 export const ACTIVE_SESSION_STORAGE_KEY = "deeptutor.activeSessionId.tab";

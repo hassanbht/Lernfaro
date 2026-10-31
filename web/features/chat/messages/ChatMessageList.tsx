@@ -364,7 +364,7 @@ function ProcessFold({
         type="button"
         onClick={() => setUserOpen(!open)}
         aria-expanded={open}
-        className="group/act flex items-center gap-2 text-left text-[12px] font-medium text-[var(--muted-foreground)]/55 transition-colors hover:text-[var(--foreground)]"
+        className="group/act flex items-center gap-2 text-start text-[12px] font-medium text-[var(--muted-foreground)]/55 transition-colors hover:text-[var(--foreground)]"
       >
         {toolCalls > 0
           ? t("{{count}} tool calls", { count: toolCalls })
@@ -564,7 +564,7 @@ export function GeneratedFileCards({
               key={key}
               type="button"
               onClick={onOpen ? () => onOpen(a) : undefined}
-              className="group block w-full max-w-[min(520px,90%)] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] text-left shadow-sm transition hover:border-[var(--border)]"
+              className="group block w-full max-w-[min(520px,90%)] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] text-start shadow-sm transition hover:border-[var(--border)]"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -607,7 +607,7 @@ export function GeneratedFileCards({
               <button
                 type="button"
                 onClick={onOpen ? () => onOpen(a) : undefined}
-                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition hover:bg-[var(--muted)]/30"
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-start transition hover:bg-[var(--muted)]/30"
               >
                 <span className="min-w-0">
                   <span className="block truncate text-[12.5px] font-medium text-[var(--foreground)]">
@@ -635,7 +635,7 @@ export function GeneratedFileCards({
             key={key}
             type="button"
             onClick={onOpen ? () => onOpen(a) : undefined}
-            className="group flex w-full max-w-[min(520px,90%)] items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 text-left shadow-sm transition hover:border-[var(--border)] hover:bg-[var(--muted)]/30"
+            className="group flex w-full max-w-[min(520px,90%)] items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 text-start shadow-sm transition hover:border-[var(--border)] hover:bg-[var(--muted)]/30"
           >
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--background)]">
               <Icon className={`h-[18px] w-[18px] ${spec.tint}`} />
@@ -1927,7 +1927,7 @@ export const UserMessage = memo(function UserMessage({
             )}
           </div>
         ) : null}
-        {discardFailed && <p role="alert" className="max-w-full text-right text-xs text-[var(--destructive)]">
+        {discardFailed && <p role="alert" className="max-w-full text-end text-xs text-[var(--destructive)]">
           {t("This draft could not be discarded. Please retry or copy it before leaving.")}
         </p>}
         {!editing && refTreeItems.length > 0 && (
@@ -1986,7 +1986,7 @@ UserMessage.displayName = "UserMessage";
 function ReadingPassageQuote({ quote, href }: { quote: string; href?: string }) {
   const { t } = useTranslation();
   const className =
-    "mb-1.5 block border-l-2 border-[color-mix(in_srgb,var(--primary)_45%,transparent)] pl-2.5 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]";
+    "mb-1.5 block border-s-2 border-[color-mix(in_srgb,var(--primary)_45%,transparent)] pl-2.5 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]";
   const text = <span className="line-clamp-3">{quote}</span>;
   return href ? (
     <a
@@ -2523,7 +2523,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                   </div>
                 )}
                 {costSummary && (
-                  <div className="ml-auto">
+                  <div className="ms-auto">
                     <UsageFooter turn={costSummary} session={usageByRow.get(i) ?? costSummary} />
                   </div>
                 )}

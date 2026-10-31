@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Loader2, Lock, Search, Wrench, X } from "lucide-react";
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
+import { localizeCopy } from "@/i18n/localized-copy";
 
 import { useSettings } from "@/features/settings/store/SettingsStore";
 import { SettingsPageHeader } from "@/components/settings/shared";
@@ -120,6 +121,26 @@ export default function ToolsSettingsPage() {
     });
   };
 
+  /**
+   * Hint copy arrives from the backend in English and Chinese only. Chinese
+   * keeps the backend text; every other interface language asks the catalog,
+   * keyed by the English hint, and falls back to that English hint when the
+   * catalog has no entry for it.
+   */
+  const hintsFor = (tool: BuiltinTool) => {
+    const base = tool.hints[hintLanguage] ?? tool.hints.en;
+    if (hintLanguage === "zh") return base;
+    const translate = (value?: string) => (value ? t(value) : value);
+    return {
+      ...base,
+      short_description: translate(base.short_description),
+      when_to_use: translate(base.when_to_use),
+      input_format: translate(base.input_format),
+      guideline: translate(base.guideline),
+      note: translate(base.note),
+    };
+  };
+
   const sections = useMemo<ToolSection[] | null>(() => {
     if (!tools) return null;
     const zh = language === "zh";
@@ -146,36 +167,37 @@ export default function ToolsSettingsPage() {
     if (experience.length) {
       out.push({
         key: "experience",
-        label: zh ? "体验增强" : "Experience Enhancement",
+        label: zh ? "体验增强" : t("Experience Enhancement"),
         hint: zh
           ? "用户可选；按需为 chat agent 开启或关闭。"
-          : "User-toggleable. Switch on or off to shape the chat agent's behavior.",
+          : t("User-toggleable. Switch on or off to shape the chat agent's behavior."),
         tools: experience,
       });
     }
     if (builtin.length) {
       out.push({
         key: "builtin",
-        label: zh ? "内置工具" : "Built-in Tools",
+        label: zh ? "内置工具" : t("Built-in Tools"),
         hint: zh
           ? "Chat agent 在需要时自动挂载，无需手动开关。"
-          : "Mounted automatically by the chat agent when needed. Not user-toggleable.",
+          : t("Mounted automatically by the chat agent when needed. Not user-toggleable."),
         tools: builtin,
       });
     }
     for (const [cap, list] of capabilities) {
-      const label = CAPABILITY_LABELS[cap]?.[zh ? "zh" : "en"] ?? cap;
+      const copy = CAPABILITY_LABELS[cap];
+      const label = copy ? localizeCopy(copy, language, t) : cap;
       out.push({
         key: `cap:${cap}`,
-        label: zh ? `${label} · 能力工具` : `${label} · Capability Tools`,
+        label: `${label} · ${zh ? "能力工具" : t("Capability Tools")}`,
         hint: zh
           ? "该能力的专属工具，仅在此能力运行时挂载。"
-          : "Tools specific to this capability; mounted only when it runs.",
+          : t("Tools specific to this capability; mounted only when it runs."),
         tools: list,
       });
     }
     return out;
-  }, [tools, language]);
+  }, [tools, language, t]);
 
   const filteredSections = useMemo<ToolSection[] | null>(() => {
     if (!sections) return null;
@@ -186,7 +208,7 @@ export default function ToolsSettingsPage() {
       .map((section) => ({
         ...section,
         tools: section.tools.filter((tool) => {
-          const hints = tool.hints[hintLanguage] ?? tool.hints.en;
+          const hints = hintsFor(tool);
           const alternateHints =
             tool.hints[hintLanguage === "zh" ? "en" : "zh"] ?? tool.hints.en;
           const searchableText = [
@@ -318,7 +340,7 @@ export default function ToolsSettingsPage() {
                 <div className="border-t border-[var(--border)]/60">
                   {list.map((tool, idx) => {
                     const isOpen = expanded.has(tool.name);
-                    const hints = tool.hints[hintLanguage] ?? tool.hints.en;
+                    const hints = hintsFor(tool);
                     const isPending = pending.has(tool.name);
                     const isComingSoon = !!tool.coming_soon;
                     const isAvailable = tool.available !== false;

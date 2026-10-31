@@ -16,6 +16,10 @@ SUPPORTED_RESPONSE_LANGUAGES: tuple[str, ...] = (
     "pl",
     "uk",
     "ms",
+    # Persian: the interface locale is `fa-IR`, but model output takes the bare
+    # language base, so a Persian reader can keep an English UI and still get
+    # Persian answers.
+    "fa",
 )
 
 

@@ -49,7 +49,7 @@ export default function PartnerGroupSelector({
             key={group.group_id}
             onClick={() => onSelect(group.group_id)}
             aria-pressed={selected === group.group_id}
-            className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--muted)]"
+            className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-start text-sm hover:bg-[var(--muted)]"
           >
             <span>
               {group.emoji || '👥'} {group.name}
