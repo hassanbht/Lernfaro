@@ -309,6 +309,20 @@ export interface DraftingStatus {
   test_provider: boolean;
   max_questions: number;
   max_pages: number;
+  /** Request and storage limits the server enforces (absent on older servers). */
+  limits?: DraftingLimits;
+}
+
+export interface DraftingLimits {
+  max_questions: number;
+  max_pages: number;
+  max_source_chars: number;
+  max_output_tokens: number;
+  timeout_seconds: number;
+  hourly_requests: number;
+  daily_requests: number;
+  max_open_drafts: number;
+  review_days: number;
 }
 
 export interface DraftObjective {
@@ -327,7 +341,7 @@ export interface DraftEvidence extends PracticeCitation {
   quote: string;
 }
 
-export type DraftStatus = "needs_review" | "approved" | "rejected" | "stale_source";
+export type DraftStatus = "needs_review" | "approved" | "rejected" | "stale_source" | "expired";
 
 export interface QuestionDraft {
   draft_id: string;

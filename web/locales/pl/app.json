@@ -6436,6 +6436,11 @@
   "None of the generated questions passed validation. Try other pages.": "Żadne z wygenerowanych pytań nie przeszło walidacji. Spróbuj innych stron.",
   "Drafting took too long and was stopped. Try again.": "Tworzenie wersji roboczych trwało zbyt długo i zostało przerwane. Spróbuj ponownie.",
   "Drafting failed. Try again later.": "Tworzenie wersji roboczych nie powiodło się. Spróbuj ponownie później.",
+  "You have reached the drafting limit for now. Try again later.": "Na razie osiągnięto limit tworzenia wersji roboczych. Spróbuj ponownie później.",
+  "Another drafting request is still running. Wait for it to finish.": "Inne żądanie utworzenia wersji roboczych jest jeszcze w toku. Poczekaj, aż się zakończy.",
+  "This draft expired without review. Generate new drafts.": "Ta wersja robocza wygasła bez przejrzenia. Utwórz nowe wersje robocze.",
+  "The drafting service is busy. Try again later.": "Usługa tworzenia wersji roboczych jest zajęta. Spróbuj ponownie później.",
+  "The selected pages are too long to draft from. Choose fewer pages.": "Wybrane strony są zbyt długie, aby utworzyć z nich wersje robocze. Wybierz mniej stron.",
   "AI question drafting is not available. You can still write questions yourself.": "Tworzenie pytań przez AI jest niedostępne. Nadal możesz pisać pytania samodzielnie.",
   "Something went wrong. Please try again.": "Coś poszło nie tak. Spróbuj ponownie.",
   "AI-drafted, reviewed and approved by you. Not independently verified.": "Utworzone przez AI, przejrzane i zatwierdzone przez Ciebie. Niezweryfikowane niezależnie."

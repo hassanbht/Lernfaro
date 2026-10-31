@@ -6315,6 +6315,11 @@
   "None of the generated questions passed validation. Try other pages.": "Keine der generierten Fragen hat die Prüfung bestanden. Versuche andere Seiten.",
   "Drafting took too long and was stopped. Try again.": "Das Entwerfen hat zu lange gedauert und wurde abgebrochen. Versuche es erneut.",
   "Drafting failed. Try again later.": "Das Entwerfen ist fehlgeschlagen. Versuche es später erneut.",
+  "You have reached the drafting limit for now. Try again later.": "Du hast das Limit für Entwürfe vorerst erreicht. Versuche es später erneut.",
+  "Another drafting request is still running. Wait for it to finish.": "Eine andere Entwurfsanfrage läuft noch. Warte, bis sie abgeschlossen ist.",
+  "This draft expired without review. Generate new drafts.": "Dieser Entwurf ist ohne Prüfung abgelaufen. Erstelle neue Entwürfe.",
+  "The drafting service is busy. Try again later.": "Der Dienst für Entwürfe ist ausgelastet. Versuche es später erneut.",
+  "The selected pages are too long to draft from. Choose fewer pages.": "Die ausgewählten Seiten sind für Entwürfe zu lang. Wähle weniger Seiten.",
   "AI question drafting is not available. You can still write questions yourself.": "KI-Fragenentwürfe sind nicht verfügbar. Du kannst Fragen weiterhin selbst schreiben.",
   "Something went wrong. Please try again.": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
   "AI-drafted, reviewed and approved by you. Not independently verified.": "Von KI entworfen, von dir geprüft und freigegeben. Nicht unabhängig überprüft."

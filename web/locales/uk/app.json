@@ -6436,6 +6436,11 @@
   "None of the generated questions passed validation. Try other pages.": "Жодне згенероване питання не пройшло валідацію. Спробуйте інші сторінки.",
   "Drafting took too long and was stopped. Try again.": "Створення чернеток тривало надто довго й було зупинене. Спробуйте ще раз.",
   "Drafting failed. Try again later.": "Не вдалося створити чернетки. Спробуйте пізніше.",
+  "You have reached the drafting limit for now. Try again later.": "Наразі ви досягли ліміту створення чернеток. Спробуйте пізніше.",
+  "Another drafting request is still running. Wait for it to finish.": "Інший запит на створення чернеток ще виконується. Зачекайте, доки він завершиться.",
+  "This draft expired without review. Generate new drafts.": "Термін дії цієї чернетки минув без перевірки. Створіть нові чернетки.",
+  "The drafting service is busy. Try again later.": "Служба створення чернеток зайнята. Спробуйте пізніше.",
+  "The selected pages are too long to draft from. Choose fewer pages.": "Вибрані сторінки задовгі для створення чернеток. Виберіть менше сторінок.",
   "AI question drafting is not available. You can still write questions yourself.": "Створення питань ШІ недоступне. Ви й надалі можете писати питання самостійно.",
   "Something went wrong. Please try again.": "Щось пішло не так. Спробуйте ще раз.",
   "AI-drafted, reviewed and approved by you. Not independently verified.": "Створено ШІ, перевірено й схвалено вами. Незалежно не перевірено."

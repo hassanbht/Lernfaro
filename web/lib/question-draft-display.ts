@@ -66,6 +66,7 @@ export const DRAFT_STATUS_KEYS: Record<DraftStatus, string> = {
   approved: "Approved",
   rejected: "Rejected",
   stale_source: "Source changed",
+  expired: "Expired",
 };
 
 export function draftStatusKey(status: string): string {
@@ -99,6 +100,15 @@ export const DRAFT_ERROR_KEYS: Record<string, string> = {
   no_valid_drafts: "None of the generated questions passed validation. Try other pages.",
   generation_timeout: "Drafting took too long and was stopped. Try again.",
   generation_error: "Drafting failed. Try again later.",
+  output_too_large: "The generator returned no usable drafts. Try again.",
+  provider_unavailable: "Drafting failed. Try again later.",
+  provider_not_permitted: DISABLED_REASON_KEYS.provider_not_approved,
+  approved_model_mismatch: DISABLED_REASON_KEYS.approved_model_mismatch,
+  rate_limited: "You have reached the drafting limit for now. Try again later.",
+  generation_in_progress: "Another drafting request is still running. Wait for it to finish.",
+  draft_expired: "This draft expired without review. Generate new drafts.",
+  provider_rate_limited: "The drafting service is busy. Try again later.",
+  source_too_long: "The selected pages are too long to draft from. Choose fewer pages.",
 };
 
 export function draftErrorKey(code: string): string {

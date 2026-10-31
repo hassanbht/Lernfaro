@@ -6315,6 +6315,11 @@
   "None of the generated questions passed validation. Try other pages.": "هیچ‌کدام از پرسش‌های تولیدشده از اعتبارسنجی عبور نکردند. صفحه‌های دیگری را امتحان کنید.",
   "Drafting took too long and was stopped. Try again.": "تهیه پیش‌نویس بیش از حد طول کشید و متوقف شد. دوباره تلاش کنید.",
   "Drafting failed. Try again later.": "تهیه پیش‌نویس ناموفق بود. بعداً دوباره تلاش کنید.",
+  "You have reached the drafting limit for now. Try again later.": "فعلاً به سقف تهیه پیش‌نویس رسیده‌اید. بعداً دوباره تلاش کنید.",
+  "Another drafting request is still running. Wait for it to finish.": "درخواست دیگری برای تهیه پیش‌نویس هنوز در حال اجراست. صبر کنید تا تمام شود.",
+  "This draft expired without review. Generate new drafts.": "این پیش‌نویس بدون بازبینی منقضی شد. پیش‌نویس‌های جدید تهیه کنید.",
+  "The drafting service is busy. Try again later.": "سرویس تهیه پیش‌نویس مشغول است. بعداً دوباره تلاش کنید.",
+  "The selected pages are too long to draft from. Choose fewer pages.": "صفحه‌های انتخاب‌شده برای تهیه پیش‌نویس بیش از حد طولانی‌اند. صفحه‌های کمتری انتخاب کنید.",
   "AI question drafting is not available. You can still write questions yourself.": "تهیه پیش‌نویس پرسش با هوش مصنوعی در دسترس نیست. همچنان می‌توانید خودتان پرسش بنویسید.",
   "Something went wrong. Please try again.": "مشکلی پیش آمد. لطفاً دوباره تلاش کنید.",
   "AI-drafted, reviewed and approved by you. Not independently verified.": "پیش‌نویس‌شده با هوش مصنوعی، بازبینی و تأییدشده توسط شما. به‌طور مستقل تأیید نشده است."

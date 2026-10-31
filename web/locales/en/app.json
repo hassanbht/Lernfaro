@@ -6412,6 +6412,11 @@
   "None of the generated questions passed validation. Try other pages.": "None of the generated questions passed validation. Try other pages.",
   "Drafting took too long and was stopped. Try again.": "Drafting took too long and was stopped. Try again.",
   "Drafting failed. Try again later.": "Drafting failed. Try again later.",
+  "You have reached the drafting limit for now. Try again later.": "You have reached the drafting limit for now. Try again later.",
+  "Another drafting request is still running. Wait for it to finish.": "Another drafting request is still running. Wait for it to finish.",
+  "This draft expired without review. Generate new drafts.": "This draft expired without review. Generate new drafts.",
+  "The drafting service is busy. Try again later.": "The drafting service is busy. Try again later.",
+  "The selected pages are too long to draft from. Choose fewer pages.": "The selected pages are too long to draft from. Choose fewer pages.",
   "AI question drafting is not available. You can still write questions yourself.": "AI question drafting is not available. You can still write questions yourself.",
   "Something went wrong. Please try again.": "Something went wrong. Please try again.",
   "AI-drafted, reviewed and approved by you. Not independently verified.": "AI-drafted, reviewed and approved by you. Not independently verified."

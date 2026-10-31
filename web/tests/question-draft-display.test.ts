@@ -10,6 +10,7 @@ import {
   disabledReasonKey,
   draftDirection,
   draftErrorKey,
+  draftStatusKey,
   newRequestId,
   parsePages,
 } from "../lib/question-draft-display";
@@ -80,4 +81,14 @@ test("the Notebook hands over ids only; the passage never enters the URL", () =>
   );
   assert.match(editor, /latest\.current\.onDraftQuestions &&/);
   assert.match(editor, /t\('Create practice questions'\)/);
+});
+
+test("limit, provider and expiry codes have their own sentences", () => {
+  assert.match(draftErrorKey("rate_limited"), /drafting limit/);
+  assert.match(draftErrorKey("generation_in_progress"), /still running/);
+  assert.match(draftErrorKey("draft_expired"), /expired without review/);
+  assert.match(draftErrorKey("provider_not_permitted"), /no generation provider has been approved/);
+  assert.match(draftErrorKey("approved_model_mismatch"), /not the one approved/);
+  assert.equal(draftStatusKey("expired"), "Expired");
+  assert.equal(canApprove({ status: "expired" }, false), false);
 });

@@ -6412,6 +6412,11 @@
   "None of the generated questions passed validation. Try other pages.": "生成的题目均未通过校验。请尝试其他页面。",
   "Drafting took too long and was stopped. Try again.": "生成草稿耗时过长，已被停止。请重试。",
   "Drafting failed. Try again later.": "生成草稿失败。请稍后重试。",
+  "You have reached the drafting limit for now. Try again later.": "你暂时已达到草稿生成上限。请稍后重试。",
+  "Another drafting request is still running. Wait for it to finish.": "另一个草稿生成请求仍在进行中。请等待其完成。",
+  "This draft expired without review. Generate new drafts.": "此草稿未经审阅已过期。请重新生成草稿。",
+  "The drafting service is busy. Try again later.": "草稿生成服务繁忙。请稍后重试。",
+  "The selected pages are too long to draft from. Choose fewer pages.": "所选页面过长，无法生成草稿。请选择更少的页面。",
   "AI question drafting is not available. You can still write questions yourself.": "AI 题目草稿不可用。你仍可以自己编写题目。",
   "Something went wrong. Please try again.": "出了点问题。请重试。",
   "AI-drafted, reviewed and approved by you. Not independently verified.": "由 AI 起草，经你审阅并批准。未经独立核实。"
