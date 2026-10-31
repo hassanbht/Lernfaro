@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -115,6 +116,41 @@ def test_policy_helper_follows_the_production_switch(monkeypatch: pytest.MonkeyP
     assert main._api_docs_settings()["docs_url"] == "/docs"
 
 
+def _path_fragments(*roots: Path) -> set[str]:
+    """Each root as it would appear raw, with forward slashes and JSON-escaped."""
+    fragments: set[str] = set()
+    for root in roots:
+        for text in (str(root), str(root).replace("\\", "/")):
+            fragments.add(text)
+            fragments.add(json.dumps(text)[1:-1])
+    return {fragment for fragment in fragments if fragment.strip("/\\")}
+
+
+def _discloses_path(document: str, fragment: str) -> bool:
+    """True when ``fragment`` appears as a whole path, not inside another word.
+
+    A checkout mounted at ``/app`` must still be caught in ``"/app/deeptutor/x.py"``
+    while the route ``/api/approve`` (or ``/api/app/x``) is not a disclosure.
+    """
+    boundary = r"A-Za-z0-9_.\-"
+    pattern = rf"(?<![{boundary}/]){re.escape(fragment)}(?![{boundary}])"
+    return re.search(pattern, document) is not None
+
+
+def test_path_disclosure_matcher_is_path_aware() -> None:
+    assert _discloses_path('{"detail": "File \\"/app/deeptutor/main.py\\""}', "/app")
+    assert _discloses_path('{"x": "/app"}', "/app")
+    assert _discloses_path('{"x": "/root/.deeptutor"}', "/root")
+    windows_root = r"D:\Repo"
+    assert _discloses_path(
+        json.dumps({"x": windows_root + r"\deeptutor"}), json.dumps(windows_root)[1:-1]
+    )
+    assert not _discloses_path('{"/api/approve": {}}', "/app")
+    assert not _discloses_path('{"/api/v1/app/items": {}}', "/app")
+    assert not _discloses_path('{"x": "/apple"}', "/app")
+    assert not _discloses_path('{"x": "/appliance/root"}', "/root")
+
+
 def test_exposed_development_schema_discloses_no_secret_or_deployment_detail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -125,13 +161,8 @@ def test_exposed_development_schema_discloses_no_secret_or_deployment_detail(
     secret = str(getattr(auth_service, "AUTH_SECRET", "") or "")
     if len(secret) >= 8:
         assert secret not in document
-    for fragment in (
-        str(REPO),
-        str(REPO).replace("\\", "/"),
-        str(Path.home()),
-        str(Path.home()).replace("\\", "/"),
-    ):
-        assert fragment not in document
+    for fragment in _path_fragments(REPO, Path.home()):
+        assert not _discloses_path(document, fragment), fragment
     lowered = document.lower()
     for marker in ("password_hash", "begin private key", "sk-ant-", "bearer eyj"):
         assert marker not in lowered

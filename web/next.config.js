@@ -151,6 +151,10 @@ const nextConfig = {
       { source: "/", destination: "/chat", permanent: false },
       // Existing clips used the singular URL; preserve their record query.
       { source: "/notebook/:path*", destination: "/notebooks/:path*", permanent: true },
+      // Courses were removed upstream in 1.7.0; stored course data is kept on
+      // disk. Temporary on purpose so a later decision to restore courses is
+      // not overridden by browsers caching a permanent redirect.
+      { source: "/courses/:path*", destination: "/learning", permanent: false },
       { source: "/mastery/:pathId/study", destination: "/learning/mastery/:pathId/sessions", statusCode: 301 },
       { source: "/mastery/:pathId/study/:sessionId", destination: "/learning/mastery/:pathId/sessions/:sessionId", statusCode: 301 },
       ...["books", "mastery", "reading", "watching"].map((surface) => ({
