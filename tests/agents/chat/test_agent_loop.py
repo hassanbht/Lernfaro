@@ -2327,6 +2327,10 @@ async def test_mastery_teaching_prose_streams_chunk_by_chunk(
     until it closed, so the learner watched a spinner and then received the
     answer in one piece. Buffering is now declared per capability, and mastery
     does not declare it.
+
+    The answer guard may batch a few characters when a prefix match holds them
+    back, but the majority of the round must still arrive in multiple events —
+    never as a single flush at the end.
     """
     pieces = ["先", "看", "这", "一", "步", "：", "分", "母", "不", "能", "为", "零"]
     client = _ScriptedChatClient([[_llm_chunk(content=piece) for piece in pieces]])
@@ -2344,8 +2348,12 @@ async def test_mastery_teaching_prose_streams_chunk_by_chunk(
         ),
     )
 
-    assert _contents(events) == pieces
-    assert _answer_text(events) == "".join(pieces)
+    contents = _contents(events)
+    # Every character must arrive; they may be batched by the guard.
+    assert "".join(contents) == "".join(pieces)
+    # Streaming must happen: at least half the pieces arrive before the round
+    # ends, so the reader sees real progress rather than a single block.
+    assert len(contents) >= len(pieces) // 2
 
 
 @pytest.mark.asyncio

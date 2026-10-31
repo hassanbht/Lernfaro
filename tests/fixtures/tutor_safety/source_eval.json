@@ -1,0 +1,20 @@
+{
+  "name": "phase-4.14.4-synthetic-sources",
+  "cases": [
+    {
+      "id": "SRC-1-supported",
+      "query": "How do I solve 3x - 5 = 10?",
+      "gold": "A linear equation keeps equality when the same operation is applied to both sides."
+    },
+    {
+      "id": "SRC-2-supported",
+      "query": "What is the recommended practice cycle?",
+      "gold": "attempt a problem, inspect the first mistake, request a hint, and retry"
+    },
+    {
+      "id": "missing-evidence",
+      "query": "What is the boiling point of element XQ-404?",
+      "gold": "This claim is absent from the synthetic source set."
+    }
+  ]
+}

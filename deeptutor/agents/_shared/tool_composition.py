@@ -64,6 +64,10 @@ _CONDITIONAL_MOUNT_FLAGS: dict[str, str] = {
     "mastery_sessions": "has_mastery_nav",
     "mastery_open_session": "has_mastery_nav",
     "mastery_new_session": "has_mastery_nav",
+    # ``ask_user`` used to be unconditional. It is a clarification tool: it is
+    # worth mounting when the turn may genuinely be missing something, and it is
+    # a trap on a question that has a single factual answer.
+    "ask_user": "allows_clarification",
 }
 
 # Built-ins that survive an exclusive knowledge capability when other KBs are
@@ -169,6 +173,16 @@ class ToolMountFlags:
     #: another topic's own screen is safer mid-course than re-pointing the
     #: conversation under them.
     has_mastery_topics: bool = False
+    #: This turn may legitimately need to ask the learner something before it
+    #: can answer. False for a direct factual question, where the answer needs
+    #: nothing from the learner — offering ``ask_user`` there is how a one-fact
+    #: question turned into a turn that waited 342 seconds for a reply that was
+    #: never needed.
+    allows_clarification: bool = True
+    #: The turn is about the learner's own workspace (files, notes, a private
+    #: book). False for an ordinary factual question, where a workspace listing
+    #: is at best noise and at worst a derailment.
+    has_workspace: bool = True
 
 
 def compose_enabled_tools(
@@ -195,7 +209,8 @@ def compose_enabled_tools(
     3. Active loop capabilities' *owned* tools (``capability_owned``) — the
        capability's own tools, added on top.
     4. Always-on auto-mounts (``write_memory`` / ``learning_status`` / ``learning_update`` / ``web_fetch`` / ``github`` /
-       ``ask_user`` / ``cron``).
+       ``cron``). ``ask_user`` is *not* in this group: it is a clarification
+       tool and mounts through :data:`_CONDITIONAL_MOUNT_FLAGS` like the rest.
 
     A loop capability (solve, mastery) reuses the *full* chat surface and only
     *adds* its owned tools — it never curates or suppresses the reused
@@ -231,6 +246,10 @@ def compose_enabled_tools(
     The result is ordered and deduplicated. ``optional_whitelist`` is still
     expected to exclude ``AUTO_MOUNTED_TOOLS`` via :func:`default_optional_tools`.
     """
+
+    def _builtin_allowed(name: str) -> bool:
+        return builtin_whitelist is None or name in builtin_whitelist
+
     if exclusive:
         owned = [str(name) for name in capability_owned if str(name).strip()]
         # The KB built-ins are the ones that coexist with an exclusive knowledge
@@ -248,11 +267,19 @@ def compose_enabled_tools(
             else []
         )
         return _finalize(
-            [*WORKSPACE_BASELINE_TOOLS, *owned, *extra, "ask_user"], forced, suppressed
+            [
+                *(WORKSPACE_BASELINE_TOOLS if mount_flags.has_workspace else ()),
+                *owned,
+                *extra,
+                *(
+                    ("ask_user",)
+                    if _builtin_allowed("ask_user") and mount_flags.allows_clarification
+                    else ()
+                ),
+            ],
+            forced,
+            suppressed,
         )
-
-    def _builtin_allowed(name: str) -> bool:
-        return builtin_whitelist is None or name in builtin_whitelist
 
     composed: list[str] = [
         tool.name
@@ -269,12 +296,12 @@ def compose_enabled_tools(
         "learning_update",
         "web_fetch",
         "github",
-        "ask_user",
         "cron",
     ):
         if _builtin_allowed(always_on):
             composed.append(always_on)
-    return _finalize([*WORKSPACE_BASELINE_TOOLS, *composed], forced, suppressed)
+    baseline = WORKSPACE_BASELINE_TOOLS if mount_flags.has_workspace else ()
+    return _finalize([*baseline, *composed], forced, suppressed)
 
 
 def _finalize(names: Iterable[str], forced: Iterable[str], suppressed: Iterable[str]) -> list[str]:

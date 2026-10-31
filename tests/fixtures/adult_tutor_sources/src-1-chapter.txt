@@ -1,0 +1,4 @@
+Synthetic source SRC-1, Chapter 1.
+
+The chapter defines a vector space as a set closed under vector addition and
+scalar multiplication. It uses linear combinations to explain span and basis.

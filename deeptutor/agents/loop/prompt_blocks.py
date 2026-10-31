@@ -20,6 +20,11 @@ from deeptutor.capabilities.protocol import PromptBlock
 from deeptutor.core.context import UnifiedContext
 from deeptutor.runtime.agentic.tool_dispatch import MAX_PARALLEL_TOOL_CALLS
 from deeptutor.services.prompt.language import append_language_directive
+from deeptutor.services.prompt.tutor_policy import (
+    TURN_MODE_BLOCK_NAME as TUTOR_TURN_MODE_BLOCK,
+    tutor_policy_blocks,
+    tutor_policy_diagnostics,
+)
 
 # These facts can change between turns without changing the tutor's rules.
 # They are replayed at their original history position, with a new snapshot
@@ -36,6 +41,11 @@ RUNTIME_BLOCK_NAMES = frozenset(
         "tools",
         "knowledge_base_note",
         "extended_tools",
+        # Which half of the tutor policy leads this turn. A conversation can
+        # move from "explain X" to "check my work", so the mode is a per-turn
+        # fact rather than a rule: replaying it as a snapshot lets the next
+        # turn's mode replace this one instead of both staying in force.
+        TUTOR_TURN_MODE_BLOCK,
     }
 )
 
@@ -45,6 +55,10 @@ class LoopPromptAssembler:
 
     def __init__(self, *, prompts: dict[str, Any], language: str) -> None:
         self.prompts = prompts
+        # The tutor policy this assembler last shaped a turn with — version,
+        # intent and block names only, never learner content. Kept for test
+        # evidence and diagnostics, not for the model.
+        self.last_tutor_policy: dict[str, str] = {}
         # Two different things used to share one attribute. ``language`` picks
         # the prompt ASSETS, and only ``en``/``zh`` yaml exists — so anything
         # else must fall back to English scaffolding. ``output_language`` is
@@ -129,6 +143,15 @@ class LoopPromptAssembler:
         include_tool_manifest: bool = True,
     ) -> list[PromptBlock]:
         blocks: list[PromptBlock] = list(self.foundation_blocks(context))
+        # The tutor's standing behaviour rules ride on this shared path, so chat,
+        # deep solve, mastery and immersive reading all read one version of them
+        # instead of each pack restating its own tutoring philosophy. Empty for a
+        # partner turn (the Soul is that identity) and when the pack is missing.
+        tutor_blocks = tutor_policy_blocks(context, language=self.output_language)
+        self.last_tutor_policy = tutor_policy_diagnostics(
+            context, language=self.output_language
+        )
+        blocks.extend(tutor_blocks)
         # Shared runtime constraint, including loops with their own foundation
         # (mastery). Render from the dispatcher's limit so the prompt cannot drift.
         tool_call_policy = self._t("tool_call_policy")

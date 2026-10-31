@@ -1,0 +1,5 @@
+Synthetic source SRC-2, Methods note.
+
+The note compares elimination and substitution for solving a two-equation
+linear system. Elimination combines equations to remove one variable, while
+substitution replaces a variable with an equivalent expression.

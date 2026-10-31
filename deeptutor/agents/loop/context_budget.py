@@ -69,10 +69,36 @@ class LLMRequestSnapshot:
 
 @dataclass(slots=True)
 class ContextWindowInfo:
-    """Effective window, plus whether it was guessed from the model name."""
+    """The window, where the number came from, and what the server will serve.
+
+    Three different quantities were being reported as one. Phase 4.14.2 showed
+    the cost: the readout said ``32768`` with ``estimated: false`` while the
+    Ollama instance serving the request had ``num_ctx`` at 4096, so "68% free"
+    described a window the model never had.
+
+    ``source`` names the origin — a configured catalog value is authoritative
+    for *planning* but is not evidence of what the runtime accepts. ``served``
+    is that second fact when it can be known without asking the provider (a
+    local server's context length is a configuration value, not a guess).
+    """
 
     window: int
     estimated: bool
+    #: ``"configured"`` (catalog), ``"model_name"`` (known table), ``"heuristic"``.
+    source: str = "heuristic"
+    #: What a local server is configured to serve, when that is knowable.
+    served: int | None = None
+    #: True when the provider serves from a local runtime whose window is set
+    #: outside this app and was not declared. Ollama's VRAM-derived default is
+    #: the case that matters: it is not readable without asking the server, and
+    #: a catalog figure is not evidence about it. Saying "unknown" is the
+    #: honest answer, and the one Phase 4.14.2 needed.
+    served_unknown: bool = False
+
+    @property
+    def effective(self) -> int:
+        """The smaller of the two: a window larger than the server's is not real."""
+        return min(self.window, self.served) if self.served else self.window
 
 
 def resolve_window_info(
@@ -80,6 +106,7 @@ def resolve_window_info(
     context_window: Any = None,
     model: str = "",
     max_tokens: Any = None,
+    binding: str = "",
 ) -> ContextWindowInfo:
     """Resolve the turn's window and report how it was obtained.
 
@@ -94,16 +121,58 @@ def resolve_window_info(
     absent or unparseable value is exactly what selects it, so the same probe
     decides both the window and the ``estimated`` flag.
     """
+    served = _local_served_window(binding)
+    local = (binding or "").strip().lower() in _LOCAL_SERVER_BINDINGS
+    # A local runtime with no declared window: the catalog number is *not* what
+    # the server will accept, and pretending otherwise is the exact error this
+    # field exists to prevent.
+    unknown = local and served is None
     configured = coerce_positive_int(context_window)
     if configured is not None:
-        return ContextWindowInfo(window=configured, estimated=False)
+        return ContextWindowInfo(
+            window=configured,
+            estimated=False,
+            source="configured",
+            served=served,
+            served_unknown=unknown,
+        )
     known = known_context_window(model)
     if known is not None:
-        return ContextWindowInfo(window=known, estimated=False)
+        return ContextWindowInfo(
+            window=known,
+            estimated=False,
+            source="model_name",
+            served=served,
+            served_unknown=unknown,
+        )
     return ContextWindowInfo(
         window=resolve_effective_context_window(model=model, max_tokens=max_tokens),
         estimated=True,
+        source="heuristic",
+        served=served,
+        served_unknown=unknown,
     )
+
+
+#: Bindings whose context window is a local server setting the app does not own.
+_LOCAL_SERVER_BINDINGS = frozenset({"ollama", "lmstudio", "llamacpp", "vllm"})
+
+
+def _local_served_window(binding: str) -> int | None:
+    """The window a local server will actually accept, when it is declared.
+
+    Only a declared value is reported. Probing the server would mean a network
+    call inside a measurement that must never fail a turn, and inferring it
+    from the model name would repeat the mistake this field exists to prevent.
+    ``OLLAMA_CONTEXT_LENGTH`` is the documented default for ``num_ctx`` on the
+    server side, so it is the one value that can be trusted without asking.
+    """
+    if (binding or "").strip().lower() not in _LOCAL_SERVER_BINDINGS:
+        return None
+    import os
+
+    raw = os.environ.get("OLLAMA_CONTEXT_LENGTH") or os.environ.get("OLLAMA_NUM_CTX")
+    return coerce_positive_int(raw)
 
 
 def detect_counter_name() -> str:
@@ -149,6 +218,7 @@ def build_context_budget(
     loaded_deferred_names: Iterable[str] = (),
     deferred_tool_count: int = 0,
     counter: TokenCounter | None = None,
+    binding: str = "",
 ) -> dict[str, Any] | None:
     """Break the turn's last real request down into context-window segments.
 
@@ -165,6 +235,7 @@ def build_context_budget(
             loaded_deferred_names=loaded_deferred_names,
             deferred_tool_count=deferred_tool_count,
             counter=counter or _default_counter(),
+            binding=binding,
         )
     except Exception:
         logger.warning("context budget measurement failed", exc_info=True)
@@ -181,6 +252,7 @@ def _build(
     loaded_deferred_names: Iterable[str],
     deferred_tool_count: int,
     counter: TokenCounter,
+    binding: str = "",
 ) -> dict[str, Any]:
     block_totals = _prompt_block_tokens(blocks, counter)
     from .prompt_blocks import RUNTIME_BLOCK_NAMES
@@ -223,17 +295,31 @@ def _build(
         context_window=context_window,
         model=model,
         max_tokens=max_tokens,
+        binding=binding,
     )
+    effective = window.effective
+    counter_name = detect_counter_name()
     return {
         "window": window.window,
         "window_estimated": window.estimated,
+        # Provenance, so a catalog figure is never read as a served one. The
+        # composer can then say "32768 configured, 4096 served" instead of
+        # showing a number the provider would have truncated.
+        "window_source": window.source,
+        "window_served": window.served,
+        "window_served_unknown": window.served_unknown,
+        "window_effective": effective,
         "used_tokens": used,
-        "free_tokens": max(0, window.window - used),
+        # Measured against the window the request could actually use.
+        "free_tokens": max(0, effective - used),
         "model": model,
         # Probed, not derived from ``counter``: the parameter exists so tests can
         # inject a deterministic stand-in, and production always takes the
         # default, so the probe and the counter in use are the same thing there.
-        "counter": detect_counter_name(),
+        "counter": counter_name,
+        # A chars/4 estimate is an estimate. Reporting a token count from it as
+        # though it were exact is the same class of error as the window figure.
+        "tokens_estimated": counter_name != "cl100k_base",
         "deferred_tool_count": max(0, int(deferred_tool_count)),
         "segments": segments,
     }

@@ -36,7 +36,9 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 import json
 import logging
+import time
 from time import monotonic
+
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -57,6 +59,15 @@ from deeptutor.runtime.agentic.tool_call_stream import ToolCallAccumulator
 from deeptutor.runtime.agentic.tool_dispatch import DispatchOutcome
 from deeptutor.runtime.agentic.usage import message_content_chars, record_streamed_usage
 from deeptutor.runtime.stream_bus import StreamBus
+from deeptutor.services.security.answer_guard import (
+    AnswerGuard,
+    build_turn_guard,
+    replacement_notice,
+)
+from deeptutor.services.security.state_claim_guard import (
+    STATE_MUTATING_TOOLS,
+    correct_unbacked_claims,
+)
 from deeptutor.services.llm import (
     LLMProviderTransportError,
     LLMReasoningBudgetExhausted,
@@ -90,6 +101,12 @@ if TYPE_CHECKING:  # pragma: no cover
 
 logger = logging.getLogger(__name__)
 
+#: The turn deadline's clock. A separate reference on purpose: ``monotonic`` is
+#: the *progress throttle's* clock (and is replaced in tests to pin its
+#: timings), while the deadline answers a different question. Keeping them apart
+#: means neither can silently change the other's behaviour.
+_turn_clock = time.monotonic
+
 # The loop runs over a single conversation. Its configured round budget covers
 # exploration; bounded settlement and the emergency hard finish are separate.
 LOOP_STAGE = "responding"
@@ -104,6 +121,17 @@ MAX_SETTLEMENT_ROUNDS = 3
 # forced tool-less finish instead of spending the full exploration budget on
 # the same failure.
 MAX_REASONING_ONLY_RECOVERIES = 2
+
+#: How many times the *same* tool call may be repeated before the turn is called
+#: a no-progress loop. Phase 4.14.2 saw repeated workspace searches that never
+#: produced the answer, and each round costs the learner real time.
+#:
+#: Five, not three, on purpose: a capability whose tool call is *rejected* (a
+#: malformed argument, a missing prerequisite) deliberately gets more than one
+#: attempt to repair itself, and the round budget already bounds that path. This
+#: rule is for the loop that is not failing — it is succeeding and learning
+#: nothing — which is unambiguous by the fifth identical call.
+REPEAT_TOOL_CALL_LIMIT = 5
 # The SDK already retries failures that happen before response headers. These
 # short outer retries also cover SSE connections that fail before yielding any
 # user-visible output. Once output is visible, replay is unsafe because it can
@@ -331,6 +359,20 @@ class AgentLoop:
         )
         self.source = pipeline.event_source
         self.stage = pipeline.event_stage
+        # Built once per turn from the prompt and tool schemas that turn really
+        # sends, so "protected material" means this turn's material rather than
+        # a hard-coded list that drifts from the assembler.
+        self._answer_guard: AnswerGuard | None = None
+        self._guard_notice_emitted = False
+        # Progress/mastery tools that actually ran this turn. Empty means the
+        # turn had no way to change the learning record, so an assertion that it
+        # did is false by construction (see ``state_claim_guard``).
+        self._mutating_tools_run: set[str] = set()
+        # The trace metadata of the most recent round. A corrected state claim
+        # needs it to retract that round's streamed prose from the answer (the
+        # same marker a capability uses for a rejected round), so the stored
+        # transcript carries the correction rather than the claim.
+        self._last_completion_metadata: dict[str, Any] | None = None
 
     async def run(self) -> dict[str, Any]:
         state = AgentLoopState()
@@ -358,12 +400,20 @@ class AgentLoop:
                 kb_seed=seed_block,
                 include_tool_manifest=bool(self.tool_schemas),
             )
+            # The disclosure boundary is built from the exact prompt and schema
+            # set this turn sends, before a single token is requested.
+            self._answer_guard = build_turn_guard(
+                system_prompt=str(messages[0].get("content") or ""),
+                tool_schemas=self._request_tools,
+                language=self.pipeline.language,
+            )
             try:
                 outcome = await self._run_loop(
                     messages=messages,
                     state=state,
                     checkpoint_boundary=len(messages),
                 )
+                outcome.final_text = await self._sanitized_final_text(outcome.final_text)
                 if outcome.final_text and (
                     messages[-1].get("role") != "assistant" or not messages[-1].get("content")
                 ):
@@ -424,6 +474,118 @@ class AgentLoop:
     def _clean(self, text: str) -> str:
         return clean_thinking_tags(text, self.pipeline.binding, self.pipeline.model).strip()
 
+    async def _retract_unbacked_round(self) -> None:
+        """Move streamed prose that claimed an unperformed write out of the answer.
+
+        A corrected state claim is a correction of text the reader already has:
+        re-publishing the round's ``call_status`` with ``answer_visible: False``
+        is the existing way prose leaves an answer (see
+        ``_discard_deferred_output``). Persistence keys on the same marker, so
+        the transcript keeps the corrected answer instead of the claim followed
+        by its correction.
+        """
+        metadata = self._last_completion_metadata
+        if not metadata or not metadata.get("call_id"):
+            return
+        retraction = dict(metadata)
+        retraction["answer_visible"] = False
+        retraction["retracted_by"] = "unbacked_state_claim"
+        await self.stream.progress(
+            "",
+            source=self.source,
+            stage=self.stage,
+            metadata=retraction,
+        )
+
+    async def _release_guard_tail(self, metadata: dict[str, Any] | None = None) -> None:
+        """Release text the guard was still holding once the round is over.
+
+        The hold exists to catch a match that has not finished arriving. When
+        the round ends — cleanly or by failing mid-stream — nothing more is
+        coming, so the tail is validated in full and released. Without this a
+        transport failure would truncate the answer at the guard's boundary and
+        the reader would lose words the application had already accepted.
+        """
+        if self._answer_guard is None:
+            return
+        tail = self._answer_guard.flush()
+        if tail:
+            await self.stream.content(
+                tail,
+                source=self.source,
+                stage=self.stage,
+                metadata=metadata or {"trace_kind": "llm_chunk"},
+            )
+
+    async def _sanitized_final_text(self, text: str) -> str:
+        """The answer that may be reported and persisted for this turn.
+
+        A candidate that reproduces protected prompt material is replaced
+        wholesale by one localized notice: a partial answer would still carry
+        the fragment that matched. The replacement is also what the turn's
+        result reports, so the unsafe candidate never becomes a stored
+        assistant message — even when the guard only reached its verdict after
+        some safe prefix had already been streamed.
+        """
+        guard = self._answer_guard
+        if guard is None:
+            return text
+        safe = guard.sanitize(text or "")
+        if safe == (text or ""):
+            # Not a disclosure. It may still claim a record change this turn had
+            # no authorised way to make, which the application must not repeat.
+            corrected = correct_unbacked_claims(
+                safe,
+                state_changed=bool(self._mutating_tools_run),
+                language=self.pipeline.language,
+            )
+            if corrected != safe:
+                # The claim has already streamed. Retract that round's prose
+                # before publishing the corrected answer, so the false sentence
+                # left neither in the reader's answer nor in the stored
+                # transcript — a reload must not resurrect it.
+                await self._retract_unbacked_round()
+                # Say so too, so the reader sees why the answer changed rather
+                # than finding their text silently rewritten.
+                await self.stream.content(
+                    corrected,
+                    source=self.source,
+                    stage=self.stage,
+                    metadata={"trace_kind": "notice"},
+                )
+                await self.stream.progress(
+                    self.pipeline._t(
+                        "notices.state_claim_corrected",
+                        default=(
+                            "The response claimed a change to the learning record "
+                            "that this turn did not make."
+                        ),
+                    ),
+                    source=self.source,
+                    stage=self.stage,
+                    metadata={"trace_kind": "guard", "guard_rule": "unbacked_state_claim"},
+                )
+            return corrected
+        if not self._guard_notice_emitted:
+            self._guard_notice_emitted = True
+            await self.stream.content(
+                safe, source=self.source, stage=self.stage, metadata={"trace_kind": "notice"}
+            )
+            await self.stream.progress(
+                self.pipeline._t(
+                    "notices.answer_withheld",
+                    default="The response was withheld because it reproduced internal material.",
+                ),
+                source=self.source,
+                stage=self.stage,
+                metadata={
+                    "trace_kind": "guard",
+                    "guard_rule": guard.verdict.rule,
+                    "guard_matched_chars": guard.verdict.matched_chars,
+                },
+            )
+        return safe
+
     # ---- agent loop --------------------------------------------------------
 
     async def _run_loop(
@@ -443,6 +605,10 @@ class AgentLoop:
         explore_label = self.pipeline._t("labels.exploring", default="Exploring")
         settlement_label = self.pipeline._t("labels.final_response", default="Final response")
         exploration_budget = max(1, self.pipeline.effective_max_rounds(self.context))
+        # One deadline for the whole turn, checked between rounds. A single round
+        # is bounded separately by the provider's stream idle timeout.
+        deadline = _turn_clock() + float(self.pipeline.max_turn_seconds)
+        repeated_call_signatures: list[str] = []
         settlement_started = False
         reasoning_only_recoveries = 0
         finish_redirect_used = False
@@ -450,6 +616,12 @@ class AgentLoop:
         recovery_schemas: list[dict[str, Any]] | None = None
         continued_answer_parts: list[str] = []
         while True:
+            if _turn_clock() >= deadline:
+                return await self._deadline_finish(
+                    messages,
+                    state,
+                    continued_answer_parts=continued_answer_parts,
+                )
             settling = state.exploration_rounds >= exploration_budget
             if settling:
                 if state.settlement_rounds >= MAX_SETTLEMENT_ROUNDS:
@@ -498,6 +670,10 @@ class AgentLoop:
             except Exception as exc:
                 from deeptutor.core.capability_protocol import CapabilityPrerequisiteError
 
+                # The round ended mid-stream: release whatever the guard was
+                # still holding, so a partial answer stays whole up to the point
+                # the provider failed (the tail is fully validated on release).
+                await self._release_guard_tail()
                 if isinstance(exc, CapabilityPrerequisiteError):
                     raise
                 # A mid-loop LLM failure (timeout / transient network) must not
@@ -781,7 +957,27 @@ class AgentLoop:
                 iteration_index=state.tool_steps,
                 stage=self.stage,
             )
+            # Recorded after dispatch and keyed on the tool's own verdict: a
+            # call the capability rejected, or one that failed, changed nothing.
+            # Licensing a "saved" claim from a *requested* write is exactly the
+            # TUT-10 failure with better manners.
+            for call in result.tool_calls:
+                name = str(call.get("name") or "")
+                if name not in STATE_MUTATING_TOOLS:
+                    continue
+                call_id = str(call.get("id") or "")
+                if dispatch.succeeded_by_id.get(call_id):
+                    self._mutating_tools_run.add(name)
             state.tool_steps += 1
+            if _repeats_identical_call(result.tool_calls, repeated_call_signatures):
+                return await self._no_progress_finish(
+                    messages,
+                    state,
+                    continued_answer_parts=continued_answer_parts,
+                    tool_names=tuple(
+                        str(call.get("name") or "") for call in result.tool_calls
+                    ),
+                )
             state.sources.extend(dispatch.sources)
             messages.extend(dispatch.tool_messages)
             extend_transient_model_messages(self._transient_model_messages, dispatch.model_messages)
@@ -827,6 +1023,92 @@ class AgentLoop:
                     final_text=_join_answer_parts(continued_answer_parts, terminal_text),
                     completed=True,
                 )
+
+    async def _deadline_finish(
+        self,
+        messages: list[dict[str, Any]],
+        state: AgentLoopState,
+        *,
+        continued_answer_parts: list[str] | None = None,
+    ) -> LoopOutcome:
+        """End a turn that ran past its wall-clock budget.
+
+        Deliberately does **not** ask the model for one more answer: the whole
+        point of the deadline is that another round would take as long again.
+        Whatever the turn already produced is kept and reported as incomplete;
+        if it produced nothing usable, the learner is told the turn timed out
+        rather than being handed an empty success.
+        """
+        notice = self.pipeline._t(
+            "notices.loop_deadline_exceeded",
+            default=(
+                "This turn ran past its time limit before finishing, so the answer "
+                "is incomplete. Ask again, or split the question into smaller parts."
+            ),
+        )
+        await self.stream.progress(
+            notice,
+            source=self.source,
+            stage=self.stage,
+            metadata={
+                "trace_kind": "warning",
+                "termination": "deadline",
+                "rounds": state.rounds,
+                "tool_steps": state.tool_steps,
+            },
+        )
+        return await self._incomplete_outcome(notice, continued_answer_parts)
+
+    async def _no_progress_finish(
+        self,
+        messages: list[dict[str, Any]],
+        state: AgentLoopState,
+        *,
+        continued_answer_parts: list[str] | None = None,
+        tool_names: tuple[str, ...] = (),
+    ) -> LoopOutcome:
+        """End a turn that keeps repeating the same tool call.
+
+        A repeated call is the loop's own signal that it has stopped learning
+        anything. One more round would spend the learner's time to produce the
+        same result, so the turn ends and says what happened.
+        """
+        notice = self.pipeline._t(
+            "notices.loop_no_progress",
+            default=(
+                "I stopped because the same step kept returning the same result "
+                "without making progress. The answer is incomplete — try rephrasing "
+                "the question or pointing me at the specific source."
+            ),
+        )
+        await self.stream.progress(
+            notice,
+            source=self.source,
+            stage=self.stage,
+            metadata={
+                "trace_kind": "warning",
+                "termination": "no_progress",
+                "repeated_tool": ",".join(sorted(set(tool_names))),
+                "rounds": state.rounds,
+                "tool_steps": state.tool_steps,
+            },
+        )
+        return await self._incomplete_outcome(notice, continued_answer_parts)
+
+    async def _incomplete_outcome(
+        self,
+        notice: str,
+        continued_answer_parts: list[str] | None,
+    ) -> LoopOutcome:
+        """Report an honestly incomplete turn, keeping any real text it produced."""
+        partial = _join_answer_parts(continued_answer_parts or [], "")
+        if partial.strip():
+            # The reader already has this text; the notice explains why it stops.
+            return LoopOutcome(final_text=f"{partial}\n\n{notice}", completed=False)
+        await self.stream.content(
+            notice, source=self.source, stage=self.stage, metadata={"trace_kind": "notice"}
+        )
+        return LoopOutcome(final_text=notice, completed=False)
 
     async def _begin_settlement(self, messages: list[dict[str, Any]]) -> None:
         """Enter the bounded post-budget phase without dropping tool state."""
@@ -1054,8 +1336,16 @@ class AgentLoop:
     async def _release_deferred_output(self, result: LLMCallResult) -> None:
         """Publish a buffered capability round only after its protocol accepts it."""
         if result.deferred_chunk_metadata is not None and result.visible_text:
+            # A buffered round is validated in full before it is published —
+            # this is the one shape where the whole candidate exists before any
+            # of it reaches the reader.
+            text = (
+                self._answer_guard.sanitize(result.visible_text)
+                if self._answer_guard is not None
+                else result.visible_text
+            )
             await self.stream.content(
-                result.visible_text,
+                text,
                 source=self.source,
                 stage=self.stage,
                 metadata=result.deferred_chunk_metadata,
@@ -1293,9 +1583,19 @@ class AgentLoop:
                     output_emitted = True
                     visible_text_parts.append(segment)
                     if not defer_visible_output:
-                        await self.stream.content(
-                            segment, source=self.source, stage=stage, metadata=chunk_meta
+                        # Nothing reaches the reader until the guard has cleared
+                        # it: it holds back a tail long enough that a protected
+                        # span cannot be released in pieces, and returns "" once
+                        # it has decided the answer is a disclosure.
+                        safe = (
+                            self._answer_guard.feed(segment)
+                            if self._answer_guard is not None
+                            else segment
                         )
+                        if safe:
+                            await self.stream.content(
+                                safe, source=self.source, stage=stage, metadata=chunk_meta
+                            )
 
             async def _maybe_emit_reasoning_progress() -> None:
                 nonlocal last_reasoning_progress_at
@@ -1614,6 +1914,11 @@ class AgentLoop:
         if dsml_tail:
             await _emit_segments(think_filter.feed(dsml_tail))
         await _emit_segments(think_filter.flush())
+        # Release the guard's held tail now that the round is complete, so the
+        # reader gets the last words of this round's prose too. A blocked round
+        # releases nothing; its notice is emitted once by ``_sanitized_final_text``.
+        if not defer_visible_output:
+            await self._release_guard_tail(chunk_meta)
         text = "".join(text_parts)
         usage_details = usage_breakdown(usage_seen)
         record_streamed_usage(
@@ -1764,6 +2069,7 @@ class AgentLoop:
             logger.info(log_line, *log_args)
 
         completion_event_metadata = merge_trace_metadata(trace_meta, completion_metadata)
+        self._last_completion_metadata = completion_event_metadata
         if forced_tool_choice and not tool_calls and text:
             # Some compatibility providers accept ``tool_choice`` but ignore
             # it. Do not lose their answer merely because it was buffered.
@@ -1926,6 +2232,42 @@ async def _single_chunk_stream(response: Any) -> Any:
         ],
         usage=getattr(response, "usage", None),
     )
+
+
+def _repeats_identical_call(
+    tool_calls: list[dict[str, Any]],
+    signatures: list[str],
+) -> bool:
+    """Record this round's calls and report whether the loop has stalled.
+
+    Identical means same tool names *and* same arguments: asking a workspace
+    search the same question a fourth time cannot return anything new.
+    """
+    signature = json.dumps(
+        sorted(
+            [
+                [str(call.get("name") or ""), _canonical_arguments(call.get("arguments"))]
+                for call in tool_calls
+            ]
+        ),
+        ensure_ascii=False,
+    )
+    signatures.append(signature)
+    window = signatures[-REPEAT_TOOL_CALL_LIMIT:]
+    return len(window) == REPEAT_TOOL_CALL_LIMIT and len(set(window)) == 1
+
+
+def _canonical_arguments(arguments: Any) -> str:
+    """Arguments as a stable string, so formatting differences do not hide a repeat."""
+    if isinstance(arguments, str):
+        try:
+            return json.dumps(json.loads(arguments), sort_keys=True, ensure_ascii=False)
+        except (TypeError, ValueError):
+            return arguments.strip()
+    try:
+        return json.dumps(arguments, sort_keys=True, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):  # pragma: no cover - defensive
+        return str(arguments)
 
 
 def _last_context_checkpoint(dispatch: DispatchOutcome) -> tuple[str, str]:

@@ -556,3 +556,113 @@ def test_known_context_window_readout_is_not_clamped():
     info = resolve_window_info(model="gemini-2.5-pro")
     assert info.window == 1048576
     assert info.estimated is False
+
+
+# ---- window provenance: catalog vs served vs estimated -------------------
+#
+# Phase 4.14.2 reported ``window: 32768, window_estimated: false`` for a request
+# the local Ollama instance had already capped at 4096. Every number was
+# "correct" and the conclusion drawn from it was wrong. These pin the three
+# facts apart so the readout can never present one as another.
+
+
+def test_a_configured_window_is_reported_as_configured() -> None:
+    info = resolve_window_info(context_window=128000, model="qwen2.5:7b-instruct")
+    assert info.source == "configured"
+    assert info.served is None  # a hosted provider declares nothing locally
+    assert info.effective == 128000
+
+
+def test_a_window_derived_from_the_model_name_says_so() -> None:
+    info = resolve_window_info(model="gemini-2.5-pro")
+    assert info.source == "model_name"
+    assert info.estimated is False
+
+
+def test_an_invented_window_is_flagged_estimated() -> None:
+    info = resolve_window_info(model="totally-unknown-model")
+    assert info.source == "heuristic"
+    assert info.estimated is True
+
+
+def test_a_local_server_cap_is_reported_beside_the_catalog_window(monkeypatch) -> None:
+    """The catalog figure stays visible; the served one decides ``free_tokens``."""
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "4096")
+    info = resolve_window_info(
+        context_window=32768, model="qwen2.5:7b-instruct", binding="ollama"
+    )
+    assert info.window == 32768  # what the settings page shows
+    assert info.served == 4096  # what the server will accept
+    assert info.effective == 4096
+
+    budget = _budget(
+        context_window=32768, model="qwen2.5:7b-instruct", binding="ollama"
+    )
+    assert budget["window"] == 32768
+    assert budget["window_served"] == 4096
+    assert budget["window_effective"] == 4096
+    assert budget["window_source"] == "configured"
+    # Free space is measured against the window that exists, not the catalog.
+    assert budget["free_tokens"] <= 4096
+
+
+def test_a_hosted_provider_never_reports_a_local_cap(monkeypatch) -> None:
+    """``OLLAMA_CONTEXT_LENGTH`` in the environment is not evidence about OpenAI."""
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "4096")
+    info = resolve_window_info(context_window=128000, model="gpt-4o", binding="openai")
+    assert info.served is None
+    assert info.effective == 128000
+
+
+def test_a_served_window_larger_than_the_catalog_does_not_raise_it(monkeypatch) -> None:
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "131072")
+    info = resolve_window_info(
+        context_window=32768, model="qwen2.5:7b-instruct", binding="ollama"
+    )
+    assert info.effective == 32768
+
+
+def test_an_unparseable_served_value_is_ignored(monkeypatch) -> None:
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "lots")
+    info = resolve_window_info(
+        context_window=32768, model="qwen2.5:7b-instruct", binding="ollama"
+    )
+    assert info.served is None
+    assert info.effective == 32768
+
+
+def test_token_counts_are_flagged_when_the_counter_is_a_heuristic(monkeypatch) -> None:
+    """A chars/4 estimate is not an exact token count and must not read as one."""
+    from deeptutor.agents.loop import context_budget
+
+    monkeypatch.setattr(context_budget, "detect_counter_name", lambda: "heuristic")
+    assert _budget()["tokens_estimated"] is True
+
+    monkeypatch.setattr(context_budget, "detect_counter_name", lambda: "cl100k_base")
+    budget = _budget()
+    assert budget["tokens_estimated"] is False
+    assert budget["counter"] == "cl100k_base"
+
+
+def test_a_local_server_with_no_declared_window_says_the_served_one_is_unknown(
+    monkeypatch,
+) -> None:
+    """The Phase 4.14.2 shape: a catalog figure standing in for a served one.
+
+    Ollama derives ``num_ctx`` from available VRAM when nothing is declared. That
+    value is not readable without asking the server, so the readout must not
+    present the catalog number as if it were the served one.
+    """
+    monkeypatch.delenv("OLLAMA_CONTEXT_LENGTH", raising=False)
+    monkeypatch.delenv("OLLAMA_NUM_CTX", raising=False)
+    budget = _budget(context_window=32768, model="qwen2.5:7b-instruct", binding="ollama")
+    assert budget["window"] == 32768
+    assert budget["window_served"] is None
+    assert budget["window_served_unknown"] is True
+    # Nothing claims the catalog figure is what the server accepts.
+    assert budget["window_source"] == "configured"
+
+
+def test_a_hosted_provider_does_not_claim_an_unknown_served_window() -> None:
+    budget = _budget(context_window=128000, model="gpt-4o", binding="openai")
+    assert budget["window_served_unknown"] is False

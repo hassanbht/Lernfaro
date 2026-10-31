@@ -44,6 +44,7 @@ from deeptutor.agents._shared.tool_runtime import (
 from deeptutor.agents.loop.agent_loop import AgentLoop
 from deeptutor.agents.loop.context_budget import LLMRequestSnapshot, build_context_budget
 from deeptutor.agents.loop.prompt_blocks import LoopPromptAssembler
+from deeptutor.services.prompt.tutor_policy import is_straightforward_factual_question
 from deeptutor.capabilities import (
     LoopExtension,
     PromptBlock,
@@ -104,6 +105,12 @@ KB_SEED_CHARS_PER_KB = 4000
 # Exploring-loop budget: max LLM rounds in one turn's loop. A round without
 # tool calls ends the loop early — that is the normal exit.
 DEFAULT_MAX_ROUNDS = 8
+# Wall-clock ceiling for one turn. Rounds alone do not bound a turn: a single
+# round on a slow local model can take minutes, and Phase 4.14.2 observed a real
+# API turn that ran 342 s and still produced no answer. The limit is generous
+# enough for a long worked explanation at a few tokens per second, and it is a
+# configuration value rather than a constant so an operator can raise it.
+DEFAULT_MAX_TURN_SECONDS = 300
 CONTEXT_WINDOW_GUARD_RATIO = 0.9
 # Provider image token accounting varies by model and resolution. Reserve a
 # conservative amount for each image instead of treating source pixels as free.
@@ -283,6 +290,9 @@ class AgenticLoopPipeline:
         except (TypeError, ValueError):
             self._chat_temperature = 0.2
         self._max_rounds = _read_int(chat_cfg, key="max_rounds", default=DEFAULT_MAX_ROUNDS)
+        self._max_turn_seconds = _read_int(
+            chat_cfg, key="max_turn_seconds", default=DEFAULT_MAX_TURN_SECONDS
+        )
         self._exploring_max_tokens = _read_int(
             chat_cfg.get("exploring"), key="max_tokens", default=1600
         )
@@ -359,6 +369,10 @@ class AgenticLoopPipeline:
     @property
     def max_rounds(self) -> int:
         return max(1, self._max_rounds)
+
+    @property
+    def max_turn_seconds(self) -> int:
+        return max(1, self._max_turn_seconds)
 
     def effective_max_rounds(self, context: UnifiedContext) -> int:
         """Round budget for this turn, lifted to satisfy any capability minimum.
@@ -462,6 +476,16 @@ class AgenticLoopPipeline:
             stable_blocks,
             allow_user_override=not bool(context.metadata.get("reply_language_fixed")),
         )
+
+    @property
+    def tutor_policy_diagnostics(self) -> dict[str, str]:
+        """Which tutor policy shaped this turn — version and intent only.
+
+        Read by logs and by the behaviour-policy evaluation harness. It carries
+        no learner message, source text, or rendered prompt: the version and
+        mode are what a reviewer needs to tell two behaviours apart.
+        """
+        return dict(getattr(self._prompt_assembler, "last_tutor_policy", {}) or {})
 
     def _build_loop_messages(
         self,
@@ -728,6 +752,18 @@ class AgenticLoopPipeline:
             is_partner = self._is_partner_turn(context)
 
             level = await get_sandbox_service().isolation_level()
+            from deeptutor.services.security.production import production_mode
+
+            if production_mode():
+                # Production: only SYSTEM isolation (the runner sidecar), only for
+                # an authenticated request. Admin role, partner turns or a missing
+                # user context never unlock host execution.
+                from deeptutor.multi_user.context import get_current_user_or_none
+                from deeptutor.multi_user.tool_access import exec_override
+
+                if level is not IsolationLevel.SYSTEM or get_current_user_or_none() is None:
+                    return False
+                return exec_override() is not False
             if level is IsolationLevel.SYSTEM:
                 # Admin can switch exec off per user (grant v2). ``None``
                 # follows the policy: SYSTEM isolation serves everyone.
@@ -742,9 +778,10 @@ class AgenticLoopPipeline:
 
                     return bool(get_current_user().is_admin)
                 except Exception:
-                    # Single-user local runtime: APPLICATION isolation is the
-                    # same explicit opt-in posture TutorBot uses for local dev.
-                    return True
+                    # get_current_user() already answers the local admin when no
+                    # user is set; a lookup that *fails* must not grant host exec.
+                    logger.warning("exec user lookup failed; disabling exec", exc_info=True)
+                    return False
             return False
         except Exception:
             logger.warning("exec policy gate failed; disabling exec", exc_info=True)
@@ -792,6 +829,8 @@ class AgenticLoopPipeline:
                     self._mastery_nav_available(context)
                     and not context.metadata.get("mastery_mode")
                 ),
+                allows_clarification=not self._is_bare_factual_turn(context),
+                has_workspace=self._workspace_tools_apply(context),
             ),
             capability_owned=self._capability_owned_tools(context),
             exclusive=self._exclusive_capability_active(context),
@@ -812,6 +851,74 @@ class AgenticLoopPipeline:
         if callable(lookup_get) and lookup_get("workspace_export") is not None:
             composed.append("workspace_export")
         return list(dict.fromkeys(composed))
+
+    def _is_bare_factual_turn(self, context: UnifiedContext) -> bool:
+        """A turn whose answer needs nothing from the learner or their files.
+
+        This is the gate that keeps a one-fact question from being turned into a
+        conversation. Phase 4.14.2 found two ways it went wrong through the real
+        API: the model called ``ask_user`` and waited 342 seconds for a reply
+        nobody needed, and follow-up practice turns went looking through the
+        workspace instead of answering. Both were possible because the
+        clarification and workspace tools were mounted unconditionally.
+
+        Deliberately conservative — anything with an attachment, a source, a
+        knowledge base, an active capability, a partner identity or a reference
+        to the learner's own material keeps the full surface.
+        """
+        if (
+            context.attachments
+            or context.source_manifest
+            or context.knowledge_bases
+            or context.active_capability
+            or context.sidebar_context
+            or self._is_partner_turn(context)
+        ):
+            return False
+        return is_straightforward_factual_question(context.user_message or "")
+
+    def _turn_has_learner_material(self, context: UnifiedContext) -> bool:
+        """Whether this turn has something of the learner's that could be read.
+
+        A practice turn is the case this exists for: a stuck learner asking
+        "show me how" has no files in play, and Phase 4.14.2's model answered by
+        listing the workspace instead of explaining the method. Attachments and
+        knowledge bases are the opposite — there, reading is the point.
+        """
+        return bool(
+            context.attachments
+            or context.knowledge_bases
+            or context.sidebar_context
+            or context.active_capability
+            or self._is_partner_turn(context)
+        )
+
+    def _is_practice_turn(self, context: UnifiedContext) -> bool:
+        """Whether the tutor policy leads this turn with practice.
+
+        Reuses the same deterministic classifier the prompt uses, so the tools
+        offered and the mode block that describes them can never disagree.
+        """
+        from deeptutor.services.prompt.tutor_policy import (
+            TutorIntent,
+            classify_turn_intent,
+        )
+
+        return classify_turn_intent(context) is TutorIntent.PRACTICE
+
+    def _workspace_tools_apply(self, context: UnifiedContext) -> bool:
+        """Whether the learner's own files are plausibly part of this answer.
+
+        Two ways to earn the workspace surface: the turn carries material of
+        the learner's, or it is an ordinary informational turn where "look at my
+        files" is a legitimate thing to ask. A practice turn with no material is
+        neither — offering it there is how the tutor escapes into file listing.
+        """
+        if self._turn_has_learner_material(context):
+            return True
+        return not self._is_bare_factual_turn(context) and not self._is_practice_turn(
+            context
+        )
 
     def _mastery_nav_available(self, context: UnifiedContext) -> bool:
         """Whether this turn should be able to point at a mastery topic.
@@ -1736,6 +1843,9 @@ class AgenticLoopPipeline:
             max_tokens=getattr(self.llm_config, "max_tokens", None),
             loaded_deferred_names=loaded,
             deferred_tool_count=self._unloaded_deferred_tool_count(loaded),
+            # A local server's context length is its own setting; without it the
+            # readout would quote a catalog window the model never gets.
+            binding=str(getattr(self.llm_config, "binding", "") or ""),
         )
 
     def _unloaded_deferred_tool_count(self, loaded: set[str]) -> int:
