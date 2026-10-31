@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
 import { register, checkIsFirstUser, fetchAuthStatus } from "@/lib/auth";
+import { PRODUCT_IDENTITY } from "@/lib/productIdentity";
 
 export default function RegisterPage() {
   const { t } = useTranslation();
@@ -56,7 +57,7 @@ export default function RegisterPage() {
       {/* Logo / Title */}
       <div className="text-center mb-8">
         <h1 className="font-serif text-2xl font-semibold text-[var(--foreground)] tracking-tight">
-          DeepTutor
+          {PRODUCT_IDENTITY.displayName}
         </h1>
         <p className="mt-1 text-sm text-[var(--muted-foreground)]">
           {t("Create your account")}
@@ -183,8 +184,11 @@ export default function RegisterPage() {
         </Link>
       </p>
 
+      {/* Brand is isolated from the translated suffix so an RTL locale cannot
+          reorder the Latin wordmark against the separator. */}
       <p className="mt-3 text-center text-xs text-[var(--muted-foreground)]">
-        {t("DeepTutor · Agent-Native Learning")}
+        <bdi>{PRODUCT_IDENTITY.displayName}</bdi>{" · "}
+        {t("Agent-Native Learning")}
       </p>
     </div>
   );

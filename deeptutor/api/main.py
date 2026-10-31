@@ -640,9 +640,16 @@ from deeptutor.api.routers import (
 )
 from deeptutor.api.routers.file_library import router as file_library_router  # noqa: E402
 from deeptutor.api.routers.multi_user import router as multi_user_router  # noqa: E402
+from deeptutor.api.routers.guardian import router as guardian_router  # noqa: E402
+from deeptutor.api.routers.audience import router as audience_router  # noqa: E402
+from deeptutor.api.routers.audience import require_guardian_audience  # noqa: E402
 
 # Auth router is public — login/logout/register/status require no token
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
+# The declared product audience, and the one action an unacknowledged account can
+# take. Mounted beside auth because it is the last thing a signed-in account can
+# reach before the age gate opens the rest of the application.
+app.include_router(audience_router, prefix="/api/audience", tags=["audience"])
 app.include_router(outputs.router, prefix="/files/outputs", tags=["outputs"])
 app.include_router(
     workspace.files_router,
@@ -671,6 +678,17 @@ app.include_router(
     dependencies=_auth,
 )
 
+# The guardian dashboard is account-level self-service, not a learning surface:
+# a learner must be able to see who has access to them, accept or refuse a link
+# and read feedback regardless of which learning surfaces their policy allows.
+# Every handler derives the actor from the session and enforces its own scope,
+# so this mounts with plain authentication like commerce does.
+app.include_router(
+    guardian_router,
+    prefix="/api/multi-user",
+    tags=["guardian"],
+    dependencies=[Depends(require_auth), Depends(require_guardian_audience)],
+)
 app.include_router(question.router, prefix="/api/question", tags=["question"], dependencies=_auth)
 app.include_router(knowledge.router, prefix="/api", tags=["knowledge-bases"], dependencies=_auth)
 app.include_router(

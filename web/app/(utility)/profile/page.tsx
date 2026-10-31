@@ -5,7 +5,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createElement } from "react";
-import { ArrowLeft, ImageUp, KeyRound, LogOut, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Compass,
+  CreditCard,
+  Film,
+  ImageUp,
+  KeyRound,
+  LogOut,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Users,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { fetchAuthStatus, logout } from "@/lib/auth";
 import {
@@ -104,11 +116,15 @@ export default function ProfilePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // An adult-only deployment has no learner-supervision surface to link to; the
+  // route refuses, so offering the link would only produce a refusal page.
+  const [supervisionUnavailable, setSupervisionUnavailable] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       const status = await fetchAuthStatus();
+      setSupervisionUnavailable(Boolean(status?.audience?.policy?.adults_only));
       if (cancelled) return;
       if (!status?.enabled) {
         router.replace("/");
@@ -266,13 +282,52 @@ export default function ProfilePage() {
                   )}
                 </div>
               </div>
-              <Link
-                href="/session-handoff"
-                className="mt-5 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--background)]/60"
-              >
-                <KeyRound size={14} />
-                {t("Public device sign-in")}
-              </Link>
+              <div className="mt-5 flex flex-wrap items-center gap-2">
+                <Link
+                  href="/subscription"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--background)]/60"
+                >
+                  <CreditCard size={14} />
+                  {t("My subscription")}
+                </Link>
+                <Link
+                  href="/plans"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--background)]/60"
+                >
+                  <Sparkles size={14} />
+                  {t("Plans")}
+                </Link>
+                <Link
+                  href="/adaptive"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--background)]/60"
+                >
+                  <Compass size={14} />
+                  {t("Study plan")}
+                </Link>
+                <Link
+                  href="/learning-video"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--background)]/60"
+                >
+                  <Film size={14} />
+                  {t("Lesson videos")}
+                </Link>
+                {!supervisionUnavailable && (
+                  <Link
+                    href="/guardian"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--background)]/60"
+                  >
+                    <Users size={14} />
+                    {t("Learning support")}
+                  </Link>
+                )}
+                <Link
+                  href="/session-handoff"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--background)]/60"
+                >
+                  <KeyRound size={14} />
+                  {t("Public device sign-in")}
+                </Link>
+              </div>
             </div>
 
             {/* Avatar card */}

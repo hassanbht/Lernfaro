@@ -386,6 +386,15 @@ def delete_user(username: str) -> bool:
         revoke_relationships_for_user(user_id, reason="user_deleted")
     except Exception:
         logger.exception("Could not revoke guardian relationships after user deletion")
+    try:
+        from .guardian_feedback import delete_feedback_for_user
+
+        # A deleted account's inbox goes with it, and notes it wrote lose their
+        # author. Neither is reachable once the relationship is revoked, so this
+        # is retention hygiene rather than an authorization boundary.
+        delete_feedback_for_user(user_id)
+    except Exception:
+        logger.exception("Could not clean up guardian feedback after user deletion")
     return True
 
 

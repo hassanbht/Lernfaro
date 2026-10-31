@@ -318,9 +318,23 @@ def _relationship_view(
     }
 
 
+def _require_guardian_audience() -> None:
+    """Refuse child-supervision endpoints in an adult-only deployment.
+
+    Applied before the admin shortcut below on purpose: an administrator has no
+    more standing than a guardian to supervise a child's account in a product
+    that does not serve children.
+    """
+
+    from deeptutor.api.routers.audience import require_guardian_audience
+
+    require_guardian_audience()
+
+
 def _require_guardian_access(
     current: object, learner_user_id: str, permission: str
 ) -> tuple[str, dict[str, Any], str, bool]:
+    _require_guardian_audience()
     actor_user_id = str(getattr(current, "user_id", "") or "")
     learner_username, learner_record = _require_assignable_user(learner_user_id)
     is_admin = str(getattr(current, "role", "") or "") == "admin"
@@ -384,6 +398,7 @@ async def list_guardian_relationships(
     include_revoked: bool = False,
     _: object = Depends(require_admin),
 ) -> dict[str, Any]:
+    _require_guardian_audience()
     users = _users_by_id()
     relationships = [
         _relationship_view(relationship, users)
@@ -397,6 +412,7 @@ async def authorize_guardian_relationship(
     payload: GuardianAuthorizationPayload,
     current: object = Depends(require_admin),
 ) -> dict[str, Any]:
+    _require_guardian_audience()
     _require_assignable_user(payload.guardian_user_id)
     _require_assignable_user(payload.learner_user_id)
     try:
@@ -451,6 +467,7 @@ async def revoke_guardian_relationship(
 async def my_guardianships(
     current: object = Depends(require_auth),
 ) -> dict[str, Any]:
+    _require_guardian_audience()
     guardian_user_id = str(getattr(current, "user_id", "") or "")
     _require_assignable_user(guardian_user_id)
     users = _users_by_id()

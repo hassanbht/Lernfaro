@@ -1,5 +1,6 @@
 import { browserStorage } from "@/shared/storage";
 import { apiFetch, apiUrl, setRuntimeAuthEnabled } from "@/lib/api";
+import type { AudienceView } from "@/lib/audience";
 import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
 
 // Auth state is resolved at runtime from the backend (`/api/auth/status`),
@@ -30,12 +31,27 @@ export interface AuthStatus {
       allow_upload: boolean;
       material_ids: string[];
       extensions: string[];
-    };
-  } | null;
+    };    } | null;
+  /**
+   * The deployment's declared audience and this account's standing under it.
+   * A report of a server decision — the gate itself lives in `require_auth`.
+   */
+  audience?: AudienceView | null;
 }
 
 const AUTH_STATUS_CACHE_MS = 5_000;
 const AUTH_BOUNDARY_KEY = "deeptutor.authBoundary";
+/**
+ * The same boundary notification, for listeners in *this* tab.
+ *
+ * A `storage` event reaches only the other tabs, so anything mounted above the
+ * routes — the age-declaration gate above all — had no way to learn that this tab
+ * had just signed in, and kept rendering the state it read while signed out. The
+ * server refused every request correctly; the person just saw an application
+ * where nothing worked. This event is how the shell re-reads after sign-in and
+ * sign-out.
+ */
+const AUTH_BOUNDARY_EVENT = "deeptutor:auth-boundary";
 let authGeneration = 0;
 let boundaryListenerInstalled = false;
 let authStatusRequest: Promise<AuthStatus | null> | null = null;
@@ -55,6 +71,21 @@ function broadcastAuthBoundary(): void {
   if (typeof window === "undefined") return;
   try { browserStorage.writeRaw("local", AUTH_BOUNDARY_KEY, `${Date.now()}:${Math.random()}`); }
   catch { /* Storage may be unavailable; this tab still fails closed. */ }
+  try { window.dispatchEvent(new Event(AUTH_BOUNDARY_EVENT)); }
+  catch { /* Older browsers without Event; the cache is already invalidated. */ }
+}
+
+/**
+ * Call `listener` whenever this tab's auth boundary moves (sign-in, sign-out, a
+ * revocation noticed by another tab).
+ *
+ * Listeners still ask the server for the answer; the event says only that the
+ * previous answer is stale.
+ */
+export function subscribeAuthBoundary(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(AUTH_BOUNDARY_EVENT, listener);
+  return () => window.removeEventListener(AUTH_BOUNDARY_EVENT, listener);
 }
 
 function listenForAuthBoundary(): void {
@@ -64,6 +95,8 @@ function listenForAuthBoundary(): void {
     if (event.key !== AUTH_BOUNDARY_KEY) return;
     invalidateAuthStatusCache();
     void fetchAuthStatus();
+    // Another tab signed in or out: tell this tab's listeners to re-read too.
+    try { window.dispatchEvent(new Event(AUTH_BOUNDARY_EVENT)); } catch { /* no Event */ }
   });
 }
 

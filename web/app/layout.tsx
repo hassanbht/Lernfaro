@@ -2,12 +2,16 @@ import type { Metadata } from "next";
 import { Geist, Lora } from "next/font/google";
 import "./globals.css";
 import ThemeScript from "@/components/ThemeScript";
+import LanguageScript from "@/components/LanguageScript";
 import ToastViewport from "@/components/common/ToastViewport";
 import MotionProvider from "@/components/common/MotionProvider";
 import SettingsReturnTracker from "@/components/settings/SettingsReturnTracker";
+import AudienceGate from "@/components/auth/AudienceGate";
 import { WorkspaceNavigation } from "@/components/workspaces/WorkspaceNavigation";
 import { AppShellProvider } from "@/context/AppShellContext";
 import { I18nClientBridge } from "@/i18n/I18nClientBridge";
+import { DEFAULT_LANGUAGE } from "@/i18n/languages";
+import { PRODUCT_IDENTITY } from "@/lib/productIdentity";
 
 // Geist matches the public site (deeptutor.info) and stays crisp at the
 // small UI sizes the composer/toolbars use, unlike the rounder Jakarta.
@@ -24,8 +28,8 @@ const fontSerif = Lora({
 });
 
 export const metadata: Metadata = {
-  title: "DeepTutor",
-  description: "Agent-native intelligent learning companion",
+  title: PRODUCT_IDENTITY.applicationTitle,
+  description: PRODUCT_IDENTITY.description,
   icons: {
     icon: [
       { url: "/favicon-16x16.png", sizes: "16x16", type: "image/png" },
@@ -40,15 +44,20 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Server output is always the explicit default locale and direction;
+  // `LanguageScript` + `I18nProvider` replace them once the stored choice is
+  // known, so SSR never guesses and never contradicts the client.
   return (
     <html
-      lang="en"
+      lang={DEFAULT_LANGUAGE}
+      dir="ltr"
       suppressHydrationWarning
       data-scroll-behavior="smooth"
       className={`${fontSans.variable} ${fontSerif.variable}`}
     >
       <head>
         <ThemeScript />
+        <LanguageScript />
       </head>
       <body
         className="font-sans bg-[var(--background)] text-[var(--foreground)]"
@@ -56,9 +65,29 @@ export default function RootLayout({
       >
         <AppShellProvider>
           <SettingsReturnTracker />
-          <WorkspaceNavigation />
           <MotionProvider>
-            <I18nClientBridge>{children}</I18nClientBridge>
+            {/* i18n sits *above* the gate on purpose. The bridge is what loads a
+                non-English catalog and switches the instance; nested inside the
+                gate, it never mounted while the gate was showing — so the one
+                screen a reader has to understand before anything else was the
+                one screen rendered in English, over an RTL document whose
+                `lang` the head script had already set to `fa-IR`. */}
+            <I18nClientBridge>
+              {/* Above the routes *and* above the navigation, not inside one:
+                  the age declaration is a product boundary, so it must cover the
+                  workspace, the settings pages and the admin pages alike rather
+                  than whichever group remembered it.
+
+                  The navigation belongs inside it because it is chrome that
+                  queries. Sitting outside, it kept polling its own protected
+                  endpoints while an unacknowledged account was still reading the
+                  declaration, and every answer was a refusal the person could not
+                  see or act on. */}
+              <AudienceGate>
+                <WorkspaceNavigation />
+                {children}
+              </AudienceGate>
+            </I18nClientBridge>
           </MotionProvider>
           <ToastViewport />
         </AppShellProvider>
