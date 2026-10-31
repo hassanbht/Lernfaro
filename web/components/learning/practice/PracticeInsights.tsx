@@ -33,7 +33,7 @@ const number = (value: number, locale: string) => value.toLocaleString(locale);
 const dateLabel = (date: string, locale: string) =>
   new Date(`${date}T12:00:00`).toLocaleDateString(locale, { month: "short", day: "numeric" });
 
-export function PracticeInsights({ courseId, revision, workspaceId }: { courseId: string; revision: number; workspaceId?: string }) {
+export function PracticeInsights({ revision }: { revision: number }) {
   const { t, i18n } = useTranslation();
   const locale = getLocale(i18n.language as Language);
   const search = useSearchParams();
@@ -47,7 +47,7 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
-  const scope = `${workspaceId}:${courseId}:${days}`;
+  const scope = String(days);
   const data = result?.scope === scope ? result.data : null;
   function setView(key: string, value: string) {
     const query = new URLSearchParams(search.toString());
@@ -61,7 +61,7 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
       const request = ++sequence;
       setLoading(true);
       try {
-        const next = await getPracticeAnalytics(courseId, days, workspaceId);
+        const next = await getPracticeAnalytics(days);
         if (active && request === sequence) {
           setResult({ scope, data: next });
           setError("");
@@ -84,7 +84,7 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [courseId, days, scope, revision, retry, workspaceId]);
+  }, [days, scope, revision, retry]);
   const total = data?.totals[metric.key] || 0;
   const sources = [...(data?.sources || [])]
     .filter(row => row[metric.key] > 0)

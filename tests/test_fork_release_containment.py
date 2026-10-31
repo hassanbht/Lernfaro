@@ -50,7 +50,9 @@ FORBIDDEN_TRIGGERS = frozenset(
 )
 
 # The reviewed set. Adding a workflow means reviewing it against this module.
-REVIEWED_WORKFLOWS = frozenset({"tests.yml", "repository-hygiene.yml"})
+# modules.yml (upstream v1.7.0) builds and install-checks module wheels on pull
+# requests; it publishes nothing.
+REVIEWED_WORKFLOWS = frozenset({"tests.yml", "repository-hygiene.yml", "modules.yml"})
 
 COMPOSE_FILES = ("compose.yaml", "docker-compose.yml", "docker-compose.ghcr.yml")
 

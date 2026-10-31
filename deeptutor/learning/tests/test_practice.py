@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from deeptutor.learning import practice
+from deeptutor.learning import policy, practice
 from deeptutor.learning.models import (
     InteractionStatus,
     KnowledgePoint,
@@ -117,6 +117,11 @@ def _make_due(service, kp_id="kp1") -> None:
         # A realistic gap: reviewed days ago, due since an hour ago. The
         # scheduler deliberately does not extend a deadline for a repeat
         # inside the same session, so a due review needs a real elapsed gap.
+        # Since upstream v1.7.0 (HKUDS 3ce2937c) review is limited to objectives
+        # that cleared their mastery gate; a reviewable objective is a mastered one.
+        # (Quantitative types read mastery_levels, qualitative ones a recorded pass.)
+        tx.progress.mastery_levels[kp_id] = 1.0
+        tx.progress.qualitative_mastery[kp_id] = True
         state = tx.progress.repetition_states[kp_id]
         state.last_review_at = state.last_scheduled_at = time.time() - 5 * 86400
         state.next_review_at = time.time() - 3600
@@ -356,7 +361,11 @@ def test_incorrect_answer_records_an_attempt_and_schedules_a_nearer_review(servi
     assert after.learning_evidence[-1].result == "incorrect"
     assert after.learning_evidence[-1].source == "mastery_path"
     assert feedback["review"]["next_review_at"] == after.repetition_states["kp1"].next_review_at
-    assert feedback["mastery"]["verified_mastered"] is False
+    # Practice reports the mastery authority's verdict, never its own: only
+    # mastered objectives are reviewed (upstream v1.7.0), and one wrong review
+    # answer does not by itself revoke a recorded pass.
+    kp = next(k for m in after.modules for k in m.knowledge_points if k.id == "kp1")
+    assert feedback["mastery"]["verified_mastered"] is policy.is_mastered(after, kp)
 
 
 def test_correct_answer_pushes_the_next_review_out_via_the_scheduler(service):

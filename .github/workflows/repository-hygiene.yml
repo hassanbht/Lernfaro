@@ -5,10 +5,12 @@ on:
     branches:
       - main
       - dev
+      - preview
   pull_request:
     branches:
       - main
       - dev
+      - preview
 
 # Read-only token: the job only checks out and inspects files.
 permissions:

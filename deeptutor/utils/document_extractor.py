@@ -32,11 +32,6 @@ from typing import Any
 from urllib.parse import unquote
 import zipfile
 
-from defusedxml import ElementTree as DefusedElementTree
-from defusedxml.common import DefusedXmlException
-
-from deeptutor.services.rag.file_routing import FileTypeRouter
-from deeptutor.utils.public_error import redact_paths
 from deeptutor.utils.document_images import (
     EmbeddedImage,
     build_marker,
@@ -45,6 +40,8 @@ from deeptutor.utils.document_images import (
     extract_pptx_rich,
     image_index_from_name,
 )
+from deeptutor.utils.file_types import FileTypeRouter
+from deeptutor.utils.public_error import redact_paths
 
 logger = logging.getLogger(__name__)
 
@@ -1042,11 +1039,13 @@ def normalize_epub_archive(data: bytes, filename: str) -> bytes:
             return output.getvalue()
     except zipfile.BadZipFile as exc:
         raise CorruptDocumentError(
-            f"{filename}: failed to open Office ZIP package ({redact_paths(str(exc))})", filename=filename
+            f"{filename}: failed to open Office ZIP package ({redact_paths(str(exc))})",
+            filename=filename,
         ) from exc
     except OSError as exc:
         raise CorruptDocumentError(
-            f"{filename}: failed to normalize EPUB archive ({redact_paths(str(exc))})", filename=filename
+            f"{filename}: failed to normalize EPUB archive ({redact_paths(str(exc))})",
+            filename=filename,
         ) from exc
 
 
@@ -1090,7 +1089,8 @@ def _open_ooxml(data: bytes, filename: str) -> zipfile.ZipFile:
         return zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
         raise CorruptDocumentError(
-            f"{filename}: failed to open Office ZIP package ({redact_paths(str(exc))})", filename=filename
+            f"{filename}: failed to open Office ZIP package ({redact_paths(str(exc))})",
+            filename=filename,
         ) from exc
 
 
@@ -1103,6 +1103,9 @@ def _parse_xml_member(zf: zipfile.ZipFile, member: str, filename: str) -> Any | 
         raw = zf.read(member)
     except KeyError:
         return None
+    from defusedxml import ElementTree as DefusedElementTree
+    from defusedxml.common import DefusedXmlException
+
     try:
         return DefusedElementTree.fromstring(raw)
     except (DefusedElementTree.ParseError, DefusedXmlException) as exc:
@@ -1360,7 +1363,9 @@ def extract_documents_from_records(
         try:
             data = base64.b64decode(b64, validate=False)
         except Exception as exc:
-            doc_texts.append(f"[File: {filename} — could not be read: invalid base64 ({redact_paths(str(exc))})]")
+            doc_texts.append(
+                f"[File: {filename} — could not be read: invalid base64 ({redact_paths(str(exc))})]"
+            )
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)

@@ -13,12 +13,14 @@ from contextlib import contextmanager
 import hashlib
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
 
 from deeptutor.api.routers import auth as auth_router
 from deeptutor.api.routers import knowledge
+from deeptutor.core.errors import AccessError
 from deeptutor.knowledge.manager import KnowledgeBaseManager
 from deeptutor.multi_user import context as ctx
 from deeptutor.multi_user.knowledge_access import (
@@ -70,8 +72,19 @@ def world(auth_world):
     return World()
 
 
+# Since the v1.7.0 integration the resolver raises the transport-independent
+# AccessError (main.py translates it to its status); either form is a refusal.
+_REFUSED = (HTTPException, AccessError)
+
+
 def _kb_client() -> TestClient:
     app = FastAPI()
+
+    # Same translation main.py installs for the application.
+    @app.exception_handler(AccessError)
+    async def _access_error(_request: Request, exc: AccessError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
     app.include_router(
         knowledge.router, prefix="/api", dependencies=[Depends(auth_router.require_auth)]
     )
@@ -102,10 +115,10 @@ def test_a_users_private_kb_is_invisible_to_another_user_and_to_admins(world) ->
 
     for who in ("bob", "root"):
         with world.bind(who):
-            with pytest.raises(HTTPException) as caught:
+            with pytest.raises(_REFUSED) as caught:
                 resolve_kb("alice-only")
             assert caught.value.status_code == 404
-            with pytest.raises(HTTPException):
+            with pytest.raises(_REFUSED):
                 resolve_kb("user:kb:alice-only")
 
 
@@ -116,7 +129,7 @@ def test_admin_kb_requires_an_explicit_grant_and_is_read_only(world) -> None:
         _make_kb(admin_kb_manager(), "course-pack")
 
     with world.bind("alice"):
-        with pytest.raises(HTTPException) as denied:
+        with pytest.raises(_REFUSED) as denied:
             resolve_kb("admin:kb:course-pack")
         assert denied.value.status_code == 403
 
@@ -128,12 +141,12 @@ def test_admin_kb_requires_an_explicit_grant_and_is_read_only(world) -> None:
     with world.bind("alice"):
         shared = resolve_kb("admin:kb:course-pack")
         assert shared.assigned and shared.read_only
-        with pytest.raises(HTTPException) as write:
+        with pytest.raises(_REFUSED) as write:
             resolve_kb("admin:kb:course-pack", require_write=True)
         assert write.value.status_code == 403
     # The grant is per user: bob still has no access.
     with world.bind("bob"):
-        with pytest.raises(HTTPException) as other:
+        with pytest.raises(_REFUSED) as other:
             resolve_kb("admin:kb:course-pack")
         assert other.value.status_code == 403
 
@@ -147,11 +160,11 @@ def test_a_directory_without_a_registration_is_not_adopted_by_guessing(world) ->
     (orphan / "found-on-disk.txt").write_text(SECRET)
 
     with world.bind("bob"):
-        with pytest.raises(HTTPException) as caught:
+        with pytest.raises(_REFUSED) as caught:
             resolve_kb("orphan")
         assert caught.value.status_code == 404
     with world.bind("alice"):
-        with pytest.raises(HTTPException):
+        with pytest.raises(_REFUSED):
             resolve_kb("orphan")
 
 

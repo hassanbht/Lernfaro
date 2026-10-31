@@ -45,7 +45,19 @@ def _fresh_task_state(monkeypatch):
 
 
 def _kb_app() -> FastAPI:
+    from fastapi import Request
+    from fastapi.responses import JSONResponse
+
+    from deeptutor.core.errors import AccessError
+
     app = FastAPI()
+
+    # Same translation main.py installs: since v1.7.0 the resolver raises the
+    # transport-independent AccessError instead of an HTTP exception.
+    @app.exception_handler(AccessError)
+    async def _access_error(_request: Request, exc: AccessError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
     app.include_router(
         knowledge.router, prefix="/api", dependencies=[Depends(auth_router.require_auth)]
     )

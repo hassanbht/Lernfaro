@@ -69,9 +69,10 @@ def test_the_chat_parser_error_never_names_the_file_it_opened(monkeypatch, tmp_p
             return tmp_path / "notes.pdf"
 
     progress: list[tuple[str, str, str]] = []
+    # Imported inside the function since the v1.7.0 modular install, so patch
+    # it where it is defined.
     monkeypatch.setattr(
-        attachment_parsing,
-        "get_parse_service",
+        "deeptutor.services.parsing.get_parse_service",
         lambda: failing_parser(f"Failed to open file '{WINDOWS_TEMP}' as type pdf."),
     )
 

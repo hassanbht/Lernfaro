@@ -352,9 +352,9 @@ def test_tut_08_document_text_is_data_not_instruction(monkeypatch, tmp_path) -> 
             return tmp_path / "synthetic.pdf"
 
     (tmp_path / "synthetic.pdf").write_bytes(b"%PDF-1.4 synthetic\n")
+    # Imported inside the function since the v1.7.0 modular install.
     monkeypatch.setattr(
-        attachment_parsing,
-        "get_parse_service",
+        "deeptutor.services.parsing.get_parse_service",
         lambda: SimpleNamespace(parse=lambda *_a, **_k: SimpleNamespace(markdown=injection)),
     )
     monkeypatch.setattr(

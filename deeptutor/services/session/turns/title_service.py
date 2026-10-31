@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -77,9 +78,7 @@ def _title_does_not_claim_a_record_change(title: str) -> bool:
     candidate = str(title or "")
     if not candidate.strip():
         return False
-    return (
-        correct_unbacked_claims(candidate, state_changed=False, language="en") == candidate
-    )
+    return correct_unbacked_claims(candidate, state_changed=False, language="en") == candidate
 
 
 def _title_is_usable(title: str, system_prompt: str) -> bool:
@@ -176,6 +175,20 @@ class SessionTitleService:
                 )
 
             async def _collect_title() -> str:
+                if os.getenv("DEEPTUTOR_CHAT_ENGINE") == "typescript-native":
+                    from deeptutor.runtime.ts_engine.completion import complete_native
+                    from deeptutor.runtime.ts_engine.config import compatibility_reason
+                    from deeptutor.services.llm import get_llm_config
+
+                    config = get_llm_config()
+                    if not compatibility_reason(config):
+                        return await complete_native(
+                            config,
+                            system=sys_prompt,
+                            prompt=user_prompt,
+                            temperature=0.3,
+                            max_tokens=80,
+                        )
                 buf: list[str] = []
                 async for c in llm_stream(
                     prompt=user_prompt,
@@ -216,6 +229,7 @@ class SessionTitleService:
             title = first_user[:50] + ("..." if len(first_user) > 50 else "")
             # Guard against untrusted claims leaking through the fallback
             from deeptutor.services.security.state_claim_guard import correct_unbacked_claims
+
             title = correct_unbacked_claims(title, state_changed=False, language="en") or ""
 
         if not title:

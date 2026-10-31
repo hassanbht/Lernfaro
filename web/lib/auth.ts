@@ -1,3 +1,4 @@
+import { invalidateClientCache } from "./client-cache";
 import { browserStorage } from "@/shared/storage";
 import { apiFetch, apiUrl, setRuntimeAuthEnabled } from "@/lib/api";
 import type { AudienceView } from "@/lib/audience";
@@ -59,6 +60,7 @@ let cachedAuthStatus: { value: AuthStatus | null; expiresAt: number } | null =
   null;
 
 export function invalidateAuthStatusCache(): void {
+  invalidateClientCache("navigation:");
   authGeneration += 1;
   authStatusRequest = null;
   cachedAuthStatus = null;

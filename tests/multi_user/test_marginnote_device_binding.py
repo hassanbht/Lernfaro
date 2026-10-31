@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from deeptutor.api.routers import auth as auth_router
-from deeptutor.api.routers import courses, marginnote4
+from deeptutor.api.routers import marginnote4, sessions
 from deeptutor.services.path_service import PathService
 
 
@@ -37,9 +37,11 @@ def client(world) -> TestClient:
     # Mounted exactly as ``main.py`` does: no router-wide dependency, so the
     # device routes stay reachable without a session.
     app.include_router(marginnote4.router, prefix="/api/marginnote4")
+    # Any ordinary session route will do: the Courses API this test used to
+    # mount was removed upstream (HKUDS 28c11e2a), sessions is mounted the same way.
     app.include_router(
-        courses.router,
-        prefix="/api/courses",
+        sessions.router,
+        prefix="/api/sessions",
         dependencies=[Depends(auth_router.require_auth)],
     )
     return TestClient(app, raise_server_exceptions=False)
@@ -90,7 +92,7 @@ def test_device_token_is_not_accepted_as_a_user_credential(client, world) -> Non
             ("GET", "/api/marginnote4/status"),
             ("POST", "/api/marginnote4/pair"),
             ("DELETE", f"/api/marginnote4/devices/{device_id}"),
-            ("GET", "/api/courses"),
+            ("GET", "/api/sessions"),
         ):
             response = client.request(method, path, json={} if method == "POST" else None, headers=headers)
             assert response.status_code in (401, 403), (method, path, response.status_code)

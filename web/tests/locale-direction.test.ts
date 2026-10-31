@@ -114,7 +114,7 @@ test("the localized workspaces use logical, direction-aware utilities", () => {
     "features/chat",
     "components/reading",
     "components/learning",
-    "components/courses",
+    // components/courses was removed with the Courses feature upstream (v1.7.0).
     "components/quiz",
   ];
   const physical = /(?:^|[\s"'`])(?:text-(?:left|right)|border-[lr])(?=[\s"'`]|$)/;

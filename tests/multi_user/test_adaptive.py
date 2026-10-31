@@ -64,6 +64,9 @@ def _progress(
             for index in range(attempts)
         ]
         if due_review:
+            # Since upstream v1.7.0 (HKUDS 3ce2937c) only an objective that cleared
+            # its mastery gate is reviewable.
+            progress.mastery_levels["kp1"] = 1.0
             state = RepetitionState(next_review_at=time.time() - 3600, interval_index=1)
             progress.repetition_states["kp1"] = state
             progress.review_queue = [

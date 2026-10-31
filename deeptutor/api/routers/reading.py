@@ -32,6 +32,7 @@ from fastapi.params import File
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
+from deeptutor.core.errors import AccessError
 from deeptutor.learning.storage import LearningStore
 from deeptutor.multi_user.learning_access import (
     assert_learning_material,
@@ -744,7 +745,7 @@ async def import_zim_article(payload: ZimArticleImportRequest) -> dict[str, Any]
             "material": material.to_dict(),
             "workspace": _workspace_payload(workspace) if workspace else None,
         }
-    except HTTPException:
+    except (HTTPException, AccessError):
         raise
     except (KiwixError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
