@@ -80,6 +80,13 @@ async def caption_material_media(
     if not client.supports_multimodal_images():
         logger.warning("Image captioning skipped: the configured LLM does not accept image input.")
         return 0
+    # Refuse an unapproved vision provider before any image file is read.
+    from deeptutor.services.security.egress import vision_egress_refusal
+
+    refusal = vision_egress_refusal(client)
+    if refusal:
+        logger.warning("Image captioning unavailable: %s", refusal)
+        return 0
 
     concurrency, timeout_seconds = image_description_limits()
     semaphore = asyncio.Semaphore(concurrency)

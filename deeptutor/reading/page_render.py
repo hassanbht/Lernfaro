@@ -51,7 +51,7 @@ def page_render_record(material_id: str, locator: int) -> dict | None:
         if raw is None or raw.suffix.lower() != ".pdf" or not raw.is_file():
             return None
         with pymupdf.open(raw) as doc:
-            if not 1 <= locator <= doc.page_count:
+            if not doc.is_pdf or not 1 <= locator <= doc.page_count:
                 return None
             page = doc[locator - 1]
             if len(page.get_drawings()) < PAGE_RENDER_MIN_DRAWINGS:
@@ -90,7 +90,7 @@ def page_has_render(material_id: str, locator: int) -> bool:
         if raw is None or raw.suffix.lower() != ".pdf" or not raw.is_file():
             return False
         with pymupdf.open(raw) as doc:
-            if not 1 <= locator <= doc.page_count:
+            if not doc.is_pdf or not 1 <= locator <= doc.page_count:
                 return False
             return len(doc[locator - 1].get_drawings()) >= PAGE_RENDER_MIN_DRAWINGS
     except Exception:

@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 
 import { WatchingBrowser } from "@/components/watching/WatchingBrowser";
 import { uploadMaterial } from "@/lib/reading-api";
+import { uploadErrorMessage } from "@/lib/reading-upload-errors";
 import {
   addReadingWorkspaceMaterial,
   checkReadingDuplicates,
@@ -342,7 +343,11 @@ export function AddMaterialsDialog({
 
       onDone({ workspace });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("Import failed."));
+      // A refused ingestion is phrased from the server's code, so this dialog
+      // says what went wrong in the reader's own language.
+      setError(
+        caught instanceof Error ? uploadErrorMessage(caught, t) : t("Import failed."),
+      );
     } finally {
       setWorking(false);
     }
@@ -492,7 +497,7 @@ export function AddMaterialsDialog({
           >
             <Library size={13} />
             {t("Choose from material you already uploaded")}
-            <span className="ml-auto">{showPicker ? "−" : "›"}</span>
+            <span className="ms-auto">{showPicker ? "−" : "›"}</span>
           </button>
           {showPicker && <LibraryPicker onPick={pickLibrary} />}
 
@@ -675,7 +680,7 @@ function DecisionChip({
     <button
       type="button"
       onClick={onClick}
-      className={`min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-left transition ${
+      className={`min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-start transition ${
         active
           ? "border-[var(--primary)] text-[var(--foreground)]"
           : "border-[var(--border)] text-[var(--muted-foreground)]"
@@ -755,7 +760,7 @@ function LibraryPicker({
               key={material.material_id}
               type="button"
               onClick={() => onPick(material)}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-[var(--muted)]"
+              className="flex w-full items-center gap-2 px-3 py-2 text-start hover:bg-[var(--muted)]"
             >
               <MaterialGlyph
                 material={material}

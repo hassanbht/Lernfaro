@@ -32,6 +32,7 @@ from deeptutor.reading.models import (
     MaterialManifest,
     ReadingError,
 )
+from deeptutor.reading.extract import verify_pdf_original
 from deeptutor.reading.store import ReadingStore
 
 logger = logging.getLogger(__name__)
@@ -98,12 +99,17 @@ def _export_pdf(
 
     if not annotations:
         # Nothing to draw — hand back the original bytes rather than paying a
-        # re-serialisation that could only degrade the file.
-        return ExportResult(
-            filename=filename,
-            media_type="application/pdf",
-            data=raw_path.read_bytes(),
+        # re-serialisation that could only degrade the file. They are labelled
+        # ``application/pdf``, so they are checked to be one first: a stored original that
+        # predates the ingestion check would otherwise be returned as an "annotated PDF".
+        data = raw_path.read_bytes()
+        verify_pdf_original(
+            data,
+            manifest.filename,
+            subject="the stored original",
+            require_readable=False,
         )
+        return ExportResult(filename=filename, media_type="application/pdf", data=data)
 
     try:
         import pymupdf
@@ -116,6 +122,13 @@ def _export_pdf(
 
     try:
         with pymupdf.open(raw_path) as doc:
+            if not doc.is_pdf:
+                # Only reachable for an original stored before ingestion checked the type: every
+                # annotation would be skipped on a non-PDF page and ``tobytes`` would still return
+                # a PDF, an "annotated PDF" with none of the notes.
+                raise ReadingError(
+                    f"{manifest.filename}: the stored original is not a PDF document"
+                )
             for locator, rows in sorted(by_locator.items()):
                 if not 1 <= locator <= doc.page_count:
                     continue

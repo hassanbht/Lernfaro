@@ -35,6 +35,7 @@ import {
   type ReadingWorkspace,
 } from "@/lib/reading-workspace-api";
 import { readingFailureMessage } from "@/lib/reading-failure";
+import { formatCount } from "@/lib/datetime";
 
 import { AddMaterialsDialog } from "./AddMaterialsDialog";
 import { LibraryShell } from "./LibraryShell";
@@ -165,7 +166,7 @@ export function MaterialLibraryPage() {
             </button>
           )}
         </label>
-        <div className="flex items-center gap-2 sm:ml-auto">
+        <div className="flex items-center gap-2 sm:ms-auto">
           {picker}
           <span className="text-[11px] text-[var(--muted-foreground)]">
             {t("{{count}} materials", { count: tally.all })}
@@ -210,7 +211,7 @@ export function MaterialLibraryPage() {
         <span className="min-w-0">{t("reading.column.material")}</span>
         <span className="hidden min-w-0 lg:block">{t("Type")}</span>
         <span className="hidden min-w-0 sm:block">{t("In collections")}</span>
-        <span className="text-right">{t("Added")}</span>
+        <span className="text-end">{t("Added")}</span>
         <span />
       </div>
 
@@ -342,7 +343,7 @@ function MaterialRow({
   onDelete: () => void;
   onRetried: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const router = useRouter();
   const collections = material.collections ?? [];
   const tag = formatTag(material);
@@ -359,6 +360,20 @@ function MaterialRow({
     material.status === "processing" || material.status === "queued";
   const failed = material.status === "failed";
   const quizStars = material.quiz_stars ?? 0;
+  // The server records where this account stopped; until it has a record the row
+  // says nothing rather than "0% read", which would be a claim about a page
+  // nobody has opened. Furthest progress is used, not the last viewport, so a
+  // reader who went back to check a passage keeps the credit.
+  const readLabel = material.reading_progress
+    ? t("{{percent}}% read", {
+        // A progress figure in the locale's own digits — the same rule the
+        // collection ring follows, so a Persian row does not print `25٪`.
+        percent: formatCount(
+          material.reading_progress.furthest_percentage * 100,
+          i18n.language,
+        ),
+      })
+    : "";
 
   // The file's own identity: what it is called on disk, or where it came from.
   const identity =
@@ -394,7 +409,7 @@ function MaterialRow({
           )}
         </button>
 
-        <button type="button" onClick={open} className="min-w-0 text-left">
+        <button type="button" onClick={open} className="min-w-0 text-start">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="min-w-0 truncate text-[12.5px] font-medium">
               {material.title}
@@ -407,6 +422,11 @@ function MaterialRow({
             {failed && (
               <span className="shrink-0 rounded px-1.5 py-px text-[10px] text-[var(--destructive)]">
                 {t("Failed")}
+              </span>
+            )}
+            {!!readLabel && !failed && !preparing && (
+              <span className="shrink-0 text-[10px] tabular-nums text-[var(--muted-foreground)]">
+                {readLabel}
               </span>
             )}
             {quizStars > 0 && (
@@ -485,7 +505,7 @@ function MaterialRow({
           )}
         </span>
 
-        <span className="text-right text-[10.5px] text-[var(--muted-foreground)]">
+        <span className="text-end text-[10.5px] text-[var(--muted-foreground)]">
           {failed ? (
             <button
               type="button"
@@ -518,7 +538,7 @@ function MaterialRow({
           <button
             type="button"
             onClick={onAssign}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left hover:bg-[var(--muted)]"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-start hover:bg-[var(--muted)]"
           >
             <FolderPlus size={12} />
             {t("Add to a collection")}
@@ -526,7 +546,7 @@ function MaterialRow({
           <button
             type="button"
             onClick={onDelete}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[var(--destructive)] hover:bg-[var(--muted)]"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-start text-[var(--destructive)] hover:bg-[var(--muted)]"
           >
             <Trash2 size={12} />
             {t("Delete material")}
@@ -620,7 +640,7 @@ function AssignDialog({
                     )
                     .finally(() => setWorking(""));
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left hover:bg-[var(--muted)] disabled:opacity-60"
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-start hover:bg-[var(--muted)] disabled:opacity-60"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-serif text-[13px] font-semibold">

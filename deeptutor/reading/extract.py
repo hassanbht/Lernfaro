@@ -36,6 +36,7 @@ from pathlib import Path
 import re
 
 from deeptutor.reading.models import OutlineEntry, ReadingError, RenderMode, UnitKind, UnitReference
+from deeptutor.utils.public_error import redact_paths
 from deeptutor.utils.document_images import (
     EmbeddedImage,
     build_marker,
@@ -139,7 +140,7 @@ def extract_material(path: str | Path, *, data: bytes | None = None) -> Extracti
     """
     source = Path(path)
     if not source.is_file():
-        raise ReadingError(f"{source.name}: file not found")
+        raise ReadingError(f"{source.name}: file not found", reason="missing")
 
     suffix = source.suffix.lower()
     if suffix == ".pdf":
@@ -149,7 +150,11 @@ def extract_material(path: str | Path, *, data: bytes | None = None) -> Extracti
             try:
                 data = source.read_bytes()
             except OSError as exc:
-                raise ReadingError(f"{source.name}: could not be read ({exc})") from exc
+                # The OSError's own sentence names the path it failed on, so it
+                # stays in the chain and out of the message.
+                raise ReadingError(
+                    f"{source.name}: could not be read", reason="unreadable"
+                ) from exc
         extraction = _extract_epub(data, source.name)
     elif suffix == ".pptx":
         extraction = _extract_slides(source)
@@ -162,7 +167,8 @@ def extract_material(path: str | Path, *, data: bytes | None = None) -> Extracti
     if not any(unit.strip() for unit in extraction.units):
         raise ReadingError(
             f"{source.name}: no readable text could be extracted. "
-            "A scanned document needs OCR before it can be read here."
+            "A scanned document needs OCR before it can be read here.",
+            reason="no_text",
         )
     return extraction
 
@@ -180,15 +186,30 @@ def _extract_pdf(source: Path) -> Extraction:
 
     try:
         with pymupdf.open(source) as doc:
+            if not doc.is_pdf:
+                # A ``.pdf`` name is not proof: MuPDF opens HTML, SVG, images and zip books too,
+                # and they would be stored as a one-page-per-unit "PDF" with a raw PDF view.
+                raise ReadingError(
+                    f"{source.name}: the file is not a PDF document", reason="not_a_document"
+                )
             if doc.is_encrypted and not doc.authenticate(""):
-                raise ReadingError(f"{source.name} is encrypted and cannot be read")
+                raise ReadingError(
+                    f"{source.name} is encrypted and cannot be read", reason="encrypted"
+                )
             units = tuple((page.get_text() or "") for page in doc)
             outline = _pdf_outline(doc, page_count=len(units))
             title = str((doc.metadata or {}).get("title") or "").strip()
     except ReadingError:
         raise
     except Exception as exc:
-        raise ReadingError(f"{source.name}: failed to read PDF ({exc})") from exc
+        # MuPDF's sentence is about this deployment's temporary directory
+        # ("Failed to open file 'C:\\...\\dt-reading-x\\broken.pdf'"), which is
+        # neither useful nor safe for the learner who chose the file. The
+        # original stays chained for the server log.
+        raise ReadingError(
+            f"{source.name}: failed to read PDF. The file may be damaged or incomplete.",
+            reason="corrupt",
+        ) from exc
 
     media: tuple[MediaItem, ...] = ()
     # Every page's figures ride along as locator-pinned media so the reader can
@@ -206,6 +227,49 @@ def _extract_pdf(source: Path) -> Extraction:
         render_mode="pdf",
         media=media,
     )
+
+
+def verify_pdf_original(
+    source: bytes | Path,
+    name: str,
+    *,
+    subject: str = "the file",
+    require_readable: bool = True,
+) -> None:
+    """Raise :class:`ReadingError` unless *source* is a PDF document, by the engine's verdict.
+
+    For callers that declare "this is a PDF" without having opened it, so that a name, a MIME
+    label or a render mode cannot stand in for the content. It opens the data once, asks
+    ``Document.is_pdf`` (MuPDF also opens HTML, SVG, images and zip books under a PDF hint) and
+    touches no page: a tiny image named ``.pdf`` crashes the interpreter on the first page
+    attribute (see ``mineru/normalization.py``). ``require_readable`` adds the classification
+    :func:`_extract_pdf` applies, a document that still needs a password is refused; the
+    stored-original readers pass ``False`` because an encrypted PDF is still a PDF.
+    """
+    try:
+        import pymupdf
+    except ImportError as exc:  # pragma: no cover - pymupdf is a core dep
+        raise ReadingError("PDF reading needs PyMuPDF (pip install pymupdf)") from exc
+
+    try:
+        if isinstance(source, (bytes, bytearray, memoryview)):
+            document = pymupdf.open(stream=bytes(source), filetype="pdf")
+        else:
+            document = pymupdf.open(source)
+        with document as doc:
+            if not doc.is_pdf:
+                raise ReadingError(
+                    f"{name}: {subject} is not a PDF document", reason="not_a_document"
+                )
+            if require_readable and doc.is_encrypted and not doc.authenticate(""):
+                raise ReadingError(f"{name} is encrypted and cannot be read", reason="encrypted")
+    except ReadingError:
+        raise
+    except Exception as exc:
+        raise ReadingError(
+            f"{name}: failed to read PDF. The file may be damaged or incomplete.",
+            reason="corrupt",
+        ) from exc
 
 
 def _pdf_pages_with_image_markers(
@@ -251,7 +315,10 @@ def _extract_epub(data: bytes, filename: str) -> Extraction:
     try:
         units, navigation = extract_epub_spine(data, filename)
     except (OSError, DocumentExtractionError) as exc:
-        raise ReadingError(f"{filename}: failed to read EPUB ({exc})") from exc
+        raise ReadingError(
+            f"{filename}: failed to read EPUB ({redact_paths(str(exc))})",
+            reason=_extraction_reason(exc),
+        ) from exc
 
     refs = tuple(
         UnitReference(locator=index, source_href=unit.href, title=unit.title)
@@ -551,9 +618,48 @@ def _shared_extract(source: Path) -> str:
             source, max_bytes=DocumentValidator.MAX_FILE_SIZE, max_chars=None
         )
     except DocumentExtractionError as exc:
-        raise ReadingError(f"{source.name}: {exc}") from exc
+        raise ReadingError(
+            f"{source.name}: {redact_paths(str(exc))}",
+            reason=_extraction_reason(exc),
+        ) from exc
     except OSError as exc:
-        raise ReadingError(f"{source.name}: could not be read ({exc})") from exc
+        raise ReadingError(f"{source.name}: could not be read", reason="unreadable") from exc
+
+
+def _extraction_reason(exc: BaseException) -> str:
+    """The failure kind behind an extractor exception, as the upload answers it.
+
+    ``DocumentExtractionError`` subclasses already say what went wrong; its
+    ``reason`` covers the rest (``"encrypted"``, ``"geometry"``, …). Anything
+    else is an I/O failure, which is what "unreadable" means here. A kind this
+    function does not know stays empty, so the upload answers with its generic
+    sentence instead of guessing "Your file is invalid".
+    """
+    from deeptutor.utils.document_extractor import (
+        CorruptDocumentError,
+        DocumentExtractionError,
+        DocumentTooLargeError,
+        EmptyDocumentError,
+        UnsupportedDocumentError,
+    )
+
+    if isinstance(exc, DocumentTooLargeError):
+        return "too_large"
+    if isinstance(exc, UnsupportedDocumentError):
+        return "unsupported"
+    if isinstance(exc, EmptyDocumentError):
+        return "no_text"
+    if isinstance(exc, CorruptDocumentError):
+        return "corrupt"
+    if isinstance(exc, OSError):
+        return "unreadable"
+    reason = getattr(exc, "reason", "") if isinstance(exc, DocumentExtractionError) else ""
+    return {
+        "encrypted": "encrypted",
+        "unreadable": "unreadable",
+        "too_large": "too_large",
+        "no_text": "no_text",
+    }.get(str(reason), "")
 
 
 def synthesise_outline(units: tuple[str, ...] | list[str]) -> tuple[OutlineEntry, ...]:

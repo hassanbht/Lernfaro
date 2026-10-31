@@ -498,7 +498,7 @@ export function ReadingWorkspacePage() {
           </button>
         </Tooltip>
 
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <div className="ms-auto flex shrink-0 items-center gap-0.5">
           {notice && (
             <span className="hidden max-w-[220px] truncate px-2 text-[10px] text-[var(--muted-foreground)] 2xl:inline">
               {notice}
@@ -678,7 +678,7 @@ export function ReadingWorkspacePage() {
           />
         )}
 
-        <section className="relative min-h-0 min-w-0 overflow-hidden border-r border-[var(--border)] bg-[var(--secondary)] dark:border-[var(--border)] dark:bg-[var(--secondary)]">
+        <section className="relative min-h-0 min-w-0 overflow-hidden border-e border-[var(--border)] bg-[var(--secondary)] dark:border-[var(--border)] dark:bg-[var(--secondary)]">
           {!activeTab ? (
             <EmptyWorkspace onAdd={() => setShowAddSource(true)} />
           ) : activeTab.material.status === "failed" ? (
@@ -707,7 +707,7 @@ export function ReadingWorkspacePage() {
               }}
             />
           ) : (
-            <div className="h-full [&>div]:border-r-0">
+            <div className="h-full [&>div]:border-e-0">
               <ReaderPane
                 sessionId={state.sessionId ?? sessionIdParam}
                 externalJump={documentJump}

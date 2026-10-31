@@ -8,6 +8,26 @@ import { apiFetch, apiUrl } from "@/lib/api";
 // unit word is carried on the material so the UI can say "page 12" or
 // "chapter 3" without ever branching on the file type itself.
 
+/**
+ * A refused reading request.
+ *
+ * `code` is the stable half of the server's answer: the endpoint also sends an
+ * English `message` for logs, but a code is what lets each locale say the same
+ * thing in its own words (`lib/reading-upload-errors.ts`). Older responses —
+ * and endpoints that only send a sentence — leave it undefined.
+ */
+export class ReadingApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "ReadingApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export type UnitKind = "page" | "chapter" | "slide" | "section" | "segment";
 export type AnnotationKind = "highlight" | "underline" | "note" | "citation";
 export type ExportFormat = "auto" | "pdf" | "markdown";
@@ -214,6 +234,7 @@ const BASE = "/api/reading";
 async function unwrap<T>(response: Response): Promise<T> {
   if (response.ok) return (await response.json()) as T;
   let detail = `Request failed: ${response.status}`;
+  let code: string | undefined;
   try {
     const body = (await response.json()) as { detail?: unknown };
     if (typeof body?.detail === "string" && body.detail) detail = body.detail;
@@ -222,12 +243,14 @@ async function unwrap<T>(response: Response): Promise<T> {
       body.detail !== null &&
       "message" in body.detail
     ) {
-      detail = String((body.detail as { message: unknown }).message);
+      const payload = body.detail as { message: unknown; code?: unknown };
+      detail = String(payload.message);
+      if (typeof payload.code === "string" && payload.code) code = payload.code;
     }
   } catch {
     // Non-JSON error body (a proxy page, say) — keep the status line.
   }
-  throw new Error(detail);
+  throw new ReadingApiError(detail, response.status, code);
 }
 
 export async function getSupportedFormats(): Promise<SupportedFormats> {

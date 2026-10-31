@@ -143,7 +143,9 @@ def test_upload_of_an_image_only_pdf_explains_itself(client: TestClient) -> None
     )
 
     assert response.status_code == 400
-    assert "OCR" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert detail["code"] == "no_readable_text"
+    assert "OCR" in detail["message"]
 
 
 def test_list_materials_reports_annotation_counts(client: TestClient) -> None:
@@ -871,6 +873,34 @@ def test_library_lists_collection_membership_and_totals(client: TestClient) -> N
     assert [row["material_id"] for row in unassigned["materials"]] == [orphan["material_id"]]
     # Counts describe the library, not the filtered page.
     assert unassigned["counts"]["all"] == 2
+
+
+def test_library_reports_where_the_reader_stopped(client: TestClient) -> None:
+    """The library row must carry the reader's own persisted position.
+
+    Progress was recorded on every page turn and shown nowhere a learner looks:
+    the reading library listed the file and its status, and the only place the
+    position surfaced was a settings page. A row with no record stays `None`
+    rather than "0%", because an unopened book is not a book read zero percent
+    of the way through.
+    """
+    started = _upload(client, name="started.pdf")
+    untouched = _upload(client, name="untouched.pdf", data=_pdf_bytes(["Only page."]))
+
+    store = LearningStore()
+    store.record_reading_position(started["material_id"], locator=2, percentage=1.0)
+    # Going back to page one is a viewport move, not a regression: the library
+    # reports the furthest page reached.
+    store.record_reading_position(started["material_id"], locator=1, percentage=0.5)
+
+    payload = client.get("/api/reading/library/materials").json()
+    rows = {row["material_id"]: row for row in payload["materials"]}
+
+    progress = rows[started["material_id"]]["reading_progress"]
+    assert progress["latest_locator"] == 1
+    assert progress["furthest_locator"] == 2
+    assert progress["furthest_percentage"] == 1.0
+    assert rows[untouched["material_id"]]["reading_progress"] is None
 
 
 def test_duplicate_check_separates_same_content_from_same_name(

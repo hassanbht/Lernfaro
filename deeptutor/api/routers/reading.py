@@ -22,6 +22,7 @@ import logging
 from pathlib import Path
 import shutil
 import tempfile
+import time
 from typing import Any, Literal
 from urllib.parse import quote
 import uuid
@@ -52,6 +53,7 @@ from deeptutor.reading import (
     render_outline,
 )
 from deeptutor.reading.captions import caption_material_media, captions_enabled
+from deeptutor.reading.extract import verify_pdf_original
 from deeptutor.reading.ingestion import (
     MAX_TRANSCRIPT_BYTES,
     ReadingIngestionService,
@@ -62,8 +64,10 @@ from deeptutor.reading.knowledge_capture import (
     send_workspace_to_notebook,
 )
 from deeptutor.reading.models import MAX_TEXT_SELECTOR_CHARS
+from deeptutor.reading.progress import MaterialReadingFact, workspace_reading_progress
 from deeptutor.services.session.workspace_preferences import WORKSPACE_MODE_READING
 from deeptutor.utils.document_validator import DocumentValidator
+from deeptutor.utils.public_error import public_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -157,15 +161,52 @@ def _http_error(exc: Exception) -> HTTPException:
     failures that are genuinely ours.
     """
     if isinstance(exc, PermissionError):
-        return HTTPException(status_code=403, detail=str(exc))
+        return HTTPException(status_code=403, detail=public_error_message(exc))
     if isinstance(exc, MaterialNotFound):
-        return HTTPException(status_code=404, detail=str(exc))
+        return HTTPException(status_code=404, detail=public_error_message(exc))
     if isinstance(exc, ReadingUpgradeConflict):
-        return HTTPException(status_code=409, detail=str(exc))
+        return HTTPException(status_code=409, detail=public_error_message(exc))
     if isinstance(exc, ReadingError):
-        return HTTPException(status_code=400, detail=str(exc))
+        return HTTPException(status_code=400, detail=public_error_message(exc))
     logger.warning("unexpected reading error", exc_info=True)
     return HTTPException(status_code=500, detail="The reader could not complete that request.")
+
+
+#: ``ReadingError.reason`` -> the ``detail.code`` an upload answers with. The
+#: client phrases each code in the learner's language
+#: (``web/lib/reading-upload-errors.ts``); an unknown reason is ``ingest_failed``.
+_UPLOAD_REASON_CODES = {
+    "too_large": "file_too_large",
+    "unsupported": "unsupported_document",
+    "not_a_document": "not_a_document",
+    "corrupt": "corrupt_document",
+    "encrypted": "encrypted_document",
+    "unreadable": "unreadable_document",
+    "missing": "unreadable_document",
+    "no_text": "no_readable_text",
+}
+
+
+def _upload_error(status_code: int, code: str, message: object) -> HTTPException:
+    """An upload refusal as ``{code, message}``, with no server location in it."""
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": code, "message": public_error_message(message)},
+    )
+
+
+def _upload_http_error(exc: Exception) -> HTTPException:
+    """Map an ingestion failure to the structured upload contract."""
+    mapped = _http_error(exc)
+    if isinstance(exc, PermissionError):
+        code = "not_permitted"
+    elif isinstance(exc, ReadingUpgradeConflict):
+        code = "upgrade_conflict"
+    elif isinstance(exc, ReadingError) and not isinstance(exc, MaterialNotFound):
+        code = _UPLOAD_REASON_CODES.get(getattr(exc, "reason", ""), "ingest_failed")
+    else:
+        code = "ingest_failed"
+    return _upload_error(mapped.status_code, code, mapped.detail)
 
 
 def _assigned_material_ids() -> set[str] | None:
@@ -191,19 +232,69 @@ def _enforce_learning_materials(*material_ids: str) -> None:
             assert_learning_material(material_id)
 
 
-def _workspace_payload(row: Any) -> dict[str, Any]:
-    """Hide tabs that are no longer assigned to a learning account."""
+def _reading_positions() -> dict[str, Any]:
+    """This account's saved positions, keyed by material."""
+    records = LearningStore().list_reading_records(activity_limit=1)
+    return {record.material_id: record for record in records.progress}
+
+
+def _position_payload(record: Any) -> dict[str, Any] | None:
+    """A library row's position; ``None`` when never opened, never "0%"."""
+    if record is None:
+        return None
+    return {
+        "latest_locator": record.latest_locator,
+        "latest_percentage": record.latest_percentage,
+        "furthest_locator": record.furthest_locator,
+        "furthest_percentage": record.furthest_percentage,
+        "updated_at": record.updated_at,
+    }
+
+
+def _session_payload(row: Any) -> dict[str, Any]:
+    """A reading conversation, without naming a material the learner may not open."""
+    payload = row.to_dict()
+    active = payload.get("active_material_id")
+    if active and not _material_allowed(active):
+        payload["active_material_id"] = None
+    return payload
+
+
+def _workspace_payload(
+    row: Any,
+    *,
+    store: ReadingStore | None = None,
+    positions: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Hide tabs that are no longer assigned to a learning account.
+
+    The collection's ``reading_progress`` is projected from the visible tabs
+    only, so an unassigned material contributes neither length nor position.
+    """
     payload = row.to_dict()
     assigned = _assigned_material_ids()
-    if assigned is None:
-        return payload
-    payload["tabs"] = [
-        tab
-        for tab in payload.get("tabs", [])
-        if tab.get("material", {}).get("material_id") in assigned
-    ]
-    if payload.get("active_material_id") not in assigned:
-        payload["active_material_id"] = None
+    tabs = list(row.tabs)
+    if assigned is not None:
+        tabs = [tab for tab in tabs if tab.material.material_id in assigned]
+        payload["tabs"] = [tab.to_dict() for tab in tabs]
+        if payload.get("active_material_id") not in assigned:
+            payload["active_material_id"] = None
+    store = store or _store()
+    positions = _reading_positions() if positions is None else positions
+    facts = []
+    for tab in tabs:
+        _size, unit_count = _content_facts(store, tab.material)
+        record = positions.get(tab.material.material_id)
+        facts.append(
+            MaterialReadingFact(
+                tab.material.material_id,
+                unit_count=unit_count,
+                furthest_percentage=None if record is None else record.furthest_percentage,
+                furthest_locator=None if record is None else record.furthest_locator,
+                updated_at=None if record is None else record.updated_at,
+            )
+        )
+    payload["reading_progress"] = workspace_reading_progress(facts)
     return payload
 
 
@@ -462,6 +553,7 @@ async def list_library_materials(
         reward_totals = await get_sqlite_session_store().reading_quiz_reward_totals(
             [row.material_id for row in rows]
         )
+        positions = _reading_positions()
         materials: list[dict[str, Any]] = []
         for row in rows:
             payload = row.to_dict()
@@ -470,6 +562,7 @@ async def list_library_materials(
             payload["size_bytes"] = size_bytes
             payload["unit_count"] = unit_count
             payload["quiz_stars"] = reward_totals.get(row.material_id, 0)
+            payload["reading_progress"] = _position_payload(positions.get(row.material_id))
             materials.append(payload)
         # Counts describe every material this account may see, not only the
         # filtered page and never revoked or unassigned learner material.
@@ -569,7 +662,7 @@ async def import_urls(
             background_tasks.add_task(service.process_url, material.material_id)
         return {
             "materials": [row.to_dict() for row in materials],
-            "workspace": workspace.to_dict() if workspace else None,
+            "workspace": _workspace_payload(workspace) if workspace else None,
         }
     except Exception as exc:
         raise _http_error(exc) from exc
@@ -649,7 +742,7 @@ async def import_zim_article(payload: ZimArticleImportRequest) -> dict[str, Any]
             workspace = catalog.create_workspace(title, [material_id])
         return {
             "material": material.to_dict(),
-            "workspace": workspace.to_dict() if workspace else None,
+            "workspace": _workspace_payload(workspace) if workspace else None,
         }
     except HTTPException:
         raise
@@ -680,7 +773,13 @@ async def list_workspaces(
 ) -> dict[str, Any]:
     try:
         rows = _catalog().list_workspaces(search=search)
-        return {"workspaces": [_workspace_payload(row) for row in rows]}
+        store = _store()
+        positions = _reading_positions()
+        return {
+            "workspaces": [
+                _workspace_payload(row, store=store, positions=positions) for row in rows
+            ]
+        }
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -718,7 +817,7 @@ async def create_workspace(payload: WorkspaceCreateRequest) -> dict[str, Any]:
             description=payload.description,
             color=payload.color,
         )
-        return {"workspace": row.to_dict()}
+        return {"workspace": _workspace_payload(row)}
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -732,7 +831,9 @@ async def get_workspace(workspace_id: str) -> dict[str, Any]:
             raise MaterialNotFound(f"reading workspace {workspace_id!r} not found")
         return {
             "workspace": _workspace_payload(row),
-            "sessions": [session.to_dict() for session in catalog.list_sessions(workspace_id)],
+            "sessions": [
+                _session_payload(session) for session in catalog.list_sessions(workspace_id)
+            ],
         }
     except Exception as exc:
         raise _http_error(exc) from exc
@@ -746,8 +847,14 @@ async def get_workspace_ask_hint(
     selection: str = "",
 ) -> dict[str, Any]:
     """One question the learner could ask about their current reading context."""
-    from deeptutor.services.reading_hints import get_ask_hint
+    from deeptutor.services.reading_hints import AskHint, get_ask_hint
 
+    # The hint is written from the active material's text and names it; a
+    # learner who may not open that material gets the empty hint instead.
+    workspace = _catalog().get_workspace(workspace_id)
+    active = workspace.active_material_id if workspace is not None else None
+    if active and not _material_allowed(active):
+        return AskHint(hint="", material_id="", generated_at=time.time()).to_dict()
     return await get_ask_hint(workspace_id, session_id, locator, selection)
 
 
@@ -760,7 +867,7 @@ async def update_workspace(workspace_id: str, payload: WorkspaceUpdateRequest) -
             description=payload.description,
             color=payload.color,
         )
-        return {"workspace": row.to_dict()}
+        return {"workspace": _workspace_payload(row)}
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -791,7 +898,7 @@ async def add_workspace_material(
         row = _catalog().add_material(
             workspace_id, payload.material_id, make_active=payload.make_active
         )
-        return {"workspace": row.to_dict()}
+        return {"workspace": _workspace_payload(row)}
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -803,7 +910,7 @@ async def reorder_workspace_materials(
     try:
         _enforce_learning_materials(*payload.material_ids)
         row = _catalog().reorder_materials(workspace_id, payload.material_ids)
-        return {"workspace": row.to_dict()}
+        return {"workspace": _workspace_payload(row)}
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -813,7 +920,7 @@ async def activate_workspace_material(workspace_id: str, material_id: str) -> di
     try:
         assert_learning_material(material_id)
         row = _catalog().set_active_material(workspace_id, material_id)
-        return {"workspace": row.to_dict()}
+        return {"workspace": _workspace_payload(row)}
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -823,7 +930,7 @@ async def remove_workspace_material(workspace_id: str, material_id: str) -> dict
     try:
         assert_learning_material(material_id)
         row = _catalog().remove_material(workspace_id, material_id)
-        return {"workspace": row.to_dict()}
+        return {"workspace": _workspace_payload(row)}
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -855,7 +962,7 @@ async def list_reading_sessions(workspace_id: str) -> dict[str, Any]:
             logger.debug("reading sessions: live titles unavailable", exc_info=True)
         return {
             "sessions": [
-                row.to_dict()
+                _session_payload(row)
                 | {
                     "title": titles.get(row.session_id) or row.title,
                     "linked_session_ids": catalog.list_session_links(workspace_id, row.session_id),
@@ -928,7 +1035,7 @@ async def rename_reading_session(
         catalog = _catalog()
         row = catalog.rename_session(workspace_id, session_id, title)
         await get_session_store().update_session_title(session_id, title)
-        return {"session": row.to_dict()}
+        return {"session": _session_payload(row)}
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -1064,10 +1171,10 @@ async def upload_material(
     try:
         assert_learning_material("", upload=True)
     except PermissionError as exc:
-        raise _http_error(exc) from exc
+        raise _upload_http_error(exc) from exc
     filename = (file.filename or "").strip()
     if not filename:
-        raise HTTPException(status_code=400, detail="The upload has no filename.")
+        raise _upload_error(400, "missing_filename", "The upload has no filename.")
     if filename.lower().endswith(".epub.zip"):
         filename = filename[: -len(".zip")]
 
@@ -1079,16 +1186,14 @@ async def upload_material(
             while chunk := await file.read(_UPLOAD_CHUNK):
                 written += len(chunk)
                 if written > MAX_MATERIAL_BYTES:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=(
-                            f"{filename} exceeds the "
-                            f"{MAX_MATERIAL_BYTES // (1024 * 1024)} MB limit."
-                        ),
+                    raise _upload_error(
+                        413,
+                        "file_too_large",
+                        f"{filename} exceeds the {MAX_MATERIAL_BYTES // (1024 * 1024)} MB limit.",
                     )
                 sink.write(chunk)
         if written == 0:
-            raise HTTPException(status_code=400, detail=f"{filename} is empty.")
+            raise _upload_error(400, "empty_file", f"{filename} is empty.")
 
         store = _store()
         if Path(filename).suffix.lower() in _MEDIA_EXTENSIONS:
@@ -1121,7 +1226,7 @@ async def upload_material(
     except HTTPException:
         raise
     except Exception as exc:
-        raise _http_error(exc) from exc
+        raise _upload_http_error(exc) from exc
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -1151,7 +1256,13 @@ async def epub_pairing_candidates(material_id: str) -> list[dict[str, Any]]:
 async def epub_pairings() -> list[dict[str, Any]]:
     from deeptutor.reading.epub_bilingual import list_epub_pairings
 
-    return list_epub_pairings(_store())
+    # A pairing names two materials; a learner sees it only when both are assigned.
+    return [
+        row
+        for row in list_epub_pairings(_store())
+        if _material_allowed(str(row.get("english_material_id") or ""))
+        and _material_allowed(str(row.get("chinese_material_id") or ""))
+    ]
 
 
 @router.post("/epub-pairings")
@@ -1173,10 +1284,20 @@ async def create_epub_pairing(payload: EpubPairingRequest) -> dict[str, Any]:
 
 @router.delete("/epub-pairings/{pairing_id}")
 async def remove_epub_pairing(pairing_id: str) -> dict[str, Any]:
-    from deeptutor.reading.epub_bilingual import delete_epub_pairing
+    from deeptutor.reading.epub_bilingual import delete_epub_pairing, list_epub_pairings
 
     try:
-        removed = await asyncio.to_thread(delete_epub_pairing, _store(), pairing_id)
+        store = _store()
+        pairing = next(
+            (row for row in list_epub_pairings(store) if row.get("pairing_id") == pairing_id),
+            None,
+        )
+        if pairing is not None:
+            _enforce_learning_materials(
+                str(pairing.get("english_material_id") or ""),
+                str(pairing.get("chinese_material_id") or ""),
+            )
+        removed = await asyncio.to_thread(delete_epub_pairing, store, pairing_id)
     except Exception as exc:
         raise _http_error(exc) from exc
     if not removed:
@@ -1277,6 +1398,7 @@ async def list_material_revisions(material_id: str) -> list[dict[str, Any]]:
     """Prior immutable snapshots retained when a URL is cleaned/refetched."""
     store = _store()
     try:
+        assert_learning_material(material_id)
         return [row.to_dict() for row in store.revisions(material_id)]
     except Exception as exc:
         raise _http_error(exc) from exc
@@ -1289,6 +1411,7 @@ async def list_material_revisions(material_id: str) -> list[dict[str, Any]]:
 async def get_revision_unit(material_id: str, revision: int, locator: int) -> UnitText:
     store = _store()
     try:
+        assert_learning_material(material_id)
         manifest = next(
             (row for row in store.revisions(material_id) if row.revision == revision),
             None,
@@ -1329,6 +1452,15 @@ def _material_file_response(material_id: str, *, browser_ready: bool) -> FileRes
             status_code=404,
             detail=f"{manifest.filename} has no stored original to render.",
         )
+    if manifest.render_mode == "pdf":
+        # A record stored before ingestion checked PDFs may say PDF over HTML,
+        # SVG or image bytes; the viewer opens it as one, so check every request.
+        try:
+            verify_pdf_original(
+                path, manifest.filename, subject="the stored original", require_readable=False
+            )
+        except Exception as exc:
+            raise _http_error(exc) from exc
     return FileResponse(
         path,
         media_type=manifest.mime or "application/octet-stream",
@@ -1371,6 +1503,7 @@ async def list_material_media(material_id: str) -> list[dict[str, Any]]:
     """The embedded-image index (name / locator / mime / size), empty if none."""
     store = _store()
     try:
+        assert_learning_material(material_id)
         return store.media_items(material_id)
     except Exception as exc:
         raise _http_error(exc) from exc
@@ -1381,6 +1514,7 @@ async def get_material_media(material_id: str, name: str) -> FileResponse:
     """One embedded image's bytes, for the reader pane's media strip."""
     store = _store()
     try:
+        assert_learning_material(material_id)
         path = store.media_path(material_id, name)
         mime = next(
             (row.get("mime") for row in store.media_items(material_id) if row.get("name") == name),

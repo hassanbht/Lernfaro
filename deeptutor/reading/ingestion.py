@@ -38,6 +38,7 @@ from deeptutor.services.web_source.snapshot_assets import (
     localize_snapshot_images,
 )
 from deeptutor.services.workspace.activity import workspace_writer
+from deeptutor.utils.public_error import public_error_message, redact_paths
 from deeptutor.tools.web_fetch import FetchOutcome, fetch_url_as_markdown
 
 logger = logging.getLogger(__name__)
@@ -210,6 +211,16 @@ class ReadingIngestionService:
             raise ReadingError(f"queued URL material {material_id!r} not found")
         self.catalog.update_material_status(material_id, IngestionStatus.PROCESSING, progress=10)
         try:
+            from deeptutor.services.security.egress import require_provider
+
+            # Production egress policy: the import fails visibly when its source
+            # (a web page, YouTube or Bilibili) is not an approved provider.
+            require_provider(
+                {
+                    SourceKind.YOUTUBE: "media:youtube",
+                    SourceKind.BILIBILI: "media:bilibili",
+                }.get(record.source_kind, "web:fetch")
+            )
             if record.source_kind is SourceKind.YOUTUBE:
                 return await self._process_youtube(record, preferred_languages)
             if record.source_kind is SourceKind.BILIBILI:
@@ -229,7 +240,12 @@ class ReadingIngestionService:
                 material_id,
                 IngestionStatus.FAILED,
                 error_code=code,
-                error_detail=str(exc),
+                # ``error_detail`` is persisted and later rendered in the library
+                # catalog, long after the request that produced it is gone, so it
+                # is scrubbed where it is written rather than where it is read.
+                error_detail=public_error_message(
+                    exc, fallback="the web source could not be fetched"
+                ),
             )
 
     async def retry(self, material_id: str) -> MaterialRecord:
@@ -433,7 +449,9 @@ class ReadingIngestionService:
         try:
             raw = await asyncio.to_thread(path.read_bytes)
         except OSError as exc:
-            raise ReadingError(f"{path.name}: could not be read ({exc})") from exc
+            raise ReadingError(
+                f"{path.name}: could not be read ({redact_paths(str(exc))})"
+            ) from exc
         if not raw:
             raise ReadingError(f"{path.name} is empty")
         display_name = (filename or path.name).strip() or path.name
@@ -550,7 +568,9 @@ class ReadingIngestionService:
                 material_id,
                 IngestionStatus.FAILED,
                 error_code="media_transcription_failed",
-                error_detail=str(exc),
+                error_detail=public_error_message(
+                    exc, fallback="the recording's speech could not be transcribed"
+                ),
             )
             raise
 

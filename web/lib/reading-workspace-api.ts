@@ -43,6 +43,19 @@ export interface ReadingLibraryMaterial extends LearningOrigin {
   collections?: ReadingMaterialCollection[];
   /** Server-owned reading-quiz reward total for this material. */
   quiz_stars?: number;
+  /**
+   * Where this account stopped reading, as the server recorded it. `null` (or
+   * absent) means never opened — never zero percent, which is a real position.
+   */
+  reading_progress?: ReadingMaterialProgress | null;
+}
+
+export interface ReadingMaterialProgress {
+  latest_locator: number;
+  latest_percentage: number;
+  furthest_locator: number;
+  furthest_percentage: number;
+  updated_at: number;
 }
 
 export interface ReadingMaterialCollection {
@@ -79,6 +92,21 @@ export interface ReadingWorkspaceTab {
   added_at: number;
 }
 
+export interface ReadingWorkspaceProgress {
+  /**
+   * Units read over units the collection holds, weighted by each material's
+   * length. `null` when nothing has been opened yet, or when no material has a
+   * known length — an unread book is not a book read zero percent of the way.
+   */
+  percent: number | null;
+  units_read: number;
+  unit_count: number;
+  materials_opened: number;
+  /** Materials whose length is known, opened or not. */
+  materials_ready: number;
+  last_read_at: number | null;
+}
+
 export interface ReadingWorkspace extends LearningOrigin {
   workspace_id: string;
   title: string;
@@ -89,6 +117,8 @@ export interface ReadingWorkspace extends LearningOrigin {
   created_at: number;
   updated_at: number;
   tabs: ReadingWorkspaceTab[];
+  /** Derived server-side from the same per-material positions the library shows. */
+  reading_progress?: ReadingWorkspaceProgress | null;
 }
 
 export interface ReadingConversation {

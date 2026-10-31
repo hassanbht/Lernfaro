@@ -52,7 +52,16 @@ class ReadingError(RuntimeError):
     Carries a user-facing message; the API layer maps it to a 4xx and the tool
     layer returns it as a failed :class:`~deeptutor.core.tool_protocol.ToolResult`
     so the model can recover instead of the turn dying.
+
+    ``reason`` is an optional stable code for the *kinds* of failure a client
+    phrases itself (``"corrupt"``, ``"encrypted"``, ``"no_text"``, …). The
+    message stays English prose for logs; the code is what an upload answers in
+    ``detail.code`` so each locale can say it in its own words.
     """
+
+    def __init__(self, message: str = "", *, reason: str = "") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class MaterialNotFound(ReadingError):

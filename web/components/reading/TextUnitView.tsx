@@ -13,8 +13,8 @@ import {
   ChevronRight,
   Loader2,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useTranslation } from "react-i18next";
-import RichMarkdownRenderer from "@/components/common/RichMarkdownRenderer";
 import type { AnnotationItem, UnitKind } from "@/lib/reading-api";
 import {
   getMaterialMedia,
@@ -49,6 +49,30 @@ import {
 import { toRecogitoTextAnnotation } from "@/lib/reading-w3c-annotations";
 import type { JumpRequest, SelectionPayload } from "./PdfDocumentView";
 import { PreferenceButton, ReaderDisplayControls } from "./ReaderDisplayControls";
+
+/**
+ * The rich markdown renderer is deferred.
+ *
+ * It carries the whole unified pipeline plus KaTeX, Mermaid and the code
+ * highlighter — several hundred kilobytes that only matter for a web-markdown
+ * source. Pulling it in statically put all of that in the initial payload of
+ * every reading session, including PDFs and EPUBs that never reach this branch
+ * at all, and pushed the route past its size budget. `next/dynamic` keeps the
+ * module out of the route bundle and loads it when this branch actually
+ * renders, which is after the material itself has been fetched.
+ */
+const RichMarkdownRenderer = dynamic(
+  () => import("@/components/common/RichMarkdownRenderer"),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        aria-hidden
+        className="h-4 w-2/3 animate-pulse rounded bg-[var(--muted)]/40"
+      />
+    ),
+  },
+);
 
 const COLOR_INK: Record<string, string> = {
   yellow: "250 220 90",

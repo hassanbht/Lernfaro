@@ -281,7 +281,7 @@ function ExtensionToolbar({
         >
           <Volume2 size={14} />
           <span>{t("Reading aloud")}</span>
-          <span className="ml-auto">
+          <span className="ms-auto">
             <Tooltip label={t("Stop reading aloud")}>
               <button
                 type="button"
@@ -543,7 +543,7 @@ function QuizQuestions({
                   onClick={() => {
                     void persistAnswer(question, index, choiceIndex);
                   }}
-                  className="rounded-md border border-[var(--border)] px-2 py-1.5 text-left text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] aria-pressed:bg-[var(--muted)] aria-pressed:text-[var(--foreground)]"
+                  className="rounded-md border border-[var(--border)] px-2 py-1.5 text-start text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] aria-pressed:bg-[var(--muted)] aria-pressed:text-[var(--foreground)]"
                 >
                   {String.fromCharCode(65 + choiceIndex)}. {choice}
                 </button>

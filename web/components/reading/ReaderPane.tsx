@@ -963,7 +963,7 @@ export function ReaderPane({
   const menuHosted = useWorkspaceMenuSection("material", menuItems);
 
   return (
-    <div className="relative flex h-full min-w-0 flex-col border-r border-[var(--border)] bg-[var(--background)]">
+    <div className="relative flex h-full min-w-0 flex-col border-e border-[var(--border)] bg-[var(--background)]">
       <header className="flex h-11 shrink-0 items-center gap-1 border-b border-[var(--border)] px-2.5">
         <FileText
           size={14}
@@ -1153,7 +1153,7 @@ export function ReaderPane({
                     index === locationHistory.index ? "location" : undefined
                   }
                   onClick={() => selectHistoryEntry(index)}
-                  className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition hover:bg-[var(--muted)] ${
+                  className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-start transition hover:bg-[var(--muted)] ${
                     index === locationHistory.index
                       ? "bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] text-[var(--primary)]"
                       : "text-[var(--foreground)]"
@@ -1281,7 +1281,7 @@ export function ReaderPane({
         </div>
 
         {material && ownAnnotationList && showAnnotations && (
-          <aside className="hidden w-[248px] shrink-0 border-l border-[var(--border)] bg-[var(--background)] lg:block">
+          <aside className="hidden w-[248px] shrink-0 border-s border-[var(--border)] bg-[var(--background)] lg:block">
             <AnnotationList
               annotations={annotations}
               unit={material.unit}
@@ -1392,7 +1392,7 @@ function MenuToolButton({
       aria-checked={active}
       disabled={spinning || disabled}
       onClick={onClick}
-      className={`${className} flex w-full items-center gap-2 rounded-lg px-2.5 text-left text-[12px] transition disabled:cursor-default ${hint ? "py-1.5" : "h-9"} ${
+      className={`${className} flex w-full items-center gap-2 rounded-lg px-2.5 text-start text-[12px] transition disabled:cursor-default ${hint ? "py-1.5" : "h-9"} ${
         active
           ? "bg-[color-mix(in_srgb,var(--primary)_12%,transparent)] text-[var(--primary)]"
           : "text-[var(--foreground)] hover:bg-[var(--muted)] disabled:opacity-35 disabled:hover:bg-transparent"

@@ -42,7 +42,7 @@ import time
 from typing import Any, Iterator, Literal, Mapping, Sequence
 import uuid
 
-from deeptutor.reading.extract import extract_material, synthesise_outline
+from deeptutor.reading.extract import extract_material, synthesise_outline, verify_pdf_original
 from deeptutor.reading.models import (
     MAX_TEXT_SELECTOR_CHARS,
     Annotation,
@@ -295,6 +295,11 @@ class ReadingStore:
                     and not (self._dir(material_id) / RENDER_DIR).is_dir()
                 )
                 if not wants_epub_upgrade and not needs_render_archive:
+                    if path.suffix.lower() == ".pdf":
+                        # Same bytes, same verdict as a first upload: a record stored before
+                        # ingestion checked the type is not reported back as a good PDF. The
+                        # stored files stay as they are.
+                        verify_pdf_original(source_data, path.name, require_readable=False)
                     return existing
                 if self.annotations(material_id):
                     raise ReadingUpgradeConflict(
@@ -646,6 +651,16 @@ class ReadingStore:
             raise ReadingError(f"{render_mode} materials require playable source bytes")
 
         display_name = (filename or "material").strip() or "material"
+        if render_mode == "pdf":
+            # ``pdf`` makes the bytes this material's PDF view and the source of a PDF export, so
+            # they must be a PDF before anything is staged. The name, ``mime`` and the mode itself
+            # are labels, not evidence. The text-only modes and media keep their own routes.
+            if raw_data is not None:
+                verify_pdf_original(raw_data, display_name)
+            elif carried:
+                carried_raw = self._find_raw(self._dir(material_id))
+                if carried_raw is not None:
+                    verify_pdf_original(carried_raw, display_name, subject="the carried original")
         with self._locked(material_id):
             existing = self._load_manifest(content_id)
             material_dir = self._dir(material_id)
@@ -1555,6 +1570,10 @@ def _safe_filename(name: str, *, fallback: str) -> str:
 def _guess_mime(filename: str) -> str:
     import mimetypes
 
+    # The EPUB container type is fixed by the spec; ``mimetypes`` reads the
+    # host's registry on Windows, which can answer ``application/epub``.
+    if Path(filename).suffix.lower() == ".epub":
+        return "application/epub+zip"
     mime, _ = mimetypes.guess_type(filename)
     return mime or "application/octet-stream"
 
