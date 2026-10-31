@@ -15,7 +15,7 @@ the same merge that brings in a newer upstream commit.
 
 | Remote | Purpose | Fetch URL | Push URL |
 |---|---|---|---|
-| `origin` | the product repository (the only place we publish) | `git@github-personal:hassanbht/SmartTutor.git` | same |
+| `origin` | the product repository (the only place we publish) | `https://github.com/hassanbht/SmartTutor.git` | same |
 | `upstream` | the official source, **read-only** | `https://github.com/HKUDS/DeepTutor.git` | `https://invalid.invalid/DO-NOT-PUSH.git` |
 
 Verify them before every sync:
@@ -34,9 +34,11 @@ git config --local remote.upstream.pushurl https://invalid.invalid/DO-NOT-PUSH.g
 
 Never push to `upstream`. Never use `--force`, `--force-with-lease` or `--mirror`.
 
-On a machine where the `github-personal` SSH alias is not configured, push to the
-same repository over HTTPS: `git push https://github.com/hassanbht/SmartTutor.git main:main`.
-Don't change the configured origin URL to do this.
+Since Phase 4.16 (2026-10-31) `origin` uses HTTPS on this machine; the
+`github-personal` SSH alias was never configured here, and Git Credential Manager
+authenticates the push. Never put a token or password in the URL. A machine that
+has the SSH alias may use `git@github-personal:hassanbht/SmartTutor.git` instead;
+both name the same repository.
 
 The GitHub repository is private. Without an authenticated `gh`, GitHub's "forked
 from" metadata can't be read, and it doesn't matter here: synchronization relies on
@@ -127,6 +129,9 @@ exposure, or a provider/licensing choice no policy covers.
 | `deeptutor/modules/manifests/parsing.json` | `pypdfium2` pin for the PDF text backend | regenerate with `python scripts/sync_module_requirements.py` |
 | `pyproject.toml` `[tool.deeptutor.optional-dependencies]` | `archil` extra | one line |
 | `.gitignore` | tracks `docs-for-user/`, `docs/upstream-reference/` and `.claude/skills/` | upstream ignores `docs-for-user/`. This fork does not. |
+| `web/features/notes/components/NoteEditor.tsx` + `NoteWorkspace.tsx` | "Create practice questions" in Dito's selection menu (optional `onDraftQuestions` prop) and the workspace handler that opens the draft review | a menu item after "Ask about the selection…" plus one prop. The selected text travels in session storage (`web/lib/question-draft-handoff.ts`), never the URL. |
+| `deeptutor/services/security/production.py` | refuses `DEEPTUTOR_QUESTION_DRAFTING_PROVIDER` values other than unset/`configured-llm` in production | preflight violation `question_drafting_provider_invalid` |
+| `web/next.config.js` `redirects()` | `/courses/:path*` → `/learning` (temporary) | one entry. Keep it temporary while restoring courses is an open decision. |
 | `web/locales/*/app.json` | product keys | merge as JSON by key against the merge base, not as text |
 | RTL | logical Tailwind classes (`ms-`/`me-`/`ps-`/`pe-`, `text-start`, `border-s`) | new upstream UI arrives with physical classes. Convert them in conflicted lines, and sweep new screens when time allows. |
 
@@ -136,6 +141,13 @@ exposure, or a provider/licensing choice no policy covers.
   product's course authorization hardening was dropped with it, along with
   `tests/multi_user/test_course_authorization.py`. The MarginNote device-token
   test now uses the sessions router as its "ordinary session route".
+- Phase 4.16 audit of that removal: no migration touches stored course data
+  (`<workspace>/courses/courses.json` stays on disk, unread). Old `/courses` and
+  `/courses/<id>` bookmarks redirect temporarily to `/learning`. `/api/courses`
+  answers 404, and only the removed frontend ever called it. Mastery paths,
+  reading workspaces and the Learning dashboard cover part of what courses
+  grouped. Whether to restore course grouping is an **open product decision**;
+  don't reintroduce it silently during a sync.
 - Upstream moved its developer handbook to `docs-for-dev/` and ignores
   `docs-for-user/`. Product docs stay in `docs-for-user/`.
 - Upstream deleted five chat selectors and the old reading header and library
@@ -183,10 +195,20 @@ the v1.7.0 integration (Windows development machine):
   "native memory reads fixed scoped files…";
 - environment-dependent: `tests/multi_user/test_learning_video.py::
   test_a_generated_clip_is_published_only_after_validation_and_served_to_its_owner`
-  passes only where the runtime settings configure a text-to-video provider;
-  `tests/services/security/test_api_docs_policy.py::test_exposed_development_schema_discloses_no_secret_or_deployment_detail`
-  reports a false positive when the checkout root is `/app` (it matches the
-  route segment `/approve`).
+  passes only where the runtime settings configure a text-to-video provider.
+  (The `/app` versus `/approve` false positive in `test_api_docs_policy.py` was
+  fixed in Phase 4.16 with path-aware matching.)
+- Python 3.11 in Docker: mount `scripts/` read-only beside `deeptutor/` and
+  `pyproject.toml`. Without it the module catalog doesn't see a source checkout,
+  treats every feature module as uninstalled, and module routes and
+  knowledge-base tests fail.
+- Phase 4.16 rerun (2026-10-31, Python 3.14 on Windows): 59 tests in `tests/api`
+  (partners channel schema, subagents), `tests/app` (resend/recovery),
+  `tests/core` (exec tool), `tests/i18n`, `tests/modules`, `tests/multi_user`
+  (commerce renewal, kb_move), `tests/plugins`, `tests/runtime` (launcher),
+  `tests/tools`, `tests/utils` (pdf geometry) and `tests/video_learning` fail
+  identically on an untouched checkout of `981b00d5`. Treat that list as this
+  machine's baseline.
 
 Any **new** failure must be fixed or explicitly reported. Don't skip or weaken
 tests. When upstream changes an exception type or an import location, adapt the
