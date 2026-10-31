@@ -105,9 +105,7 @@ def test_the_pilot_state_reports_the_resolved_voice_and_its_provenance():
     # gap rather than a surprise at lesson time.
     assert any(item["locale"] == "de" for item in defaulted["unresolved_locales"])
 
-    chosen = pilot_narration_state(
-        _configured(DEEPTUTOR_AZURE_SPEECH_VOICE="fa-IR-FaridNeural")
-    )
+    chosen = pilot_narration_state(_configured(DEEPTUTOR_AZURE_SPEECH_VOICE="fa-IR-FaridNeural"))
     assert chosen["selected_voice"] == "fa-IR-FaridNeural"
     assert chosen["voice_source"] == "override"
 
@@ -215,9 +213,6 @@ def test_the_shipped_default_narrates_persian_with_gemini(monkeypatch):
     assert stage["reason_key"] == "credentialMissing"
 
 
-
-
-
 def test_an_override_replaces_only_its_own_locale(monkeypatch):
     from deeptutor.services.media import readiness
     from deeptutor.services.security import egress
@@ -305,9 +300,7 @@ def test_the_router_narrates_with_the_same_route_readiness_reports(monkeypatch):
 
     stage = readiness._narration_stage(routes=_azure_routes())
     assert stage["approved"] is True
-    narrator = learning_video._lesson_narrator(
-        "u_test", {"narration": stage}, Policy()
-    )
+    narrator = learning_video._lesson_narrator("u_test", {"narration": stage}, Policy())
     assert narrator is not None
     assert narrator.binding.voice == stage["selected_voice"]
     assert narrator.service.provider.provider_id == stage["provider"]
@@ -316,10 +309,7 @@ def test_the_router_narrates_with_the_same_route_readiness_reports(monkeypatch):
     # vendor's voice. This is the no-silent-fallback rule, asserted where it lives.
     blocked = readiness._narration_stage(routes=_azure_routes(), environ={})
     assert blocked["approved"] is False
-    assert (
-        learning_video._lesson_narrator("u_test", {"narration": blocked}, Policy())
-        is None
-    )
+    assert learning_video._lesson_narrator("u_test", {"narration": blocked}, Policy()) is None
 
 
 # --- the private comparison page -------------------------------------------

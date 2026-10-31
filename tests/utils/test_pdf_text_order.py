@@ -15,10 +15,10 @@ page) or is the existing Persian fixture.  Nothing is downloaded.
 
 from __future__ import annotations
 
-import inspect
-import io
 from collections import Counter
 from functools import cache
+import inspect
+import io
 from pathlib import Path
 
 import pytest
@@ -29,13 +29,15 @@ from deeptutor.utils.pdf_text import (
     PdfTextExtractionError,
     PdfTextOrder,
     PdfTextOrderError,
-    Pypdfium2TextBackend,
     PyMuPDFTextBackend,
+    Pypdfium2TextBackend,
 )
 
 fitz = pytest.importorskip("fitz")
 
-_PERSIAN_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "pdf_text" / "persian_mixed.pdf"
+_PERSIAN_FIXTURE = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "pdf_text" / "persian_mixed.pdf"
+)
 
 LEFT = ["LEFT HEADING", "Left paragraph line one.", "Left paragraph line two."]
 RIGHT = ["RIGHT HEADING", "Right paragraph line one.", "Right paragraph line two."]
@@ -291,7 +293,12 @@ class TestOmittedOrderRetainsPhase38Behavior:
 
         text = PyMuPDFTextBackend().extract_text(data, order="content_stream").pages[0].text
 
-        assert _lines(text) == ["Block C third", "Block A first", "Block D fourth", "Block B second"]
+        assert _lines(text) == [
+            "Block C third",
+            "Block A first",
+            "Block D fourth",
+            "Block B second",
+        ]
 
 
 class TestLayoutSortedThroughPyMuPDF:

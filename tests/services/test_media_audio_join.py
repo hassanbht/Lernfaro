@@ -163,7 +163,9 @@ def test_opus_is_preferred_when_the_build_has_it():
 
 
 def test_a_build_without_opus_falls_back_to_uncompressed_pcm():
-    plan = assembly.choose_audio_plan(_build(" A....D pcm_s16le            PCM signed 16-bit little-endian\n"))
+    plan = assembly.choose_audio_plan(
+        _build(" A....D pcm_s16le            PCM signed 16-bit little-endian\n")
+    )
 
     assert plan.encoder == "pcm_s16le"
     assert plan.muxer == "wav"
@@ -182,7 +184,9 @@ def test_a_build_with_no_usable_audio_encoder_is_refused():
 def test_a_valid_audio_document_passes():
     document = json.dumps(
         {
-            "streams": [{"codec_type": "audio", "codec_name": "opus", "sample_rate": "48000", "channels": 1}],
+            "streams": [
+                {"codec_type": "audio", "codec_name": "opus", "sample_rate": "48000", "channels": 1}
+            ],
             "format": {"duration": "2.5", "format_name": "ogg"},
         }
     )
@@ -225,8 +229,10 @@ def test_unreadable_metadata_is_refused_rather_than_guessed():
 
 def test_a_real_join_produces_a_file_the_probe_calls_audio(tmp_path):
     tools = _require_ffmpeg()
-    clips = [_clip_with_seconds(tmp_path, name, seconds) for name, seconds in
-             (("a", 0.6), ("b", 0.4), ("c", 0.5))]
+    clips = [
+        _clip_with_seconds(tmp_path, name, seconds)
+        for name, seconds in (("a", 0.6), ("b", 0.4), ("c", 0.5))
+    ]
 
     facts = asyncio.run(
         assembly.join_audio_segments(
@@ -349,7 +355,9 @@ def test_validation_refuses_without_the_tools(tmp_path):
     empty = tmp_path / "nothing.ogg"
 
     with pytest.raises(assembly.MediaToolUnavailable):
-        assembly.validate_audio_artifact(empty, tools=assembly.MediaTools(ffmpeg=None, ffprobe=None))
+        assembly.validate_audio_artifact(
+            empty, tools=assembly.MediaTools(ffmpeg=None, ffprobe=None)
+        )
 
 
 def test_validation_refuses_a_missing_file(tmp_path):

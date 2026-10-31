@@ -735,4 +735,7 @@ def test_version_check_default_is_off_and_persisted_true_survives_a_default_chan
     unset = tmp_path / "unset"
     unset.mkdir()
     (unset / "system.json").write_text('{"version": 1, "backend_port": 8001}', encoding="utf-8")
-    assert RuntimeSettingsService(unset, process_env={}).load_system()["version_check_enabled"] is False
+    assert (
+        RuntimeSettingsService(unset, process_env={}).load_system()["version_check_enabled"]
+        is False
+    )

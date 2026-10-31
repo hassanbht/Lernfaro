@@ -213,7 +213,9 @@ class NarrationCache:
             for record in self.root.glob("*/*/record.json"):
                 entries += 1
                 try:
-                    total += int(json.loads(record.read_text(encoding="utf-8")).get("size_bytes") or 0)
+                    total += int(
+                        json.loads(record.read_text(encoding="utf-8")).get("size_bytes") or 0
+                    )
                 except (OSError, ValueError):
                     continue
         return {"entries": entries, "bytes": total, "root_scoped": True}

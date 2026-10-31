@@ -19,20 +19,22 @@ text is.  PDFs are generated with PyMuPDF
 
 from __future__ import annotations
 
+from collections import Counter
 import inspect
 import io
-from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from deeptutor.utils.pdf_text import Pypdfium2TextBackend, PyMuPDFTextBackend
+from deeptutor.utils.pdf_text import PyMuPDFTextBackend, Pypdfium2TextBackend
 
 fitz = pytest.importorskip("fitz")
 pytest.importorskip("pypdfium2")
 
-_PERSIAN_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "pdf_text" / "persian_mixed.pdf"
+_PERSIAN_FIXTURE = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "pdf_text" / "persian_mixed.pdf"
+)
 
 LEFT = ["LEFT HEADING", "Left paragraph line one.", "Left paragraph line two."]
 RIGHT = ["RIGHT HEADING", "Right paragraph line one.", "Right paragraph line two."]
@@ -212,19 +214,27 @@ class TestPersianAndRotationLimits:
         data = _PERSIAN_FIXTURE.read_bytes()
         logical = ["این", "یک", "آزمون"]
 
-        assert self._positions(_default(data), logical) == sorted(self._positions(_default(data), logical))
+        assert self._positions(_default(data), logical) == sorted(
+            self._positions(_default(data), logical)
+        )
         assert self._positions(_pdfium_backend(data), logical) == sorted(
             self._positions(_pdfium_backend(data), logical)
         )
         visual = self._positions(_sorted(data), logical)
-        assert visual == sorted(visual, reverse=True)  # left-to-right on the page = reversed logical order
+        assert visual == sorted(
+            visual, reverse=True
+        )  # left-to-right on the page = reversed logical order
 
     @pytest.mark.parametrize("rotate", [0, 90, 180, 270])
     def test_sort_true_keeps_top_to_bottom_under_page_rotation_while_pdfium_reverses_at_90(
         self, rotate: int
     ) -> None:
         data = _build(
-            [((100, 100), "LINE ONE", 12), ((100, 120), "LINE TWO", 12), ((100, 140), "LINE THREE", 12)],
+            [
+                ((100, 100), "LINE ONE", 12),
+                ((100, 120), "LINE TWO", 12),
+                ((100, 140), "LINE THREE", 12),
+            ],
             rotate=rotate,
         )
         upright = ["LINE ONE", "LINE TWO", "LINE THREE"]
@@ -238,7 +248,11 @@ class TestPersianAndRotationLimits:
 class TestVisiblePageFilteringHoldsForEveryMethod:
     def test_off_page_text_is_excluded_by_sorted_and_by_both_adapters(self) -> None:
         data = _build(
-            [((50, 100), "VISIBLE-TOP", 12), ((50, 300), "VISIBLE-MID", 12), ((50, 700), "OFFPAGE-BOTTOM", 12)],
+            [
+                ((50, 100), "VISIBLE-TOP", 12),
+                ((50, 300), "VISIBLE-MID", 12),
+                ((50, 700), "OFFPAGE-BOTTOM", 12),
+            ],
             cropbox=(0, 0, 595, 400),
         )
 
@@ -256,7 +270,9 @@ class TestTheBoundaryDoesNotClaimSortedOutput:
         # (default CONTENT_STREAM).  No second, implicit way to ask for sorted text exists.
         assert parameters == ["self", "data", "filename", "pages", "order"]
         assert not {"sort", "reading_order", "layout"} & set(parameters)
-        assert inspect.signature(backend.extract_text).parameters["order"].default == "content_stream"
+        assert (
+            inspect.signature(backend.extract_text).parameters["order"].default == "content_stream"
+        )
 
     @pytest.mark.parametrize("backend", [PyMuPDFTextBackend, Pypdfium2TextBackend])
     def test_both_adapters_return_content_stream_order_never_sorted_order(self, backend) -> None:
@@ -274,7 +290,9 @@ class TestSortedReadersShareOneTextDefinition:
     """
 
     @staticmethod
-    def _index_and_enrich(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, enrich_with_default: bool):
+    def _index_and_enrich(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, enrich_with_default: bool
+    ):
         pytest.importorskip("llama_index.core")
         import pymupdf
 
@@ -311,7 +329,9 @@ class TestSortedReadersShareOneTextDefinition:
     def test_index_text_and_enrichment_text_are_the_same_string_today(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        indexed, chunk, enriched, _ = self._index_and_enrich(tmp_path, monkeypatch, enrich_with_default=False)
+        indexed, chunk, enriched, _ = self._index_and_enrich(
+            tmp_path, monkeypatch, enrich_with_default=False
+        )
 
         assert chunk in indexed
         assert enriched == indexed  # the hit is found in the page text; nothing is appended
@@ -320,7 +340,9 @@ class TestSortedReadersShareOneTextDefinition:
     def test_changing_only_the_enrichment_reader_makes_the_hit_miss_and_appends_the_page(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        indexed, chunk, enriched, path = self._index_and_enrich(tmp_path, monkeypatch, enrich_with_default=True)
+        indexed, chunk, enriched, path = self._index_and_enrich(
+            tmp_path, monkeypatch, enrich_with_default=True
+        )
         with fitz.open(path) as document:
             unsorted_page = document[0].get_text().strip()
 

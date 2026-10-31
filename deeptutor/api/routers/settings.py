@@ -28,8 +28,8 @@ from deeptutor.multi_user.context import (
     get_current_user,
     identity_required,
 )
-from deeptutor.services.auth import TokenPayload
 from deeptutor.multi_user.model_access import allowed_llm_options
+from deeptutor.services.auth import TokenPayload
 from deeptutor.services.codebuddy_auth import get_codebuddy_auth_service
 from deeptutor.services.codex_auth import (
     CodexAuthError,
@@ -1342,8 +1342,7 @@ def _narration_routes_payload(
 
     routes = routing.load_routes() if table is None else dict(table)
     states = [
-        routing.route_readiness(locale, routes=routes)
-        for locale in routing.SUPPORTED_ROUTE_LOCALES
+        routing.route_readiness(locale, routes=routes) for locale in routing.SUPPORTED_ROUTE_LOCALES
     ]
     return {
         "version": routing.ROUTE_VERSION,

@@ -90,7 +90,13 @@ ALLOWED_TRANSITIONS: dict[str, tuple[str, ...]] = {
     STATUS_BLOCKED: (STATUS_APPROVED, STATUS_RUNNING, STATUS_ASSEMBLING),
     STATUS_READY: (STATUS_ASSEMBLING,),
     STATUS_FAILED: (STATUS_APPROVED, STATUS_RUNNING, STATUS_ASSEMBLING),
-    STATUS_CANCELLED: (STATUS_DRAFT, STATUS_APPROVED, STATUS_RUNNING, STATUS_ASSEMBLING, STATUS_BLOCKED),
+    STATUS_CANCELLED: (
+        STATUS_DRAFT,
+        STATUS_APPROVED,
+        STATUS_RUNNING,
+        STATUS_ASSEMBLING,
+        STATUS_BLOCKED,
+    ),
 }
 
 # --- Rights ---------------------------------------------------------------
@@ -233,7 +239,11 @@ def resolve_policy(raw: Any = None) -> VideoPolicy:
     limits_raw = limits_raw if isinstance(limits_raw, dict) else {}
     limits = VideoLimits(
         max_scenes=_coerce_int(
-            limits_raw.get("max_scenes"), DEFAULT_MAX_SCENES, minimum=1, problems=problems, name="max_scenes"
+            limits_raw.get("max_scenes"),
+            DEFAULT_MAX_SCENES,
+            minimum=1,
+            problems=problems,
+            name="max_scenes",
         ),
         max_narration_chars=_coerce_int(
             limits_raw.get("max_narration_chars"),
@@ -278,7 +288,9 @@ def resolve_policy(raw: Any = None) -> VideoPolicy:
     budget_raw = document.get("budget")
     budget_raw = budget_raw if isinstance(budget_raw, dict) else {}
     currency = str(budget_raw.get("currency") or "").strip().upper()
-    per_job_max = _coerce_price(budget_raw.get("per_job_max"), problems=problems, name="per_job_max")
+    per_job_max = _coerce_price(
+        budget_raw.get("per_job_max"), problems=problems, name="per_job_max"
+    )
     pricing_raw = budget_raw.get("pricing")
     pricing: dict[str, float] = {}
     if isinstance(pricing_raw, dict):
@@ -352,9 +364,7 @@ def source_rights(source: Any) -> tuple[str, str]:
     return RIGHTS_UNCHECKED, "not_recorded"
 
 
-def rights_blockers(
-    plan: dict[str, Any], policy: VideoPolicy
-) -> list[dict[str, Any]]:
+def rights_blockers(plan: dict[str, Any], policy: VideoPolicy) -> list[dict[str, Any]]:
     """Blockers implied by the rights states attached to a plan's sources."""
 
     blockers: list[dict[str, Any]] = []
@@ -431,13 +441,18 @@ def limit_blockers(plan: dict[str, Any], limits: VideoLimits) -> list[dict[str, 
             {
                 "stage": "script",
                 "code": "duration_limit_exceeded",
-                "params": {"actual": usage["duration_seconds"], "limit": limits.max_duration_seconds},
+                "params": {
+                    "actual": usage["duration_seconds"],
+                    "limit": limits.max_duration_seconds,
+                },
             }
         )
     return blockers
 
 
-def account_blockers(active_jobs: int, jobs_last_day: int, limits: VideoLimits) -> list[dict[str, Any]]:
+def account_blockers(
+    active_jobs: int, jobs_last_day: int, limits: VideoLimits
+) -> list[dict[str, Any]]:
     """Blockers for an account that is already at its own generation ceiling."""
 
     blockers: list[dict[str, Any]] = []
@@ -477,9 +492,7 @@ def estimate_cost(plan: dict[str, Any], policy: VideoPolicy) -> dict[str, Any]:
     """
 
     usage = plan_usage(plan)
-    narration_unit = next(
-        (unit for unit in _NARRATION_UNITS if unit in policy.pricing), None
-    )
+    narration_unit = next((unit for unit in _NARRATION_UNITS if unit in policy.pricing), None)
     units: dict[str, int] = {}
     if narration_unit is not None:
         units[narration_unit] = (

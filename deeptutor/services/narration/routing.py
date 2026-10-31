@@ -111,8 +111,14 @@ def _provider_specs() -> dict[str, ProviderSpec]:
     )
     from deeptutor.services.narration.gemini_tts import (
         DEFAULT_MODEL as GEMINI_DEFAULT_MODEL,
+    )
+    from deeptutor.services.narration.gemini_tts import (
         DEFAULT_VOICE as DEFAULT_GEMINI_VOICE,
+    )
+    from deeptutor.services.narration.gemini_tts import (
         MODELS as GEMINI_MODELS,
+    )
+    from deeptutor.services.narration.gemini_tts import (
         PREBUILT_VOICES,
     )
 
@@ -271,7 +277,9 @@ SUPPORTED_ROUTE_LOCALES: tuple[str, ...] = ("fa-IR", "de-AT", "en-US", "en")
 NON_ALIASED_LOCALES: tuple[str, ...] = ("de",)
 
 
-def validate_route(route: LocaleRoute, *, specs: Mapping[str, ProviderSpec] | None = None) -> LocaleRoute:
+def validate_route(
+    route: LocaleRoute, *, specs: Mapping[str, ProviderSpec] | None = None
+) -> LocaleRoute:
     """Return the route normalised, or raise :class:`RouteError`.
 
     Everything is checked against the provider's *own* contract, so a Gemini
@@ -355,7 +363,9 @@ def validate_route(route: LocaleRoute, *, specs: Mapping[str, ProviderSpec] | No
         except Exception as exc:  # NarrationRequestError, with a translatable message
             raise RouteError("invalidStyle", str(exc)) from exc
 
-    return replace(route, locale=locale, provider=spec.provider_id, model=model, voice=voice, style=style)
+    return replace(
+        route, locale=locale, provider=spec.provider_id, model=model, voice=voice, style=style
+    )
 
 
 def validate_routes(routes: Mapping[str, LocaleRoute]) -> dict[str, LocaleRoute]:
@@ -706,9 +716,7 @@ def route_readiness(
         payload["credential_present"] = bool(settings.api_key)
         gate = production_gate(dict(source))
         budget = GeminiProductionBudget.from_env(dict(source))
-        payload["available"] = bool(
-            settings.configured and gate.enabled and budget.approved
-        )
+        payload["available"] = bool(settings.configured and gate.enabled and budget.approved)
         payload["production_gate"] = gate.as_dict()
         payload["budget"] = budget.as_dict()
         payload["endpoint_host"] = _host(settings.endpoint_url)
@@ -745,9 +753,7 @@ def route_readiness(
             # readiness surface has always reported for it; Gemini's is a separate
             # production switch, so it gets its own name.
             payload["reason_key"] = (
-                "pilotDisabled"
-                if route.provider == PROVIDER_AZURE
-                else "providerDisabled"
+                "pilotDisabled" if route.provider == PROVIDER_AZURE else "providerDisabled"
             )
         elif not payload["eligible"]:
             # Not a credential problem and not an egress problem: somebody has to

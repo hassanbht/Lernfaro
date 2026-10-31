@@ -33,9 +33,7 @@ def _client(mu_isolated_root, monkeypatch) -> tuple[TestClient, dict]:
     second = save_user("learner2", hash_password("learner2-password"), preset="learner")
     tokens = {
         "root-token": TokenPayload(username="root", role="admin", user_id=root["id"]),
-        "guardian-token": TokenPayload(
-            username="guardian", role="user", user_id=guardian["id"]
-        ),
+        "guardian-token": TokenPayload(username="guardian", role="user", user_id=guardian["id"]),
         "other-token": TokenPayload(username="other", role="user", user_id=other["id"]),
         "learner-token": TokenPayload(username="learner", role="user", user_id=learner["id"]),
         "second-token": TokenPayload(username="learner2", role="user", user_id=second["id"]),
@@ -84,9 +82,7 @@ def _active_link(client: TestClient, learner_id: str, permissions=None) -> dict:
     return accepted.json()["relationship"]
 
 
-def test_a_request_authorizes_nothing_until_the_learner_accepts(
-    mu_isolated_root, monkeypatch
-):
+def test_a_request_authorizes_nothing_until_the_learner_accepts(mu_isolated_root, monkeypatch):
     client, users = _client(mu_isolated_root, monkeypatch)
     learner_id = users["learner"]["id"]
 
@@ -134,9 +130,7 @@ def test_a_request_authorizes_nothing_until_the_learner_accepts(
     assert guardians["requests"] == []
 
 
-def test_the_code_is_single_use_and_only_the_learner_can_accept(
-    mu_isolated_root, monkeypatch
-):
+def test_the_code_is_single_use_and_only_the_learner_can_accept(mu_isolated_root, monkeypatch):
     client, users = _client(mu_isolated_root, monkeypatch)
     created = _request_link(client, users["learner"]["id"])
     relationship_id = created["relationship"]["id"]
@@ -156,9 +150,7 @@ def test_the_code_is_single_use_and_only_the_learner_can_accept(
     assert _accept(client, relationship_id, code).status_code == 400
 
 
-def test_wrong_codes_are_rejected_and_destroy_the_invitation(
-    mu_isolated_root, monkeypatch
-):
+def test_wrong_codes_are_rejected_and_destroy_the_invitation(mu_isolated_root, monkeypatch):
     client, users = _client(mu_isolated_root, monkeypatch)
     created = _request_link(client, users["learner"]["id"])
     relationship_id = created["relationship"]["id"]
@@ -304,9 +296,7 @@ def test_a_guardian_cannot_reach_another_learners_data(mu_isolated_root, monkeyp
     )
     # Nor can a second learner read the first learner's inbox.
     assert (
-        client.get("/api/multi-user/me/feedback", headers=_auth("second-token")).json()[
-            "feedback"
-        ]
+        client.get("/api/multi-user/me/feedback", headers=_auth("second-token")).json()["feedback"]
         == []
     )
 
@@ -421,9 +411,10 @@ def test_feedback_belongs_to_the_link_and_the_learner_acknowledges_it(
         headers=_auth("learner-token"),
     )
     assert again.status_code == 200
-    assert again.json()["feedback"]["acknowledged_at"] == acknowledged.json()["feedback"][
-        "acknowledged_at"
-    ]
+    assert (
+        again.json()["feedback"]["acknowledged_at"]
+        == acknowledged.json()["feedback"]["acknowledged_at"]
+    )
 
     # Another learner cannot acknowledge someone else's feedback.
     assert (
@@ -477,9 +468,7 @@ def test_feedback_validation_and_storage_failures(mu_isolated_root, monkeypatch)
         client.post(url, headers=_auth("guardian-token"), json={"message": "   "}).status_code
         == 400
     )
-    too_long = client.post(
-        url, headers=_auth("guardian-token"), json={"message": "x" * 2001}
-    )
+    too_long = client.post(url, headers=_auth("guardian-token"), json={"message": "x" * 2001})
     assert too_long.status_code in {400, 422}
 
     def _boom(**_kwargs):
@@ -492,9 +481,7 @@ def test_feedback_validation_and_storage_failures(mu_isolated_root, monkeypatch)
     assert unavailable.status_code == 503
 
 
-def test_a_disabled_learner_is_reported_as_unavailable_not_empty(
-    mu_isolated_root, monkeypatch
-):
+def test_a_disabled_learner_is_reported_as_unavailable_not_empty(mu_isolated_root, monkeypatch):
     from deeptutor.multi_user.identity import set_disabled
 
     client, users = _client(mu_isolated_root, monkeypatch)
@@ -519,9 +506,7 @@ def test_a_disabled_learner_is_reported_as_unavailable_not_empty(
     )
 
 
-def test_deleting_an_account_revokes_the_link_and_clears_its_notes(
-    mu_isolated_root, monkeypatch
-):
+def test_deleting_an_account_revokes_the_link_and_clears_its_notes(mu_isolated_root, monkeypatch):
     from deeptutor.multi_user.identity import delete_user
 
     client, users = _client(mu_isolated_root, monkeypatch)
@@ -538,9 +523,7 @@ def test_deleting_an_account_revokes_the_link_and_clears_its_notes(
     assert mine["guardians"] == []
     # The author is gone, so the note is removed with the account.
     assert (
-        client.get("/api/multi-user/me/feedback", headers=_auth("learner-token")).json()[
-            "feedback"
-        ]
+        client.get("/api/multi-user/me/feedback", headers=_auth("learner-token")).json()["feedback"]
         == []
     )
 

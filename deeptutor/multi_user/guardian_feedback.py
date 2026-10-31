@@ -18,8 +18,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import threading
-import unicodedata
 from typing import Any
+import unicodedata
 from uuid import uuid4
 
 from deeptutor.services.file_io import atomic_write_text
@@ -57,7 +57,9 @@ def feedback_dir():
 
 
 def feedback_file(learner_user_id: str):
-    safe = "".join(character for character in learner_user_id if character.isalnum() or character in "_-")
+    safe = "".join(
+        character for character in learner_user_id if character.isalnum() or character in "_-"
+    )
     if not safe:
         raise ValueError("A learner account id is required")
     return feedback_dir() / f"{safe}.json"
@@ -142,7 +144,9 @@ def _load(learner_user_id: str) -> list[dict[str, Any]]:
 def _write(learner_user_id: str, records: list[dict[str, Any]]) -> None:
     try:
         feedback_dir().mkdir(parents=True, exist_ok=True)
-        atomic_write_text(feedback_file(learner_user_id), json.dumps(records, indent=2, ensure_ascii=False))
+        atomic_write_text(
+            feedback_file(learner_user_id), json.dumps(records, indent=2, ensure_ascii=False)
+        )
     except OSError as exc:
         raise FeedbackStorageError("Guardian feedback could not be saved.") from exc
 

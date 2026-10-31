@@ -13,11 +13,11 @@ by callers in tests or later migration stages.
 
 from __future__ import annotations
 
-import ctypes
-import math
 from collections.abc import Sequence
+import ctypes
 from dataclasses import dataclass
 from enum import Enum
+import math
 from typing import Protocol, runtime_checkable
 
 from deeptutor.utils.document_extractor import CorruptDocumentError

@@ -20,9 +20,9 @@ second lesson starts from zero.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import logging
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from deeptutor.services.media.assets import audio_duration_seconds, sniff_audio
 from deeptutor.services.narration.cache import NarrationCache
@@ -73,9 +73,7 @@ class NarrationBudget:
         if float(estimate_usd) > remaining:
             raise NarrationError(
                 "budget_exceeded",
-                public_message=(
-                    "This narration would exceed the approved budget for one lesson."
-                ),
+                public_message=("This narration would exceed the approved budget for one lesson."),
             )
 
     def charge(self, cost_usd: float, characters: int) -> None:
@@ -313,9 +311,7 @@ class LessonNarrator:
             "narration_cost_usd": round(
                 sum(float(result.cost_usd or 0.0) for result in self.results), 6
             ),
-            "narration_measured_seconds": (
-                round(sum(measured), 3) if measured else None
-            ),
+            "narration_measured_seconds": (round(sum(measured), 3) if measured else None),
             "narration_budget": self.service.budget.as_dict() if self.service.budget else None,
         }
 

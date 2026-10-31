@@ -162,7 +162,10 @@ async def my_learners(current: object = Depends(require_auth)) -> dict[str, Any]
                 "learner": {
                     "id": record["learner_user_id"],
                     "username": _username_of(record["learner_user_id"]),
-                    "preset": str((get_user_by_id(record["learner_user_id"]) or ("", {}))[1].get("preset") or ""),
+                    "preset": str(
+                        (get_user_by_id(record["learner_user_id"]) or ("", {}))[1].get("preset")
+                        or ""
+                    ),
                 },
             }
             for record in active
@@ -190,7 +193,9 @@ async def create_guardian_link(
         )
     except ValueError as exc:
         message = str(exc)
-        status_code = 429 if "Too many open" in message else 409 if "already authorized" in message else 400
+        status_code = (
+            429 if "Too many open" in message else 409 if "already authorized" in message else 400
+        )
         raise HTTPException(status_code=status_code, detail=message) from exc
     log_guardian_action(
         "guardian_link_request",
@@ -268,7 +273,11 @@ async def withdraw_link(
 
     if actor_user_id == record["learner_user_id"]:
         revoked = decline_guardian_link(actor_user_id, relationship_id)
-        action = "guardian_link_decline" if record["status"] != LINK_STATUS_ACTIVE else "guardian_link_end"
+        action = (
+            "guardian_link_decline"
+            if record["status"] != LINK_STATUS_ACTIVE
+            else "guardian_link_end"
+        )
     elif actor_user_id == record["guardian_user_id"]:
         revoked = cancel_guardian_request(actor_user_id, relationship_id)
         action = "guardian_link_withdraw"

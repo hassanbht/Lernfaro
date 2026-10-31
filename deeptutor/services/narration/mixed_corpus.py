@@ -184,9 +184,7 @@ def check_integrity() -> dict[str, object]:
     expected_ids = tuple("ABCDE")
     ids = tuple(item.case_id for item in CASES)
     if ids != expected_ids:
-        raise CorpusIntegrityError(
-            f"The corpus must contain cases {expected_ids}, not {ids}."
-        )
+        raise CorpusIntegrityError(f"The corpus must contain cases {expected_ids}, not {ids}.")
     if len(BY_ID) != len(CASES):
         raise CorpusIntegrityError("Two cases share an identifier.")
 
@@ -227,9 +225,7 @@ def check_integrity() -> dict[str, object]:
             mixed += 1
 
     if mixed != len(CASES) - 1:
-        raise CorpusIntegrityError(
-            "Exactly one case is expected to be the Persian-only control."
-        )
+        raise CorpusIntegrityError("Exactly one case is expected to be the Persian-only control.")
     control = next((item for item in CASES if not item.expects_latin), None)
     if control is None or control.is_mixed:
         raise CorpusIntegrityError("The control case splits, so it is not a control.")

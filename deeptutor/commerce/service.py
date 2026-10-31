@@ -77,9 +77,7 @@ def _catalog_or_raise() -> PlanCatalog:
     except CatalogError as exc:
         raise CatalogNotConfigured(str(exc)) from exc
     if not catalog.configured:
-        raise CatalogNotConfigured(
-            "No plan catalog is configured, so no plan can be granted yet."
-        )
+        raise CatalogNotConfigured("No plan catalog is configured, so no plan can be granted yet.")
     return catalog
 
 
@@ -147,7 +145,7 @@ def customer_snapshot(
     entitlements = read_entitlements(user_id)
     ordered = sorted(
         entitlements,
-        key=lambda item: (item.starts_at or moment),
+        key=lambda item: item.starts_at or moment,
         reverse=True,
     )
     active = [item for item in ordered if item.is_active(moment)]
@@ -193,9 +191,7 @@ def grant_manual(
     if end is None:
         days = DEFAULT_PERIOD_DAYS if period_days is None else int(period_days)
         if days <= 0 or days > MAX_PERIOD_DAYS:
-            raise EntitlementValidationError(
-                f"period_days must be between 1 and {MAX_PERIOD_DAYS}"
-            )
+            raise EntitlementValidationError(f"period_days must be between 1 and {MAX_PERIOD_DAYS}")
         end = start + timedelta(days=days)
     _bounded_period(start, end)
 
@@ -338,9 +334,7 @@ def renew(
             raise EntitlementConflict("A cancelled entitlement cannot be renewed.")
         current_expiry = record.expires_at
         if current_expiry is not None and new_expiry <= current_expiry:
-            raise EntitlementConflict(
-                "A renewal must extend the expiry beyond the current one."
-            )
+            raise EntitlementConflict("A renewal must extend the expiry beyond the current one.")
         starts_at = record.starts_at or moment
         _bounded_period(starts_at, new_expiry)
         current[index] = replace(
@@ -459,18 +453,13 @@ def evaluate_feature(
         return FeatureDecision(
             feature=feature_id, allowed=False, reason="configuration-unavailable"
         )
-    if (
-        not active_catalog.enforcement_enabled
-        or feature_id not in active_catalog.enforced_features
-    ):
+    if not active_catalog.enforcement_enabled or feature_id not in active_catalog.enforced_features:
         return FeatureDecision(feature=feature_id, allowed=True, reason="not-enforced")
     try:
         granted = account_features(user_id, now=moment)
     except EntitlementStorageError:
         # Paid state that cannot be verified must never be treated as paid.
-        return FeatureDecision(
-            feature=feature_id, allowed=False, reason="entitlements-unavailable"
-        )
+        return FeatureDecision(feature=feature_id, allowed=False, reason="entitlements-unavailable")
     if feature_id in granted:
         return FeatureDecision(feature=feature_id, allowed=True, reason="allowed")
     return FeatureDecision(feature=feature_id, allowed=False, reason="entitlement-required")
@@ -537,9 +526,7 @@ def admin_directory(
                 **account,
                 "error": error,
                 "entitlements": [
-                    item.public_dict(
-                        now=moment, plan=plan_display(catalog, item.plan_id, locale)
-                    )
+                    item.public_dict(now=moment, plan=plan_display(catalog, item.plan_id, locale))
                     for item in sorted(
                         entitlements, key=lambda item: item.starts_at or moment, reverse=True
                     )

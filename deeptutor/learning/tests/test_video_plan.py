@@ -71,11 +71,7 @@ def _topic(*, rights: str = "", available: bool = True) -> MasteryTopic:
 
 def _materials(text: str = ALGEBRA_TEXT, **kwargs) -> TopicMaterials:
     return TopicMaterials(
-        materials=[
-            TopicMaterial(
-                sid="s1", kind="book", name="Textbook", full_text=text, **kwargs
-            )
-        ]
+        materials=[TopicMaterial(sid="s1", kind="book", name="Textbook", full_text=text, **kwargs)]
     )
 
 
@@ -226,9 +222,7 @@ def test_only_the_first_scenes_are_planned_and_the_rest_are_reported():
         for index in range(1, video_plan.MAX_PLAN_SEGMENTS + 4)
     ]
 
-    plan = video_plan.build_plan(
-        progress, _topic(), _materials(), personalization=_generic()
-    )
+    plan = video_plan.build_plan(progress, _topic(), _materials(), personalization=_generic())
 
     assert len(plan["segments"]) == video_plan.MAX_PLAN_SEGMENTS
     assert plan["truncated"] is True
@@ -267,18 +261,14 @@ def test_an_unreadable_material_is_named_rather_than_ignored():
         ]
     )
 
-    plan = video_plan.build_plan(
-        _progress(), _topic(), materials, personalization=_generic()
-    )
+    plan = video_plan.build_plan(_progress(), _topic(), materials, personalization=_generic())
 
     assert plan["segments"][0]["support"] == video_plan.SUPPORT_UNSUPPORTED
     assert plan["materials_unavailable"] == ["Course PDFs"]
 
 
 def test_plan_shape_is_serialisable_and_carries_no_learner_identity():
-    plan = video_plan.build_plan(
-        _progress(), _topic(), _materials(), personalization=_generic()
-    )
+    plan = video_plan.build_plan(_progress(), _topic(), _materials(), personalization=_generic())
 
     import json
 
@@ -388,9 +378,7 @@ def test_an_unreadable_evidence_store_degrades_to_the_generic_lesson(monkeypatch
 
 
 def test_unchanged_sources_revalidate_and_refresh_rights():
-    plan = video_plan.build_plan(
-        _progress(), _topic(), _materials(), personalization=_generic()
-    )
+    plan = video_plan.build_plan(_progress(), _topic(), _materials(), personalization=_generic())
     review = video_plan.revalidate_sources(plan, _topic(rights="cleared"), _materials())
 
     assert review["blockers"] == []
@@ -399,21 +387,15 @@ def test_unchanged_sources_revalidate_and_refresh_rights():
 
 
 def test_changed_text_is_reported_as_a_changed_source():
-    plan = video_plan.build_plan(
-        _progress(), _topic(), _materials(), personalization=_generic()
-    )
-    review = video_plan.revalidate_sources(
-        plan, _topic(), _materials("Preface. " + ALGEBRA_TEXT)
-    )
+    plan = video_plan.build_plan(_progress(), _topic(), _materials(), personalization=_generic())
+    review = video_plan.revalidate_sources(plan, _topic(), _materials("Preface. " + ALGEBRA_TEXT))
 
     assert [blocker["code"] for blocker in review["blockers"]] == ["source_changed"]
     assert review["blockers"][0]["params"]["count"] == 1
 
 
 def test_a_missing_material_is_reported_as_unavailable():
-    plan = video_plan.build_plan(
-        _progress(), _topic(), _materials(), personalization=_generic()
-    )
+    plan = video_plan.build_plan(_progress(), _topic(), _materials(), personalization=_generic())
     review = video_plan.revalidate_sources(plan, _topic(), TopicMaterials())
 
     assert [blocker["code"] for blocker in review["blockers"]] == ["source_unavailable"]
@@ -421,9 +403,7 @@ def test_a_missing_material_is_reported_as_unavailable():
 
 
 def test_a_licence_change_is_carried_into_the_refreshed_summary():
-    plan = video_plan.build_plan(
-        _progress(), _topic(), _materials(), personalization=_generic()
-    )
+    plan = video_plan.build_plan(_progress(), _topic(), _materials(), personalization=_generic())
     review = video_plan.revalidate_sources(plan, _topic(rights="restricted"), _materials())
 
     assert review["source_summary"][0]["rights"] == "rejected"
@@ -456,9 +436,7 @@ def test_derived_material_ids_still_find_their_source_rights():
         ]
     )
 
-    plan = video_plan.build_plan(
-        _progress(), topic, materials, personalization=_generic()
-    )
+    plan = video_plan.build_plan(_progress(), topic, materials, personalization=_generic())
     assert plan["source_summary"][0]["rights"] == "verified"
     assert plan["source_summary"][0]["rights_basis"] == "source_metadata"
 

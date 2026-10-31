@@ -30,7 +30,9 @@ def _request(postgres_state: dict) -> SimpleNamespace:
 
 
 def _configure(monkeypatch: pytest.MonkeyPatch, settings: dict, probe: dict | None) -> None:
-    monkeypatch.setattr(postgres_module, "postgres_enabled", lambda settings_arg=None: bool(settings.get("url")))
+    monkeypatch.setattr(
+        postgres_module, "postgres_enabled", lambda settings_arg=None: bool(settings.get("url"))
+    )
     if probe is not None:
         monkeypatch.setattr(postgres_module, "probe_readiness", lambda settings_arg=None: probe)
 
@@ -64,7 +66,9 @@ async def test_required_postgres_unavailable_is_not_ready(monkeypatch: pytest.Mo
 
 
 @pytest.mark.asyncio
-async def test_required_postgres_with_missing_schema_is_not_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_required_postgres_with_missing_schema_is_not_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _configure(
         monkeypatch,
         {"url": "postgresql://postgres@127.0.0.1:5432/app", "required": True},
@@ -82,7 +86,9 @@ async def test_required_postgres_with_missing_schema_is_not_ready(monkeypatch: p
 
 
 @pytest.mark.asyncio
-async def test_optional_postgres_degradation_is_reported_but_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_optional_postgres_degradation_is_reported_but_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _configure(
         monkeypatch,
         {"url": "postgresql://postgres@127.0.0.1:5432/app", "required": False},

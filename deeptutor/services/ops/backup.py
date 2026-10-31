@@ -34,15 +34,15 @@ database-internal objects such as indexes.
 
 from __future__ import annotations
 
+from contextlib import closing
+from datetime import datetime, timezone
 import fnmatch
 import hashlib
 import json
 import os
+from pathlib import Path
 import shutil
 import sqlite3
-from contextlib import closing
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 MANIFEST_FORMAT = "deeptutor-backup"
@@ -115,14 +115,13 @@ def is_sqlite_sidecar(relative_path: str) -> bool:
     return normalized.endswith(("-wal", "-shm", ".wal", ".shm"))
 
 
-def collect_source_files(
-    source_root: Path, excludes: tuple[str, ...] | list[str]
-) -> list[Path]:
+def collect_source_files(source_root: Path, excludes: tuple[str, ...] | list[str]) -> list[Path]:
     """All non-excluded files under ``source_root``, stably ordered."""
     found: list[Path] = []
     for root, dirnames, filenames in os.walk(source_root):
         dirnames[:] = sorted(
-            d for d in dirnames
+            d
+            for d in dirnames
             if not is_excluded(os.path.relpath(os.path.join(root, d), source_root), excludes)
         )
         for filename in sorted(filenames):
@@ -142,7 +141,9 @@ def _refuse_overlaps(source_root: Path, destination: Path) -> None:
     if dest == source:
         raise BackupError("destination equals the source; backups must be written elsewhere")
     if source in dest.parents:
-        raise BackupError("destination lies inside the source tree; refusing to back up into itself")
+        raise BackupError(
+            "destination lies inside the source tree; refusing to back up into itself"
+        )
     if dest in source.parents:
         raise BackupError("source lies inside the destination directory")
     if dest.exists() and any(dest.iterdir()):
@@ -257,11 +258,13 @@ def verify_backup(backup_dir: Path) -> dict[str, Any]:
 
     missing = sorted(rel for rel, entry in hashed.items() if entry["actual_sha256"] is None)
     size_mismatch = sorted(
-        rel for rel, entry in hashed.items()
+        rel
+        for rel, entry in hashed.items()
         if entry["actual_size"] is not None and entry["actual_size"] != entry["size"]
     )
     hash_mismatch = sorted(
-        rel for rel, entry in hashed.items()
+        rel
+        for rel, entry in hashed.items()
         if entry["actual_sha256"] is not None and entry["actual_sha256"] != entry["sha256"]
     )
     manifest_paths = {entry["path"] for entry in manifest["files"]}
@@ -279,10 +282,10 @@ def verify_backup(backup_dir: Path) -> dict[str, Any]:
         "unmanifested": unmanifested,
     }
     if any(problems.values()):
-        summary_bits = ", ".join(f"{name}={len(paths)}" for name, paths in problems.items() if paths)
-        example = next(
-            (paths[0] for paths in problems.values() if paths), ""
+        summary_bits = ", ".join(
+            f"{name}={len(paths)}" for name, paths in problems.items() if paths
         )
+        example = next((paths[0] for paths in problems.values() if paths), "")
         raise BackupError(
             f"backup verification failed ({summary_bits}); first affected entry: {example}"
         )
@@ -353,7 +356,9 @@ def create_backup(
         if destination.exists():
             if any(destination.iterdir()):
                 staging = _remove_tree(staging)
-                raise BackupError(f"destination appeared during backup; not overwriting: {destination}")
+                raise BackupError(
+                    f"destination appeared during backup; not overwriting: {destination}"
+                )
         staging.rename(destination)
     except BaseException:
         staging = staging if staging.exists() else None
@@ -403,7 +408,12 @@ def restore_backup(
             f"restore integrity check failed: {len(mismatched)} file(s) differ from the "
             f"verified backup (first: {mismatched[0]}); recovery data is inconsistent"
         )
-    return {"restore": str(destination), "counts": manifest["counts"], "verified": True, **verification}
+    return {
+        "restore": str(destination),
+        "counts": manifest["counts"],
+        "verified": True,
+        **verification,
+    }
 
 
 def _hash_installed_files(backup_root: Path, destination: Path) -> dict[str, bool]:

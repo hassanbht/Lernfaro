@@ -19,9 +19,16 @@ from deeptutor.services.narration.stub import StubNarrationProvider
 
 READY = {
     "narration": {"configured": True, "approved": True, "provider": "stub", "kind": "stub"},
-    "visuals": {"configured": True, "approved": True, "provider": "local-abstract", "kind": "local"},
+    "visuals": {
+        "configured": True,
+        "approved": True,
+        "provider": "local-abstract",
+        "kind": "local",
+    },
     "assembly": {"available": True, "missing": [], "ffmpeg": True, "ffprobe": True},
 }
+
+
 def _lgpl_build() -> ffmpeg_build.FFmpegBuild:
     """A build that advertises VP9 and Opus and no GPL component."""
 
@@ -46,7 +53,9 @@ def _plan(count: int = 3) -> dict:
             {
                 "segment_id": f"s{index + 1}",
                 "narration": f"صحنهٔ شمارهٔ {index + 1} این متن را روایت می‌کند.",
-                "visual_direction": ["diagramAndDefinition", "keyTermsList", "workedExample"][index % 3],
+                "visual_direction": ["diagramAndDefinition", "keyTermsList", "workedExample"][
+                    index % 3
+                ],
                 "estimated_seconds": 6,
                 "support": "supported",
                 "sources": [{"source_sid": "src-1", "quote": "passage"}],
@@ -85,9 +94,9 @@ def _run(tmp_path: Path, *, plan=None, assemble_fn=None, narration=None):
         {"scene_id": row["segment_id"], "visual_direction": row["visual_direction"]}
         for row in (plan or _plan())["segments"]
     ]
-    narrator = narration or NarrationService(StubNarrationProvider(), cache=None, budget=None).narrator(
-        NarratorBinding(locale="fa-IR", voice="fa-IR-DilaraNeural", output_format="wav")
-    )
+    narrator = narration or NarrationService(
+        StubNarrationProvider(), cache=None, budget=None
+    ).narrator(NarratorBinding(locale="fa-IR", voice="fa-IR-DilaraNeural", output_format="wav"))
     seen: list[list[str]] = []
     outcome = asyncio.run(
         run_lesson_job(
@@ -161,7 +170,11 @@ def test_a_blocked_narration_stage_produces_no_file(tmp_path):
             target=tmp_path / "video.mp4",
             readiness={
                 **READY,
-                "narration": {"configured": False, "approved": False, "reason_key": "notConfigured"},
+                "narration": {
+                    "configured": False,
+                    "approved": False,
+                    "reason_key": "notConfigured",
+                },
             },
             quote=QUOTE,
             assemble_fn=_assembler(seen),

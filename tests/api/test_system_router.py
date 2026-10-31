@@ -8,6 +8,8 @@ from deeptutor.api.routers import system as system_router
 from deeptutor.runtime.memory_probe import MemorySnapshot, ProcessMemory
 from deeptutor.services.app_update import (
     ALLOW_UPSTREAM_UPDATES_ENV as ALLOW_ENV,
+)
+from deeptutor.services.app_update import (
     UPSTREAM_UPDATES_DISABLED_REASON,
     Installation,
     ReleaseInfo,

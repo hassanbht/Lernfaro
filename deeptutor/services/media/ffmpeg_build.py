@@ -137,7 +137,9 @@ def _run_query(binary: str, *args: str) -> str:
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise FFmpegInspectionError(f"Could not run {Path(binary).name}: {type(exc).__name__}") from exc
+        raise FFmpegInspectionError(
+            f"Could not run {Path(binary).name}: {type(exc).__name__}"
+        ) from exc
     # ``-version``, ``-L`` and ``-buildconf`` all write to stderr on some builds
     # and stdout on others; joining both keeps the parser independent of that.
     text = (completed.stdout or b"").decode(errors="replace")
@@ -195,9 +197,7 @@ def configuration_flags(configuration: str) -> frozenset[str]:
     """The ``--flag`` tokens in a build configuration line."""
 
     return frozenset(
-        token
-        for token in re.split(r"\s+", (configuration or "").strip())
-        if token.startswith("--")
+        token for token in re.split(r"\s+", (configuration or "").strip()) if token.startswith("--")
     )
 
 

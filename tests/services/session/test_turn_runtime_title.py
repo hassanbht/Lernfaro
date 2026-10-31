@@ -69,7 +69,7 @@ def test_a_title_model_echoing_its_prompt_is_not_stored_as_a_title() -> None:
     assert not _title_is_not_instruction_text(echoed, sys_prompt)
 
     # A dump from the middle of the prompt is caught too, not just its opening.
-    middle = "no quotes, no markdown, no trailing punctuation, no \"Title:\" prefix"
+    middle = 'no quotes, no markdown, no trailing punctuation, no "Title:" prefix'
     assert not _title_is_not_instruction_text(middle, sys_prompt)
 
     # Ordinary names still pass, including one that shares a word with the prompt.

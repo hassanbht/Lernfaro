@@ -41,8 +41,22 @@ def mp3_bytes(*, frames: int = 38, sample_rate: int = 44100, kbps: int = 128) ->
     exists to exercise the duration parser, not to be decoded.
     """
 
-    index = {32: 1, 40: 2, 48: 3, 56: 4, 64: 5, 80: 6, 96: 7, 112: 8, 128: 9,
-             160: 10, 192: 11, 224: 12, 256: 13, 320: 14}[kbps]
+    index = {
+        32: 1,
+        40: 2,
+        48: 3,
+        56: 4,
+        64: 5,
+        80: 6,
+        96: 7,
+        112: 8,
+        128: 9,
+        160: 10,
+        192: 11,
+        224: 12,
+        256: 13,
+        320: 14,
+    }[kbps]
     rate_index = {44100: 0, 48000: 1, 32000: 2}[sample_rate]
     header = 0x7FF << 21 | 0b11 << 19 | 0b01 << 17 | 0b01 << 16 | index << 12 | rate_index << 10
     frame_bytes = 144 * kbps * 1000 // sample_rate

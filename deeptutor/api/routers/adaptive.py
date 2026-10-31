@@ -91,9 +91,7 @@ async def current_recommendation(current: object = Depends(require_auth)) -> dic
     return {"recommendation": record, "learner": {"id": identity.id}}
 
 
-def _respond(
-    recommendation_id: str, action: str, payload: object
-) -> dict[str, Any]:
+def _respond(recommendation_id: str, action: str, payload: object) -> dict[str, Any]:
     identity = _learner_context(payload)
     try:
         record = respond(identity.id, recommendation_id, action)

@@ -15,13 +15,15 @@ from pathlib import Path
 
 import pytest
 
-from deeptutor.utils.pdf_text import Pypdfium2TextBackend, PdfTextExtractionError
+from deeptutor.utils.pdf_text import PdfTextExtractionError, Pypdfium2TextBackend
 
 pdfium = pytest.importorskip("pypdfium2")
 pdfium_raw = pytest.importorskip("pypdfium2.raw")
 fitz = pytest.importorskip("fitz")
 
-_PERSIAN_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "pdf_text" / "persian_mixed.pdf"
+_PERSIAN_FIXTURE = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "pdf_text" / "persian_mixed.pdf"
+)
 
 # Carrier byte codes; their ToUnicode mapping is overridden per test.
 X, Y, Z = "X", "Y", "Z"
@@ -67,9 +69,14 @@ def _raw_pdf(
     page_ids: list[int] = []
     next_id = 5
     for items in pages:
-        stream = "BT /F1 14 Tf\n" + "".join(
-            f"1 0 0 1 {x} {y} Tm <{text.encode('latin-1').hex().upper()}> Tj\n" for x, y, text in items
-        ) + "ET\n"
+        stream = (
+            "BT /F1 14 Tf\n"
+            + "".join(
+                f"1 0 0 1 {x} {y} Tm <{text.encode('latin-1').hex().upper()}> Tj\n"
+                for x, y, text in items
+            )
+            + "ET\n"
+        )
         content = stream.encode("ascii")
         page_id, content_id = next_id, next_id + 1
         next_id += 2
@@ -386,7 +393,9 @@ class TestLineEndHyphenRestoration:
         pdf = _one_page((72, 700, "a~b inter-"), (72, 680, "national"), overrides=self.NUL)
         assert _backend_text(pdf) == "a￾b inter-\nnational"
 
-    def test_genuine_u_fffe_mapping_stays_dropped_by_pdfium_and_does_not_shift_the_repair(self) -> None:
+    def test_genuine_u_fffe_mapping_stays_dropped_by_pdfium_and_does_not_shift_the_repair(
+        self,
+    ) -> None:
         # Documented limitation: get_text_range() excludes a real U+FFFE, so
         # it cannot be recovered; the two excluded chars before the hyphen
         # shift char indices against text positions and the repair still lands
@@ -411,9 +420,7 @@ class TestLineEndHyphenRestoration:
         assert result.pages[0].text == "inter-\n"  # only the page's final newline, nothing invented
 
     def test_astral_text_before_the_hyphen_is_not_corrupted(self) -> None:
-        pdf = _one_page(
-            (72, 700, "aXb inter-"), (72, 680, "national"), overrides={X: "\U0001f600"}
-        )
+        pdf = _one_page((72, 700, "aXb inter-"), (72, 680, "national"), overrides={X: "\U0001f600"})
         with _Page(pdf) as page:
             hyphen_char = next(i for i in range(page.chars) if page.is_hyphen(i))
             assert page.range_text.index("￾") == hyphen_char - 1  # code points lag UTF-16 units
@@ -434,7 +441,9 @@ class TestLineEndHyphenRestoration:
         assert [page.text for page in result.pages] == ["inter-\nnational\n", "tele-\nphone\n"]
 
     def test_persian_fixture_output_is_unchanged(self) -> None:
-        result = Pypdfium2TextBackend().extract_text(_PERSIAN_FIXTURE.read_bytes(), filename="p.pdf")
+        result = Pypdfium2TextBackend().extract_text(
+            _PERSIAN_FIXTURE.read_bytes(), filename="p.pdf"
+        )
         with _Page(_PERSIAN_FIXTURE.read_bytes()) as page:
             # Same text; PDFium's generated CRLF became LF (Phase 2.8) and the page ends in a newline (Phase 2.9).
             assert result.pages[0].text == page.range_text.replace("\r\n", "\n") + "\n"
@@ -596,7 +605,11 @@ class TestRangeVersusBoundedContract:
         [
             ({}, ((72, 700, "in page"), (700, 700, "off page")), "in page "),
             ({}, ((72, 700, "in page"), (72, -50, "below")), "in page"),
-            ({"cropbox": (0, 0, 300, 842)}, ((72, 700, "left half"), (400, 700, "right half")), "left half "),
+            (
+                {"cropbox": (0, 0, 300, 842)},
+                ((72, 700, "left half"), (400, 700, "right half")),
+                "left half ",
+            ),
         ],
         ids=["right-of-page", "below-page", "outside-cropbox"],
     )
@@ -671,12 +684,19 @@ class TestBackendCleanupAfterRealFailures:
 class TestPhase28MappingUnderFiltering:
     """Phase 2.8: the visibility filter keeps text positions, char indices and hyphen flags aligned."""
 
-    CROP = (0, 500, 595, 842)  # keeps y >= 500; the second text line of these pages (y=300) is cropped out
+    CROP = (
+        0,
+        500,
+        595,
+        842,
+    )  # keeps y >= 500; the second text line of these pages (y=300) is cropped out
     NUL = {"~": "\x00"}
     FFFE = {"~": "￾"}
 
     def test_astral_characters_survive_with_text_dropped_around_them(self) -> None:
-        pdf = _one_page((72, 700, "aXb"), (72, 300, "cXd"), overrides={X: "\U0001f600"}, cropbox=self.CROP)
+        pdf = _one_page(
+            (72, 700, "aXb"), (72, 300, "cXd"), overrides={X: "\U0001f600"}, cropbox=self.CROP
+        )
 
         assert _backend_text(pdf) == "a\U0001f600b"
         assert _backend_text(pdf) + "\n" == _pymupdf_text(pdf)
@@ -687,9 +707,20 @@ class TestPhase28MappingUnderFiltering:
         assert _backend_text(pdf) == "affib"  # PDFium expands the ligature; PyMuPDF keeps U+FB03
 
     def test_excluded_genuine_u_fffe_shifts_positions_but_not_the_filter(self) -> None:
-        assert _backend_text(_one_page((72, 700, "a~b"), (72, 300, "c~d"), overrides=self.FFFE, cropbox=self.CROP)) == "ab"
+        assert (
+            _backend_text(
+                _one_page(
+                    (72, 700, "a~b"), (72, 300, "c~d"), overrides=self.FFFE, cropbox=self.CROP
+                )
+            )
+            == "ab"
+        )
         pdf = _one_page(
-            (72, 700, "a~b~ inter-"), (72, 680, "national"), (72, 300, "c~d"), overrides=self.FFFE, cropbox=self.CROP
+            (72, 700, "a~b~ inter-"),
+            (72, 680, "national"),
+            (72, 300, "c~d"),
+            overrides=self.FFFE,
+            cropbox=self.CROP,
         )
         assert _backend_text(pdf) == "ab inter-\nnational"
 
@@ -703,18 +734,28 @@ class TestPhase28MappingUnderFiltering:
         [
             ((0, 600, 595, 842), "a\ufffeb inter-\nnational"),  # both lines visible
             ((0, 695, 595, 842), "a\ufffeb inter-"),  # the line after the hyphen is cropped away
-            ((0, 660, 595, 692), "national"),  # the hyphen line, with the NUL glyph, is cropped away
+            (
+                (0, 660, 595, 692),
+                "national",
+            ),  # the hyphen line, with the NUL glyph, is cropped away
         ],
         ids=["both-lines", "next-line-cropped", "hyphen-line-cropped"],
     )
-    def test_a_nul_glyph_and_a_flagged_hyphen_on_one_line_are_told_apart_under_cropping(self, crop, expected) -> None:
-        pdf = _one_page((72, 700, "a~b inter-"), (72, 680, "national"), overrides=self.NUL, cropbox=crop)
+    def test_a_nul_glyph_and_a_flagged_hyphen_on_one_line_are_told_apart_under_cropping(
+        self, crop, expected
+    ) -> None:
+        pdf = _one_page(
+            (72, 700, "a~b inter-"), (72, 680, "national"), overrides=self.NUL, cropbox=crop
+        )
 
         assert _backend_text(pdf) == expected
 
     def test_pages_of_one_document_are_filtered_on_their_own(self) -> None:
         pdf = _raw_pdf(
-            [[(100, 700, "A1"), (100, 300, "B1")], [(100, 700, "inter-"), (100, 680, "national"), (100, 300, "B2")]],
+            [
+                [(100, 700, "A1"), (100, 300, "B1")],
+                [(100, 700, "inter-"), (100, 680, "national"), (100, 300, "B2")],
+            ],
             cropbox=self.CROP,
         )
         result = Pypdfium2TextBackend().extract_text(pdf, filename="two.pdf")
@@ -759,15 +800,33 @@ class TestPhase29HyphenAndMappingRegression:
             (((72, 700, "a3b inter-"), (72, 680, "national")), {"overrides": {"3": "ﬃ"}}),
             "affib inter-\nnational\n",
         ),
-        ("soft-hyphen-at-line-end", (HYPHEN_LINES, {"overrides": {"-": "\xad"}}), "inter-\nnational\n"),
-        ("hyphen-with-the-next-line-cropped", (HYPHEN_LINES, {"cropbox": (0, 695, 595, 842)}), "inter-\n"),
+        (
+            "soft-hyphen-at-line-end",
+            (HYPHEN_LINES, {"overrides": {"-": "\xad"}}),
+            "inter-\nnational\n",
+        ),
+        (
+            "hyphen-with-the-next-line-cropped",
+            (HYPHEN_LINES, {"cropbox": (0, 695, 595, 842)}),
+            "inter-\n",
+        ),
         ("hyphen-line-cropped-out", (HYPHEN_LINES, {"cropbox": (0, 660, 595, 692)}), "national\n"),
-        ("hyphen-with-both-lines-visible-under-a-crop", (HYPHEN_LINES, {"cropbox": (0, 600, 595, 842)}), "inter-\nnational\n"),
-        ("rotate-90-keeps-pdfiums-order-and-has-no-flag", (HYPHEN_LINES, {"rotate": 90}), "national\ninter-\n"),
+        (
+            "hyphen-with-both-lines-visible-under-a-crop",
+            (HYPHEN_LINES, {"cropbox": (0, 600, 595, 842)}),
+            "inter-\nnational\n",
+        ),
+        (
+            "rotate-90-keeps-pdfiums-order-and-has-no-flag",
+            (HYPHEN_LINES, {"rotate": 90}),
+            "national\ninter-\n",
+        ),
     ]
 
     @pytest.mark.parametrize(
-        ("lines_and_kwargs", "expected"), [case[1:] for case in CASES], ids=[case[0] for case in CASES]
+        ("lines_and_kwargs", "expected"),
+        [case[1:] for case in CASES],
+        ids=[case[0] for case in CASES],
     )
     def test_text_is_exact_and_identical_with_and_without_the_bounded_proof(
         self, monkeypatch, lines_and_kwargs, expected
@@ -789,7 +848,10 @@ class TestPhase29HyphenAndMappingRegression:
         assert _backend_text(pdf) + "\n" == _pymupdf_text(pdf)
 
     def test_empty_and_fully_hidden_pages_have_no_text_and_do_not_disturb_other_pages(self) -> None:
-        pdf = _raw_pdf([[(72, 300, "hidden")], [(72, 700, "inter-"), (72, 680, "national")], []], cropbox=self.CROP)
+        pdf = _raw_pdf(
+            [[(72, 300, "hidden")], [(72, 700, "inter-"), (72, 680, "national")], []],
+            cropbox=self.CROP,
+        )
         result = Pypdfium2TextBackend().extract_text(pdf, filename="mixed.pdf")
 
         assert [page.text for page in result.pages] == ["", "inter-\nnational\n", ""]

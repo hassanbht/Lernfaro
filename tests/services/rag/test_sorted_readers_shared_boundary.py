@@ -45,11 +45,13 @@ from deeptutor.utils.document_extractor import CorruptDocumentError  # noqa: E40
 from deeptutor.utils.pdf_text import (  # noqa: E402
     PdfTextExtractionError,
     PdfTextOrder,
-    Pypdfium2TextBackend,
     PyMuPDFTextBackend,
+    Pypdfium2TextBackend,
 )
 
-_PERSIAN_FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "pdf_text" / "persian_mixed.pdf"
+_PERSIAN_FIXTURE = (
+    Path(__file__).resolve().parents[2] / "fixtures" / "pdf_text" / "persian_mixed.pdf"
+)
 
 # ---------------------------------------------------------------- legacy oracles (v1.6.15, verbatim)
 
@@ -767,6 +769,7 @@ class TestBothReadersShareOneDefinitionOfNativeText:
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             }
             assert "get_text" not in calls, module.__name__  # code, not docstrings
+
         def imports_pymupdf(module) -> bool:
             return any(
                 isinstance(node, ast.Import) and any(a.name == "pymupdf" for a in node.names)

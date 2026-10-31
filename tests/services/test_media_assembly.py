@@ -102,7 +102,9 @@ def test_assembly_refuses_without_the_tools(tmp_path):
         import asyncio
 
         asyncio.run(
-            assembly.assemble([scene], target=tmp_path / "out.mp4", tools=assembly.MediaTools(None, None))
+            assembly.assemble(
+                [scene], target=tmp_path / "out.mp4", tools=assembly.MediaTools(None, None)
+            )
         )
 
 

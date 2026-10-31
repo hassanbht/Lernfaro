@@ -99,9 +99,11 @@ def test_declaring_an_adult_only_audience_clears_nothing_by_itself():
     code change that answered it would be inventing a legal result.
     """
 
-    env = {eligibility.GEMINI_ELIGIBILITY_ENV: "",
-           "DEEPTUTOR_PRODUCT_AUDIENCE": "adults_only",
-           **_ALL_FACTS}
+    env = {
+        eligibility.GEMINI_ELIGIBILITY_ENV: "",
+        "DEEPTUTOR_PRODUCT_AUDIENCE": "adults_only",
+        **_ALL_FACTS,
+    }
     facts = eligibility.audience_facts(env)
     assert facts["audience_mode"] == "adults_only"
     assert facts["audience_includes_minors"] is False
@@ -168,11 +170,7 @@ def test_a_negative_determination_is_kept_and_blocks_with_its_own_reason():
 
     decision = eligibility.determination_for(
         routing.PROVIDER_GEMINI,
-        {
-            eligibility.GEMINI_ELIGIBILITY_ENV: (
-                "prohibited:terms-do-not-cover-our-audience"
-            )
-        },
+        {eligibility.GEMINI_ELIGIBILITY_ENV: ("prohibited:terms-do-not-cover-our-audience")},
     )
     assert decision.status == eligibility.STATUS_PROHIBITED
     assert decision.eligible is False
@@ -203,9 +201,7 @@ def test_readiness_names_eligibility_before_egress_approval(monkeypatch):
     from deeptutor.services.security import egress
 
     monkeypatch.setattr(egress, "provider_allowed", lambda *a, **k: False)
-    state = routing.route_readiness(
-        "fa-IR", environ=_env(), routes=routing.default_routes()
-    )
+    state = routing.route_readiness("fa-IR", environ=_env(), routes=routing.default_routes())
     assert state["credential_present"] is True
     assert state["available"] is True
     assert state["eligible"] is False
@@ -220,9 +216,7 @@ def test_eligibility_is_a_fact_of_its_own_not_a_credential_or_egress_result(monk
     monkeypatch.setattr(egress, "provider_allowed", lambda *a, **k: True)
 
     # Credentials, switch, budget and egress all satisfied, determination missing.
-    state = routing.route_readiness(
-        "fa-IR", environ=_env(), routes=routing.default_routes()
-    )
+    state = routing.route_readiness("fa-IR", environ=_env(), routes=routing.default_routes())
     assert state["approved"] is True
     assert state["eligible"] is False
     assert state["ready"] is False
@@ -238,9 +232,7 @@ def test_eligibility_is_a_fact_of_its_own_not_a_credential_or_egress_result(monk
 
 
 def test_the_report_carries_the_requirements_an_owner_must_meet():
-    state = routing.route_readiness(
-        "fa-IR", environ=_env(), routes=routing.default_routes()
-    )
+    state = routing.route_readiness("fa-IR", environ=_env(), routes=routing.default_routes())
     requirements = " ".join(state["eligibility_requirements"])
     assert eligibility.GEMINI_ELIGIBILITY_ENV in requirements
     assert "under 18" in requirements
@@ -337,7 +329,7 @@ async def test_an_unresolved_determination_sends_nothing_at_all():
 
 
 async def test_a_prohibited_determination_sends_nothing_at_all():
-    """"Somebody decided no" must be as hard a stop as "nobody has decided"."""
+    """ "Somebody decided no" must be as hard a stop as "nobody has decided"."""
 
     import httpx
 
@@ -414,10 +406,7 @@ def test_an_ineligible_route_yields_no_narrator(monkeypatch):
     assert blocked["provider_eligible"] is False
     assert blocked["approved"] is False
     assert blocked["reason_key"] == "providerEligibilityUnresolved"
-    assert (
-        learning_video._lesson_narrator("u_test", {"narration": blocked}, Policy())
-        is None
-    )
+    assert learning_video._lesson_narrator("u_test", {"narration": blocked}, Policy()) is None
 
     env = _env(determination=_DETERMINATION)
     allowed = readiness._narration_stage(routes=routes, environ=env)
@@ -438,9 +427,7 @@ def test_an_ineligible_route_yields_no_narrator(monkeypatch):
 def test_the_stage_carries_the_policy_facts_the_report_needs():
     from deeptutor.services.media import readiness
 
-    stage = readiness._narration_stage(
-        routes=routing.default_routes(), environ=_env()
-    )
+    stage = readiness._narration_stage(routes=routing.default_routes(), environ=_env())
     assert stage["eligibility"]["status"] == eligibility.STATUS_UNRESOLVED
     assert stage["eligibility_requirements"]
     assert stage["provider_approved"] is True
@@ -461,13 +448,11 @@ def test_the_settings_payload_model_has_no_eligibility_field():
 
 
 def test_an_eligibility_field_smuggled_into_a_save_is_ignored(monkeypatch, tmp_path):
-    from deeptutor.services.config import runtime_settings
     from deeptutor.api.routers import settings as settings_router
+    from deeptutor.services.config import runtime_settings
 
     service = runtime_settings.RuntimeSettingsService(tmp_path, process_env={})
-    monkeypatch.setattr(
-        runtime_settings, "get_runtime_settings_service", lambda: service
-    )
+    monkeypatch.setattr(runtime_settings, "get_runtime_settings_service", lambda: service)
     monkeypatch.setattr(settings_router, "_require_settings_admin", lambda: None)
 
     payload = settings_router.NarrationRoutesUpdate.model_validate(

@@ -590,16 +590,12 @@ def test_an_invented_window_is_flagged_estimated() -> None:
 def test_a_local_server_cap_is_reported_beside_the_catalog_window(monkeypatch) -> None:
     """The catalog figure stays visible; the served one decides ``free_tokens``."""
     monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "4096")
-    info = resolve_window_info(
-        context_window=32768, model="qwen2.5:7b-instruct", binding="ollama"
-    )
+    info = resolve_window_info(context_window=32768, model="qwen2.5:7b-instruct", binding="ollama")
     assert info.window == 32768  # what the settings page shows
     assert info.served == 4096  # what the server will accept
     assert info.effective == 4096
 
-    budget = _budget(
-        context_window=32768, model="qwen2.5:7b-instruct", binding="ollama"
-    )
+    budget = _budget(context_window=32768, model="qwen2.5:7b-instruct", binding="ollama")
     assert budget["window"] == 32768
     assert budget["window_served"] == 4096
     assert budget["window_effective"] == 4096
@@ -618,17 +614,13 @@ def test_a_hosted_provider_never_reports_a_local_cap(monkeypatch) -> None:
 
 def test_a_served_window_larger_than_the_catalog_does_not_raise_it(monkeypatch) -> None:
     monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "131072")
-    info = resolve_window_info(
-        context_window=32768, model="qwen2.5:7b-instruct", binding="ollama"
-    )
+    info = resolve_window_info(context_window=32768, model="qwen2.5:7b-instruct", binding="ollama")
     assert info.effective == 32768
 
 
 def test_an_unparseable_served_value_is_ignored(monkeypatch) -> None:
     monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "lots")
-    info = resolve_window_info(
-        context_window=32768, model="qwen2.5:7b-instruct", binding="ollama"
-    )
+    info = resolve_window_info(context_window=32768, model="qwen2.5:7b-instruct", binding="ollama")
     assert info.served is None
     assert info.effective == 32768
 

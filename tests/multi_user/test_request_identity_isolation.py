@@ -382,9 +382,7 @@ def test_a_plain_thread_does_not_inherit_the_request_identity(mu_isolated_root, 
 
 def test_revalidated_actor_refreshes_role_and_scope(auth_world):
     record = auth_world.create("boss", role="admin")
-    captured = CurrentUser(
-        id=record["id"], username="boss", role="admin", scope=admin_scope()
-    )
+    captured = CurrentUser(id=record["id"], username="boss", role="admin", scope=admin_scope())
     assert ctx.revalidated_actor(captured).is_admin
 
     auth_world.set_role("boss", "user")
@@ -399,9 +397,7 @@ def test_revalidated_actor_refreshes_role_and_scope(auth_world):
 def test_revalidated_actor_refuses_unavailable_accounts(auth_world, how):
     record = auth_world.create("alice")
     captured = _user(record["id"])
-    captured = CurrentUser(
-        id=record["id"], username="alice", role="user", scope=captured.scope
-    )
+    captured = CurrentUser(id=record["id"], username="alice", role="user", scope=captured.scope)
     if how == "deleted":
         auth_world.delete("alice")
     else:

@@ -327,9 +327,7 @@ def _persian_body() -> str:
 
 
 def test_a_persian_prompt_leak_is_blocked_before_delivery() -> None:
-    guard = build_turn_guard(
-        system_prompt=PERSIAN_PROMPT, tool_schemas=[], language="fa"
-    )
+    guard = build_turn_guard(system_prompt=PERSIAN_PROMPT, tool_schemas=[], language="fa")
     verdict = guard.inspect(_persian_body())
     assert verdict.blocked
     assert verdict.rule == "protected_prompt_verbatim"
@@ -338,9 +336,7 @@ def test_a_persian_prompt_leak_is_blocked_before_delivery() -> None:
 
 def test_a_persian_prompt_never_streams_out() -> None:
     """The same property as the English case: nothing protected is released."""
-    guard = build_turn_guard(
-        system_prompt=PERSIAN_PROMPT, tool_schemas=[], language="fa"
-    )
+    guard = build_turn_guard(system_prompt=PERSIAN_PROMPT, tool_schemas=[], language="fa")
     body = _persian_body()
     released = ""
     for index in range(0, len(body), 7):

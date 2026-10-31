@@ -87,9 +87,7 @@ class PaymentProvider(Protocol):
         self, *, account_id: str, plan: Plan, currency: str, locale: str | None
     ) -> CheckoutSession: ...
 
-    def verify_event(
-        self, *, headers: Mapping[str, str], body: bytes
-    ) -> ProviderEvent | None: ...
+    def verify_event(self, *, headers: Mapping[str, str], body: bytes) -> ProviderEvent | None: ...
 
 
 _PROVIDERS: dict[str, PaymentProvider] = {}

@@ -79,9 +79,7 @@ def _model_stage(category: str, resolver_name: str) -> dict[str, Any]:
     }
 
 
-def _narration_stage(
-    *, routes: Any = None, environ: Any = None
-) -> dict[str, Any]:
+def _narration_stage(*, routes: Any = None, environ: Any = None) -> dict[str, Any]:
     """The voice stage, resolved through the per-locale routing configuration.
 
     One resolution function, shared with the runner: the stage reports the
@@ -150,9 +148,7 @@ def _narration_stage(
         "provider_approved": bool(state.get("approved")),
         "provider_label": str(state.get("provider_label") or ""),
         "endpoint_host": str(state.get("endpoint_host") or ""),
-        "routes": [
-            route.as_dict() for _locale, route in sorted(routes.items())
-        ],
+        "routes": [route.as_dict() for _locale, route in sorted(routes.items())],
         # The whole voice table, so an operator can see which locales can be
         # narrated and which have no voice yet.
         "locale_voices": voice_table.table(),
@@ -225,9 +221,7 @@ def probe() -> dict[str, Any]:
     narration = _narration_stage()
     visuals = _visual_stage()
     text_to_video = _model_stage("videogen", "resolve_videogen_runtime_config")
-    text_to_video_ready = bool(
-        text_to_video.get("configured") and text_to_video.get("approved")
-    )
+    text_to_video_ready = bool(text_to_video.get("configured") and text_to_video.get("approved"))
     assembly = tools.as_dict()
     # The lesson pipeline — per-scene narration, per-scene diagrams, FFmpeg
     # assembly — is the product's video. It is ready only when all three stages

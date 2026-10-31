@@ -61,7 +61,9 @@ def _request() -> ExecRequest:
     return ExecRequest(command="echo private")
 
 
-def _runner(monkeypatch: pytest.MonkeyPatch, *, healthy: bool = True, result: ExecResult | None = None):
+def _runner(
+    monkeypatch: pytest.MonkeyPatch, *, healthy: bool = True, result: ExecResult | None = None
+):
     service = sandbox_service.SandboxService(SandboxSettings(runner_url="http://runner:8900"))
     calls: list[str] = []
 
@@ -250,7 +252,9 @@ class _FakeSandbox:
 def _exec_allowed(monkeypatch: pytest.MonkeyPatch, level: IsolationLevel, *, partner: bool) -> bool:
     from deeptutor.agents.loop.pipeline import AgenticLoopPipeline
 
-    monkeypatch.setattr("deeptutor.services.sandbox.get_sandbox_service", lambda: _FakeSandbox(level))
+    monkeypatch.setattr(
+        "deeptutor.services.sandbox.get_sandbox_service", lambda: _FakeSandbox(level)
+    )
     monkeypatch.setattr(AgenticLoopPipeline, "_is_partner_turn", staticmethod(lambda ctx: partner))
     pipeline = object.__new__(AgenticLoopPipeline)
     return asyncio.run(pipeline._exec_allowed(SimpleNamespace()))
@@ -314,7 +318,9 @@ def test_local_cli_subagents_are_unavailable_in_production(production: None, kin
         SimpleNamespace(permission_mode="bypassPermissions", auto_approve=False, sandbox=""),
         SimpleNamespace(permission_mode="acceptEdits", auto_approve=False, sandbox=""),
         SimpleNamespace(permission_mode="default", auto_approve=True, sandbox=""),
-        SimpleNamespace(permission_mode="default", auto_approve=False, sandbox="danger-full-access"),
+        SimpleNamespace(
+            permission_mode="default", auto_approve=False, sandbox="danger-full-access"
+        ),
     ],
 )
 def test_bypass_permission_modes_are_refused_for_remote_subagents(

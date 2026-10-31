@@ -98,18 +98,14 @@ def test_an_unreadable_rights_flag_fails_closed():
 
 
 def test_prices_without_a_currency_are_not_used():
-    resolved = policy.resolve_policy(
-        {"budget": {"pricing": {"narration_second": 0.002}}}
-    )
+    resolved = policy.resolve_policy({"budget": {"pricing": {"narration_second": 0.002}}})
 
     assert resolved.pricing == {}
     assert resolved.currency == ""
 
 
 def test_malformed_limits_fall_back_to_the_documented_default():
-    resolved = policy.resolve_policy(
-        {"limits": {"max_scenes": "many", "max_duration_seconds": -5}}
-    )
+    resolved = policy.resolve_policy({"limits": {"max_scenes": "many", "max_duration_seconds": -5}})
 
     assert resolved.limits.max_scenes == policy.DEFAULT_MAX_SCENES
     assert resolved.limits.max_duration_seconds == policy.DEFAULT_MAX_DURATION_SECONDS
@@ -120,9 +116,9 @@ def test_malformed_limits_fall_back_to_the_documented_default():
 
 
 def test_rights_are_three_states_and_rejected_always_blocks():
-    assert policy.blocker_codes(policy.rights_blockers(_plan(rights="rejected"), policy.resolve_policy({}))) == (
-        "rights_rejected",
-    )
+    assert policy.blocker_codes(
+        policy.rights_blockers(_plan(rights="rejected"), policy.resolve_policy({}))
+    ) == ("rights_rejected",)
 
 
 def test_unchecked_rights_are_allowed_unless_the_deployment_requires_verified():
@@ -148,7 +144,10 @@ def test_material_the_script_did_not_use_cannot_block_it():
         }
     )
 
-    assert policy.rights_blockers(plan, policy.resolve_policy({"rights": {"require_verified": True}})) == []
+    assert (
+        policy.rights_blockers(plan, policy.resolve_policy({"rights": {"require_verified": True}}))
+        == []
+    )
 
 
 def test_source_rights_reads_markers_and_availability():

@@ -44,13 +44,13 @@ from typing import Any
 from xml.sax.saxutils import escape
 
 from deeptutor.services.media.assets import audio_duration_seconds, sniff_audio
+from deeptutor.services.narration import voices
 from deeptutor.services.narration.contract import (
     NarrationCapabilities,
     NarrationError,
     NarrationRequest,
     NarrationResult,
 )
-from deeptutor.services.narration import voices
 from deeptutor.services.narration.pricing import AZURE_NEURAL_STANDARD, price_for
 
 PROVIDER_ID = "azure_speech"
@@ -478,16 +478,13 @@ async def verify_voices(
             "endpoint_host": voices_host(settings),
             "resource_voices": 0,
             "voices": [
-                {"voice": voice, "present": False, "status": "not_checked"}
-                for voice in wanted
+                {"voice": voice, "present": False, "status": "not_checked"} for voice in wanted
             ],
             "missing": wanted,
             "merged_into": [],
         }
 
-    by_name = {
-        str(row.get("ShortName") or "").strip().lower(): row for row in catalog
-    }
+    by_name = {str(row.get("ShortName") or "").strip().lower(): row for row in catalog}
     rows: list[dict[str, Any]] = []
     merged: list[dict[str, Any]] = []
     for voice in wanted:

@@ -841,9 +841,7 @@ class TurnRequestPreparer:
                         turn["id"],
                         "failed",
                         # A turn's stored error is read back by the interface.
-                        error=public_error_message(
-                            exc, fallback="This turn could not be started."
-                        ),
+                        error=public_error_message(exc, fallback="This turn could not be started."),
                         failure_code="rejected",
                     )
                 raise

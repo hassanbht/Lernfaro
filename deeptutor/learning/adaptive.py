@@ -264,7 +264,9 @@ def path_evidence(
         return candidate
 
     if step.action == "practice":
-        repeated = len(attempts) >= MIN_ATTEMPTS_FOR_SUPPORTED_PRACTICE or candidate["open_errors"] > 0
+        repeated = (
+            len(attempts) >= MIN_ATTEMPTS_FOR_SUPPORTED_PRACTICE or candidate["open_errors"] > 0
+        )
         # The gate already says this objective is below its threshold, so the
         # advice is grounded in the gate either way; only the wording changes,
         # and "supported" requires more than one observation.
@@ -602,9 +604,7 @@ def reading_summary() -> dict[str, Any]:
     ]
     return {
         "materials_started": len(started),
-        "materials_finished": sum(
-            1 for record in started if record.furthest_percentage >= 0.999
-        ),
+        "materials_finished": sum(1 for record in started if record.furthest_percentage >= 0.999),
         "used_for_recommendations": False,
     }
 

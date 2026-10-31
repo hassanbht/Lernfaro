@@ -44,7 +44,6 @@ from deeptutor.agents._shared.tool_runtime import (
 )
 from deeptutor.agents.loop.context_budget import LLMRequestSnapshot, build_context_budget
 from deeptutor.agents.loop.prompt_blocks import LoopPromptAssembler
-from deeptutor.services.prompt.tutor_policy import is_straightforward_factual_question
 from deeptutor.capabilities import (
     LoopExtension,
     PromptBlock,
@@ -89,6 +88,7 @@ from deeptutor.services.llm import (
 from deeptutor.services.llm.context_window import resolve_effective_context_window
 from deeptutor.services.prompt import get_prompt_manager, normalize_language
 from deeptutor.services.prompt.lookup import prompt_text as _prompt_text
+from deeptutor.services.prompt.tutor_policy import is_straightforward_factual_question
 from deeptutor.tools.builtin import PARTNER_BUILTIN_TOOL_NAMES
 
 logger = logging.getLogger(__name__)
@@ -938,9 +938,7 @@ class AgenticLoopPipeline:
         """
         if self._turn_has_learner_material(context):
             return True
-        return not self._is_bare_factual_turn(context) and not self._is_practice_turn(
-            context
-        )
+        return not self._is_bare_factual_turn(context) and not self._is_practice_turn(context)
 
     def _mastery_nav_available(self, context: UnifiedContext) -> bool:
         """Whether this turn should be able to point at a mastery topic.

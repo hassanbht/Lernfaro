@@ -11,8 +11,8 @@ from __future__ import annotations
 import os
 
 import pytest
-import sqlalchemy.exc
 from sqlalchemy import text
+import sqlalchemy.exc
 
 from deeptutor.services.persistence import postgres as pg
 
@@ -38,7 +38,10 @@ def engine():
 
 
 def test_redact_url_removes_credentials() -> None:
-    assert pg.redact_url("postgresql://alice:s3cret@db.local:5432/app") == "postgresql://alice:***@db.local:5432/app"
+    assert (
+        pg.redact_url("postgresql://alice:s3cret@db.local:5432/app")
+        == "postgresql://alice:***@db.local:5432/app"
+    )
     assert pg.redact_url("postgresql://db.local:5432/app") == "postgresql://db.local:5432/app"
 
 

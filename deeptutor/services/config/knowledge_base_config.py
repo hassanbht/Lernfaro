@@ -5,8 +5,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from deeptutor.services.path_service import get_path_service
 from deeptutor.multi_user.paths import deployment_path_service
+from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
     KNOWN_PROVIDERS,

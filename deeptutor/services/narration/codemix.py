@@ -188,8 +188,7 @@ def spans(text: str) -> tuple[Span, ...]:
             merged.append([script, chunk])
 
     spans_out = tuple(
-        Span(index=index, script=script, text=chunk)
-        for index, (script, chunk) in enumerate(merged)
+        Span(index=index, script=script, text=chunk) for index, (script, chunk) in enumerate(merged)
     )
 
     rebuilt = "".join(span.text for span in spans_out)

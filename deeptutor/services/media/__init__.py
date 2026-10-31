@@ -5,8 +5,8 @@ from __future__ import annotations
 from deeptutor.services.media.assembly import (
     MediaAssemblyError,
     MediaError,
-    MediaToolUnavailable,
     MediaTools,
+    MediaToolUnavailable,
     MediaValidationError,
     SceneAsset,
     assemble,

@@ -52,7 +52,9 @@ def test_worker_updates_then_restarts(tmp_path: Path, monkeypatch: pytest.Monkey
     assert store.load().restart_count == 1
 
 
-def test_worker_failure_is_durable_and_restores_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_worker_failure_is_durable_and_restores_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr("deeptutor.runtime.update_worker.product_self_update_allowed", lambda: True)
     store, _job = _handoff_job(tmp_path)
     restarted: list[UpdateJob] = []
@@ -71,7 +73,9 @@ def test_worker_failure_is_durable_and_restores_app(tmp_path: Path, monkeypatch:
     assert restarted and restarted[0].status == "failed"
 
 
-def test_worker_recovery_reports_and_skips_on_corrupt_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_worker_recovery_reports_and_skips_on_corrupt_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr("deeptutor.runtime.update_worker.product_self_update_allowed", lambda: True)
     store, _job = _handoff_job(tmp_path)
     restarted: list[UpdateJob] = []
@@ -101,9 +105,7 @@ def test_worker_recovery_reports_and_skips_on_corrupt_state(tmp_path: Path, monk
 def test_update_command_rejects_non_stable_or_injected_versions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        "deeptutor.runtime.update_worker.product_self_update_allowed", lambda: True
-    )
+    monkeypatch.setattr("deeptutor.runtime.update_worker.product_self_update_allowed", lambda: True)
     with pytest.raises(ValueError):
         build_update_command("1.7.0rc1")
     with pytest.raises(ValueError):

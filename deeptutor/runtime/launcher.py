@@ -1461,9 +1461,9 @@ def _handoff_pending_update(
         UPSTREAM_UPDATES_DISABLED_REASON,
         UpdateJobStore,
         launch_update_worker,
+        product_self_update_allowed,
         running_under_systemd_service,
         update_store_root,
-        product_self_update_allowed,
     )
 
     store = UpdateJobStore(update_store_root(runtime_home))

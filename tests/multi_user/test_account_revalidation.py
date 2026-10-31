@@ -145,9 +145,7 @@ def test_role_claims_in_the_token_never_grant_privilege(auth_world, client) -> N
 
 
 @pytest.mark.parametrize("claim", ["", "superuser", "ADMIN", None])
-def test_stale_or_unknown_role_claims_resolve_to_the_stored_role(
-    auth_world, client, claim
-) -> None:
+def test_stale_or_unknown_role_claims_resolve_to_the_stored_role(auth_world, client, claim) -> None:
     record = auth_world.create("alice")
     payload = {"sub": "alice", "uid": record["id"], "exp": 4102444800}
     if claim is not None:

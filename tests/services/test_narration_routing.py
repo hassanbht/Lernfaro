@@ -20,15 +20,14 @@ test says so in its own docstring.
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
+import json
 from pathlib import Path
 import types
 
 import pytest
 
 from deeptutor.services.narration import routing
-
 
 # --- the shipped decision ---------------------------------------------------
 
@@ -69,9 +68,7 @@ def test_both_gemini_models_stay_selectable():
         "gemini-3.8-flash-tts",
         "gemini-3.8-flash-lite-tts",
     }
-    route = replace(
-        routing.default_routes()["fa-IR"], model="gemini-3.8-flash-lite-tts"
-    )
+    route = replace(routing.default_routes()["fa-IR"], model="gemini-3.8-flash-lite-tts")
     assert routing.validate_route(route).model == "gemini-3.8-flash-lite-tts"
 
 
@@ -94,9 +91,7 @@ def test_a_gemini_voice_is_not_judged_by_the_azure_naming_rule():
     # what the check reaches — otherwise the model is refused first and the test
     # would pass for the wrong reason.
     with pytest.raises(routing.RouteError) as error:
-        routing.validate_route(
-            replace(fa, provider=routing.PROVIDER_AZURE, model="neural")
-        )
+        routing.validate_route(replace(fa, provider=routing.PROVIDER_AZURE, model="neural"))
     assert error.value.code == "unsupportedVoice"
 
     azure = routing.default_routes()["de-AT"]
@@ -133,9 +128,7 @@ def test_a_style_longer_than_the_request_contract_is_refused_at_save_time():
 def test_standard_german_is_not_silently_austrian_german():
     azure = routing.default_routes()["en-US"]
     with pytest.raises(routing.RouteError) as error:
-        routing.validate_route(
-            replace(azure, locale="de", voice="de-AT-IngridNeural")
-        )
+        routing.validate_route(replace(azure, locale="de", voice="de-AT-IngridNeural"))
     assert error.value.code == "localeNotSupported"
 
 
@@ -287,9 +280,9 @@ def test_the_production_switch_does_not_enable_the_experiment():
     settings = GeminiTtsSettings.from_env({"DEEPTUTOR_GEMINI_TTS_PRODUCTION": "1"})
     assert settings.pilot_enabled is False
     # The experiment's own budget variable is untouched by the production gate.
-    assert GeminiProductionBudget.from_env(
-        {"DEEPTUTOR_GEMINI_TTS_PRODUCTION": "1"}
-    ).approved is False
+    assert (
+        GeminiProductionBudget.from_env({"DEEPTUTOR_GEMINI_TTS_PRODUCTION": "1"}).approved is False
+    )
 
 
 def test_the_production_budget_cannot_exceed_its_own_ceiling():
@@ -304,9 +297,7 @@ def test_the_production_budget_cannot_exceed_its_own_ceiling():
     assert budget.max_usd == PRODUCTION_CEILING_USD
     assert budget.clamped is True
 
-    lowered = GeminiProductionBudget.from_env(
-        {"DEEPTUTOR_GEMINI_TTS_JOB_BUDGET_USD": "0.75"}
-    )
+    lowered = GeminiProductionBudget.from_env({"DEEPTUTOR_GEMINI_TTS_JOB_BUDGET_USD": "0.75"})
     assert lowered.max_usd == 0.75
 
 
@@ -396,9 +387,7 @@ def _tmp_settings_service(monkeypatch, tmp_path: Path):
     from deeptutor.services.config import runtime_settings
 
     service = runtime_settings.RuntimeSettingsService(tmp_path, process_env={})
-    monkeypatch.setattr(
-        runtime_settings, "get_runtime_settings_service", lambda: service
-    )
+    monkeypatch.setattr(runtime_settings, "get_runtime_settings_service", lambda: service)
     return service
 
 
@@ -409,9 +398,7 @@ def test_routes_round_trip_through_the_settings_store(monkeypatch, tmp_path):
     routes["fa-IR"] = replace(routes["fa-IR"], model="gemini-3.8-flash-lite-tts")
     routing.save_routes(routes)
 
-    stored = json.loads(
-        (tmp_path / f"{routing.SETTINGS_NAME}.json").read_text(encoding="utf-8")
-    )
+    stored = json.loads((tmp_path / f"{routing.SETTINGS_NAME}.json").read_text(encoding="utf-8"))
     assert stored["version"] == routing.ROUTE_VERSION
     assert stored["routes"]
 
@@ -624,9 +611,7 @@ async def test_saving_through_the_api_persists_only_valid_table(monkeypatch, tmp
 # --- saved settings reach the narrator that actually speaks ----------------
 
 
-def test_a_saved_route_is_the_configured_route_the_readiness_report_resolves(
-    monkeypatch, tmp_path
-):
+def test_a_saved_route_is_the_configured_route_the_readiness_report_resolves(monkeypatch, tmp_path):
     """Store → report → narrator: one answer, and it is the one an admin saved."""
 
     from deeptutor.services.media import readiness
@@ -720,9 +705,7 @@ async def test_the_stored_voice_and_style_reach_the_wire_body(monkeypatch, tmp_p
     assert content["annotations"][0]["style"] == "Speak the transcript exactly as written."
 
 
-def test_a_job_narrates_the_route_its_gate_approved_not_a_later_edit(
-    monkeypatch, tmp_path
-):
+def test_a_job_narrates_the_route_its_gate_approved_not_a_later_edit(monkeypatch, tmp_path):
     """A settings change affects the *next* job, never the one already gated.
 
     The reader rebuilds the route from the readiness payload for exactly this
@@ -749,9 +732,7 @@ def test_a_job_narrates_the_route_its_gate_approved_not_a_later_edit(
     class Policy:
         per_job_max = 0.05
 
-    narrator = learning_video._lesson_narrator(
-        "u_test", {"narration": azure_stage}, Policy()
-    )
+    narrator = learning_video._lesson_narrator("u_test", {"narration": azure_stage}, Policy())
     assert narrator is not None
     assert narrator.service.provider.provider_id == routing.PROVIDER_AZURE
     assert narrator.binding.voice == "fa-IR-DilaraNeural"

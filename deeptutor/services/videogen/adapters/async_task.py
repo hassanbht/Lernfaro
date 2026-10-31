@@ -117,9 +117,7 @@ class AsyncTaskVideogenAdapter(BaseVideogenAdapter):
         """
 
         if not video_url:
-            raise GenerationProviderError(
-                f"Video task {task_id} finished without a download URL."
-            )
+            raise GenerationProviderError(f"Video task {task_id} finished without a download URL.")
         video_resp = await client.get(video_url)
         raise_for_provider(video_resp, "Video download")
         return video_resp.content, video_resp.headers.get("content-type") or "video/mp4"

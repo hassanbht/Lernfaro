@@ -22,6 +22,8 @@ from deeptutor.runtime.agentic.tool_dispatch import MAX_PARALLEL_TOOL_CALLS
 from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.services.prompt.tutor_policy import (
     TURN_MODE_BLOCK_NAME as TUTOR_TURN_MODE_BLOCK,
+)
+from deeptutor.services.prompt.tutor_policy import (
     tutor_policy_blocks,
     tutor_policy_diagnostics,
 )
@@ -148,9 +150,7 @@ class LoopPromptAssembler:
         # instead of each pack restating its own tutoring philosophy. Empty for a
         # partner turn (the Soul is that identity) and when the pack is missing.
         tutor_blocks = tutor_policy_blocks(context, language=self.output_language)
-        self.last_tutor_policy = tutor_policy_diagnostics(
-            context, language=self.output_language
-        )
+        self.last_tutor_policy = tutor_policy_diagnostics(context, language=self.output_language)
         blocks.extend(tutor_blocks)
         # Shared runtime constraint, including loops with their own foundation
         # (mastery). Render from the dispatcher's limit so the prompt cannot drift.

@@ -36,19 +36,19 @@ from pathlib import Path
 import shutil
 from typing import Any, Awaitable, Callable, Mapping
 
-from deeptutor.services.media.assets import audio_duration_seconds, sniff_audio, sniff_image
 from deeptutor.services.media.assembly import (
     MAX_SCENE_SECONDS,
     MediaAssemblyError,
     MediaError,
-    MediaToolUnavailable,
     MediaTools,
+    MediaToolUnavailable,
     MediaValidationError,
     SceneAsset,
     assemble,
     probe_tools,
 )
-from deeptutor.services.media.codec_policy import CodecPolicyError, CodecUnavailable
+from deeptutor.services.media.assets import audio_duration_seconds, sniff_audio, sniff_image
+from deeptutor.services.media.codec_policy import CodecUnavailable
 from deeptutor.services.media.local_visuals import LocalSceneIllustrator
 
 #: Hard ceiling for one narrated lesson in this build. The HTTP layer passes the
@@ -158,7 +158,7 @@ class SceneRequest:
 
     @property
     def visual_prompt(self) -> str:
-        """"An illustration for this passage", said in a way that stays on topic."""
+        """ "An illustration for this passage", said in a way that stays on topic."""
 
         parts = [self.direction.strip()] if self.direction.strip() else []
         parts.append(
@@ -478,7 +478,10 @@ async def run_lesson_job(
         except MediaError as exc:
             _discard_scenes(directory)
             return LessonOutcome(
-                status="failed", reason_key="narrationFailed", detail=str(exc)[:400], estimate=estimate
+                status="failed",
+                reason_key="narrationFailed",
+                detail=str(exc)[:400],
+                estimate=estimate,
             )
         except Exception as exc:  # noqa: BLE001 - the job record needs the reason
             _discard_scenes(directory)
@@ -621,7 +624,9 @@ async def run_lesson_job(
             estimate=estimate,
         )
 
-    narration_seconds = sum(record.narration_seconds or record.planned_seconds for record in records)
+    narration_seconds = sum(
+        record.narration_seconds or record.planned_seconds for record in records
+    )
     # A narrator object may know more about itself than the runner does (which
     # voice spoke, whether it was a stub). Duck-typed on purpose: a plain
     # callable — every test double — simply has nothing to add.

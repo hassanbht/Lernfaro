@@ -13,8 +13,8 @@ The listing never prints file contents or secret values.
 from __future__ import annotations
 
 import argparse
-import sys
 from pathlib import Path
+import sys
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -74,20 +74,32 @@ def cmd_restore(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     backup_parser = sub.add_parser("backup", help="back up the data tree (non-destructive)")
-    backup_parser.add_argument("--source", required=True, help="the application data directory (e.g. ./data)")
-    backup_parser.add_argument("--dest", required=True, help="backup output directory (must not exist or be empty)")
+    backup_parser.add_argument(
+        "--source", required=True, help="the application data directory (e.g. ./data)"
+    )
+    backup_parser.add_argument(
+        "--dest", required=True, help="backup output directory (must not exist or be empty)"
+    )
     backup_parser.set_defaults(func=cmd_backup)
 
     verify_parser = sub.add_parser("verify", help="verify an existing backup's integrity")
-    verify_parser.add_argument("--backup", required=True, help="backup directory containing manifest.json")
+    verify_parser.add_argument(
+        "--backup", required=True, help="backup directory containing manifest.json"
+    )
     verify_parser.set_defaults(func=cmd_verify)
 
-    restore_parser = sub.add_parser("restore", help="restore a verified backup into a fresh directory")
-    restore_parser.add_argument("--backup", required=True, help="backup directory containing manifest.json")
+    restore_parser = sub.add_parser(
+        "restore", help="restore a verified backup into a fresh directory"
+    )
+    restore_parser.add_argument(
+        "--backup", required=True, help="backup directory containing manifest.json"
+    )
     restore_parser.add_argument("--dest", required=True, help="fresh, empty restore destination")
     restore_parser.add_argument("--dry-run", action="store_true", help="verify only; do not copy")
     restore_parser.set_defaults(func=cmd_restore)
@@ -102,7 +114,11 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args)
     except BackupError as error:
         print(f"error: {error}", file=sys.stderr)
-        return 3 if "verification failed" in str(error) or "integrity check failed" in str(error) else 2
+        return (
+            3
+            if "verification failed" in str(error) or "integrity check failed" in str(error)
+            else 2
+        )
     except KeyboardInterrupt:
         print("interrupted; no destination was completed", file=sys.stderr)
         return 2

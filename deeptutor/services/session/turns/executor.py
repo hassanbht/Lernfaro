@@ -1447,9 +1447,7 @@ class TurnExecutor:
                         # Persisted status text is read by the learner, and a
                         # failure can come from a reader or extractor that named
                         # a file on this machine.
-                        public_error_message(
-                            exc, fallback="This turn could not be completed."
-                        ),
+                        public_error_message(exc, fallback="This turn could not be completed."),
                         failure_code=resolved_failure_code,
                         retryable=resolved_retryable,
                     )

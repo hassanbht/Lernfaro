@@ -585,9 +585,10 @@ class TestImageOnlyPdfsReachOcr:
         blank_documents = _load(_write(tmp_path, "blank.pdf", _blank_pdf()))
 
         assert engines == [None, None]
-        assert [document.text for document in scan_documents] == [_extractor_text(_image_only_pdf())]
+        assert [document.text for document in scan_documents] == [
+            _extractor_text(_image_only_pdf())
+        ]
         assert blank_documents == []
-
 
     @pytest.mark.parametrize(
         ("name", "make_data", "lines", "images"),
@@ -606,13 +607,13 @@ class TestImageOnlyPdfsReachOcr:
 
         path = _write(tmp_path, name, make_data())
 
-        result = run_in_isolated_process_sync("deeptutor.runtime.worker_tasks:inspect_pdf_images", str(path))
+        result = run_in_isolated_process_sync(
+            "deeptutor.runtime.worker_tasks:inspect_pdf_images", str(path)
+        )
 
         assert result == {"lines": lines, "images": images}
 
-    def test_the_inspected_lines_include_the_note_for_images_left_out(
-        self, tmp_path: Path
-    ) -> None:
+    def test_the_inspected_lines_include_the_note_for_images_left_out(self, tmp_path: Path) -> None:
         from deeptutor.runtime.worker_tasks import inspect_pdf_images
 
         result = inspect_pdf_images(str(_write(tmp_path, "long.pdf", _image_only_pdf(14))))

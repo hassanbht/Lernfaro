@@ -69,8 +69,8 @@ def commerce(mu_isolated_root, seed_user, monkeypatch):
     from fastapi import Depends, FastAPI
     from fastapi.testclient import TestClient
 
-    import deeptutor.api.routers.auth as auth_router
     from deeptutor.api.routers import commerce as commerce_router
+    import deeptutor.api.routers.auth as auth_router
     from deeptutor.multi_user.identity import save_user
     from deeptutor.services.auth import TokenPayload, hash_password
 
@@ -151,9 +151,7 @@ def test_customer_sees_only_their_own_entitlements(commerce):
     assert body["features"] == ["family-sharing", "offline-books"]
     assert body["enforcement"]["features"] == ["family-sharing"]
 
-    other = commerce.client.get(
-        "/api/commerce/me", headers=commerce.headers["bob"]
-    ).json()
+    other = commerce.client.get("/api/commerce/me", headers=commerce.headers["bob"]).json()
     assert other["entitlements"] == []
     assert other["features"] == []
 
@@ -188,9 +186,7 @@ def test_checkout_starts_only_with_an_approved_and_registered_provider(commerce)
     )
     assert response.status_code == 200
     assert response.json()["redirect_url"].startswith("https://payments.example.test/")
-    assert provider.checkout_calls == [
-        (commerce.accounts["alice"]["id"], "family", "EUR", None)
-    ]
+    assert provider.checkout_calls == [(commerce.accounts["alice"]["id"], "family", "EUR", None)]
     # Purchasing is still zero-sum here: checkout does not grant anything.
     mine = commerce.client.get("/api/commerce/me", headers=commerce.headers["alice"]).json()
     assert mine["entitlements"] == []
@@ -205,7 +201,11 @@ def test_admin_endpoints_refuse_non_admins(commerce):
     assert (
         client.post(
             "/api/commerce/admin/entitlements",
-            json={"user_id": commerce.accounts["alice"]["id"], "plan_id": "family", "reason": "self serve"},
+            json={
+                "user_id": commerce.accounts["alice"]["id"],
+                "plan_id": "family",
+                "reason": "self serve",
+            },
             headers=as_user,
         ).status_code
         == 403
@@ -246,7 +246,12 @@ def test_admin_grant_requires_a_reason_an_existing_account_and_an_approved_plan(
 
     granted = client.post(
         "/api/commerce/admin/entitlements",
-        json={"user_id": alice_id, "plan_id": "family", "period_days": 30, "reason": "paid offline"},
+        json={
+            "user_id": alice_id,
+            "plan_id": "family",
+            "period_days": 30,
+            "reason": "paid offline",
+        },
         headers=admin,
     )
     assert granted.status_code == 201
@@ -258,7 +263,11 @@ def test_admin_grant_requires_a_reason_an_existing_account_and_an_approved_plan(
 def test_admin_grant_needs_a_configured_catalog(commerce):
     response = commerce.client.post(
         "/api/commerce/admin/entitlements",
-        json={"user_id": commerce.accounts["alice"]["id"], "plan_id": "family", "reason": "no catalog"},
+        json={
+            "user_id": commerce.accounts["alice"]["id"],
+            "plan_id": "family",
+            "reason": "no catalog",
+        },
         headers=commerce.headers["root"],
     )
     assert response.status_code == 409
@@ -323,9 +332,9 @@ def test_privileged_changes_are_readable_in_the_audit_view(commerce):
         headers=admin,
     )
 
-    entries = client.get(
-        f"/api/commerce/admin/audit?user_id={alice_id}", headers=admin
-    ).json()["entries"]
+    entries = client.get(f"/api/commerce/admin/audit?user_id={alice_id}", headers=admin).json()[
+        "entries"
+    ]
     actions = [entry["action"] for entry in entries]
     assert actions[0] == "commerce.entitlement.revoke"
     assert "commerce.entitlement.grant" in actions
@@ -437,8 +446,8 @@ def test_a_disabled_account_loses_access_to_its_subscription(
     from fastapi import Depends, FastAPI
     from fastapi.testclient import TestClient
 
-    import deeptutor.api.routers.auth as auth_router
     from deeptutor.api.routers import commerce as commerce_router
+    import deeptutor.api.routers.auth as auth_router
     from deeptutor.multi_user import identity
     from deeptutor.multi_user.identity import save_user
     from deeptutor.services import auth as auth_service

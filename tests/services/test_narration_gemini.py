@@ -49,7 +49,10 @@ def _payload(audio: bytes | None = None, *, mime: str = "audio/wav") -> dict:
     data = base64.b64encode(_wav() if audio is None else audio).decode("ascii")
     return {
         "steps": [
-            {"type": "model_output", "content": [{"type": "audio", "data": data, "mime_type": mime}]}
+            {
+                "type": "model_output",
+                "content": [{"type": "audio", "data": data, "mime_type": mime}],
+            }
         ]
     }
 
@@ -516,7 +519,10 @@ def test_a_200_that_is_not_audio_is_refused():
 
     payload = {
         "steps": [
-            {"type": "model_output", "content": [{"type": "audio", "data": base64.b64encode(b"no").decode()}]}
+            {
+                "type": "model_output",
+                "content": [{"type": "audio", "data": base64.b64encode(b"no").decode()}],
+            }
         ]
     }
     provider = _provider(_ready_env(), transport=_recording_transport(200, payload))

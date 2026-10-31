@@ -18,9 +18,9 @@ is a real-world document.
 from __future__ import annotations
 
 import io
+from pathlib import Path
 import random
 import tempfile
-from pathlib import Path
 import zipfile
 
 import pytest
@@ -32,8 +32,8 @@ from deeptutor.utils.pdf_text import (
     PdfTextExtractionError,
     PdfTextOrder,
     PdfTextOrderError,
-    Pypdfium2TextBackend,
     PyMuPDFTextBackend,
+    Pypdfium2TextBackend,
 )
 
 fitz = pytest.importorskip("fitz")
@@ -132,7 +132,9 @@ class TestNonPdfInputIsNeverPageText:
         assert result_constructions == []  # no result object exists, so no apparent success
 
     @pytest.mark.parametrize("name", MUPDF_OPENS_AS_OTHER)
-    @pytest.mark.parametrize("selection", [None, [1], [], [9]], ids=["all", "page", "empty", "beyond"])
+    @pytest.mark.parametrize(
+        "selection", [None, [1], [], [9]], ids=["all", "page", "empty", "beyond"]
+    )
     def test_every_selection_is_refused_the_empty_one_and_the_out_of_range_one_included(
         self, backend, result_constructions, name, selection
     ) -> None:
@@ -196,14 +198,18 @@ class TestNonPdfInputIsNeverPageText:
         pdfium = pytest.importorskip("pypdfium2")
         fitz_opens: list[object] = []
         real_open = fitz.open
-        monkeypatch.setattr(fitz, "open", lambda *a, **k: fitz_opens.append(a) or real_open(*a, **k))
+        monkeypatch.setattr(
+            fitz, "open", lambda *a, **k: fitz_opens.append(a) or real_open(*a, **k)
+        )
         with pytest.raises(PdfTextExtractionError):
             Pypdfium2TextBackend().extract_text(_HTML, filename="x.pdf")
         assert fitz_opens == []  # PDFium's refusal never asks PyMuPDF
 
         loads: list[object] = []
         real_document = pdfium.PdfDocument
-        monkeypatch.setattr(pdfium, "PdfDocument", lambda *a, **k: loads.append(a) or real_document(*a, **k))
+        monkeypatch.setattr(
+            pdfium, "PdfDocument", lambda *a, **k: loads.append(a) or real_document(*a, **k)
+        )
         with pytest.raises(PdfTextExtractionError):
             PyMuPDFTextBackend().extract_text(_HTML, filename="x.pdf")
         assert loads == []  # and PyMuPDF's never asks PDFium
@@ -265,13 +271,17 @@ class TestValidPdfsAreStillRead:
         [b"\n\n\n" + b"x" * 100, b"\r\n" + b"x" * 5000, b"\x00" * 2048],
         ids=["100-bytes", "5000-bytes", "2048-NULs"],
     )
-    def test_trailing_bytes_after_the_end_of_file_marker_are_accepted(self, backend, suffix) -> None:
+    def test_trailing_bytes_after_the_end_of_file_marker_are_accepted(
+        self, backend, suffix
+    ) -> None:
         result = backend.extract_text(_pdf(1) + suffix, filename="t.pdf")
 
         assert "Hello probe page 1" in result.pages[0].text
 
     @pytest.mark.parametrize("lead", [b"\xef\xbb\xbf", b"J", b"J" * 100, b"J" * 1024])
-    def test_up_to_1024_bytes_before_the_header_are_accepted_by_both_engines(self, backend, lead) -> None:
+    def test_up_to_1024_bytes_before_the_header_are_accepted_by_both_engines(
+        self, backend, lead
+    ) -> None:
         result = backend.extract_text(lead + _pdf(1), filename="lead.pdf")
 
         assert "Hello probe page 1" in result.pages[0].text
@@ -297,13 +307,17 @@ class TestEngineDifferencesOnRepairablePdfsAreNotErased:
             "leading-4096-bytes": b"J" * 4096 + data,
         }
 
-    @pytest.mark.parametrize("name", ["no-header", "lowercase-header", "leading-1025-bytes", "leading-4096-bytes"])
+    @pytest.mark.parametrize(
+        "name", ["no-header", "lowercase-header", "leading-1025-bytes", "leading-4096-bytes"]
+    )
     def test_pymupdf_reads_them(self, name) -> None:
         result = PyMuPDFTextBackend().extract_text(self._variants()[name], filename="r.pdf")
 
         assert result.total_pages == 1 and "Hello probe page 1" in result.pages[0].text
 
-    @pytest.mark.parametrize("name", ["no-header", "lowercase-header", "leading-1025-bytes", "leading-4096-bytes"])
+    @pytest.mark.parametrize(
+        "name", ["no-header", "lowercase-header", "leading-1025-bytes", "leading-4096-bytes"]
+    )
     def test_pdfium_refuses_them_as_unreadable(self, name) -> None:
         pytest.importorskip("pypdfium2")
 
@@ -315,7 +329,9 @@ class TestEngineDifferencesOnRepairablePdfsAreNotErased:
 
 class TestEncryptedAndDamagedPdfsKeepTheirClassification:
     @pytest.mark.parametrize("selection", [None, [1], []], ids=["all", "page", "empty"])
-    def test_an_encrypted_pdf_is_encrypted_not_non_pdf(self, backend, result_constructions, selection) -> None:
+    def test_an_encrypted_pdf_is_encrypted_not_non_pdf(
+        self, backend, result_constructions, selection
+    ) -> None:
         with pytest.raises(CorruptDocumentError) as info:
             backend.extract_text(_encrypted(), filename="locked.pdf", pages=selection)
 
@@ -328,7 +344,12 @@ class TestEncryptedAndDamagedPdfsKeepTheirClassification:
 
     @pytest.mark.parametrize(
         "make",
-        [lambda: b"%PDF-1.7\n" + _RANDOM[:500], lambda: b"%PDF-1.7\n", lambda: _pdf(1)[:300], lambda: b"%PDF-"],
+        [
+            lambda: b"%PDF-1.7\n" + _RANDOM[:500],
+            lambda: b"%PDF-1.7\n",
+            lambda: _pdf(1)[:300],
+            lambda: b"%PDF-",
+        ],
         ids=["header+garbage", "header-only", "truncated", "bare-magic"],
     )
     def test_a_pdf_with_a_valid_header_but_a_damaged_body_is_an_explicit_terminal_error(
@@ -368,14 +389,18 @@ class TestDocumentExtractorCallers:
         assert info.value.reason == "unreadable" and "bad header" in str(info.value)
 
     @pytest.mark.parametrize("name", MUPDF_OPENS_AS_OTHER)
-    def test_the_pdf_extractor_reached_without_that_check_is_refused_by_the_boundary(self, name) -> None:
+    def test_the_pdf_extractor_reached_without_that_check_is_refused_by_the_boundary(
+        self, name
+    ) -> None:
         from deeptutor.utils.document_extractor import _extract_pdf
 
         with pytest.raises(CorruptDocumentError) as info:
             _extract_pdf(NON_PDF[name], "x.pdf")
 
         assert info.value.reason == "unreadable"
-        assert isinstance(info.value.__cause__, PdfTextExtractionError)  # the boundary error is chained
+        assert isinstance(
+            info.value.__cause__, PdfTextExtractionError
+        )  # the boundary error is chained
 
     def test_an_encrypted_pdf_keeps_its_own_classification_through_the_extractor(self) -> None:
         from deeptutor.utils.document_extractor import _extract_pdf

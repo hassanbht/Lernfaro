@@ -21,9 +21,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
+import pytest
 
 from deeptutor.multi_user import audience, audience_acceptance
 
@@ -172,9 +172,7 @@ def test_undeclared_audience_does_not_gate_a_normal_route(auth_world, monkeypatc
     assert response.status_code == 200
 
 
-def test_an_unacknowledged_account_is_refused_before_it_reaches_a_page(
-    auth_world, monkeypatch
-):
+def test_an_unacknowledged_account_is_refused_before_it_reaches_a_page(auth_world, monkeypatch):
     monkeypatch.setenv(audience.AUDIENCE_ENV, audience.MODE_ADULTS_ONLY)
     client = _client()
 
@@ -303,9 +301,7 @@ def test_a_websocket_session_is_not_more_trusted_than_a_request(auth_world, monk
     monkeypatch.setenv(audience.AUDIENCE_ENV, audience.MODE_ADULTS_ONLY)
     assert auth_router.ws_session_valid(_Socket(token)) is False
 
-    audience_acceptance.record_acceptance(
-        auth_world.root["id"], policy=audience.resolve()
-    )
+    audience_acceptance.record_acceptance(auth_world.root["id"], policy=audience.resolve())
     assert auth_router.ws_session_valid(_Socket(token)) is True
 
 

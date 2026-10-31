@@ -10,8 +10,8 @@ import threading
 from typing import Any
 from uuid import uuid4
 
-from deeptutor.services.path_service import get_path_service
 from deeptutor.multi_user.paths import deployment_path_service
+from deeptutor.services.path_service import get_path_service
 from deeptutor.services.provider_registry import (
     api_format_for_provider,
     api_format_from_legacy,

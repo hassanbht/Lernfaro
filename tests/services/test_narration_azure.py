@@ -31,7 +31,9 @@ def wav_bytes(seconds: float = 1.0, rate: int = 24_000) -> bytes:
 
 
 def settings(**overrides) -> az.AzureSpeechSettings:
-    defaults = dict(key="test-key-not-real", region="westeurope", pilot_enabled=True, budget_usd=1.0)
+    defaults = dict(
+        key="test-key-not-real", region="westeurope", pilot_enabled=True, budget_usd=1.0
+    )
     defaults.update(overrides)
     return az.AzureSpeechSettings(**defaults)
 
@@ -101,14 +103,17 @@ def test_prosody_is_only_emitted_when_requested():
     assert "<prosody" not in seen["body"]
 
     asyncio.run(provider(handler).synthesize(request(rate="-10%")))
-    assert "rate=\"-10%\"" in seen["body"]
+    assert 'rate="-10%"' in seen["body"]
 
 
 def test_a_measured_duration_and_cost_come_back_with_the_audio():
     call = request()
     result = asyncio.run(
-        provider(lambda _req: httpx.Response(200, content=wav_bytes(2.0), headers={"content-type": "audio/wav"}))
-        .synthesize(call)
+        provider(
+            lambda _req: httpx.Response(
+                200, content=wav_bytes(2.0), headers={"content-type": "audio/wav"}
+            )
+        ).synthesize(call)
     )
 
     assert result.duration_seconds == pytest.approx(2.0, abs=0.05)
@@ -188,8 +193,9 @@ def test_both_documented_persian_voices_are_accepted():
 def test_an_unsupported_output_format_is_refused():
     with pytest.raises(NarrationError) as caught:
         asyncio.run(
-            provider(lambda call: httpx.Response(200, content=wav_bytes()))
-            .synthesize(request(output_format="audio-999khz"))
+            provider(lambda call: httpx.Response(200, content=wav_bytes())).synthesize(
+                request(output_format="audio-999khz")
+            )
         )
 
     assert caught.value.code == "unsupported_format"
@@ -200,7 +206,9 @@ def test_an_unsupported_output_format_is_refused():
 
 def test_a_json_error_body_with_status_200_is_not_audio():
     def handler(call: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b'{"error":"nope"}', headers={"content-type": "application/json"})
+        return httpx.Response(
+            200, content=b'{"error":"nope"}', headers={"content-type": "application/json"}
+        )
 
     with pytest.raises(NarrationError) as caught:
         asyncio.run(provider(handler).synthesize(request()))
@@ -332,9 +340,7 @@ def test_an_unusable_value_is_reported_rather_than_left_unexplained():
     outage instead of a configuration mistake an operator can correct.
     """
 
-    capabilities = az.AzureSpeechProvider(
-        _settings(region="Not A Region!")
-    ).capabilities()
+    capabilities = az.AzureSpeechProvider(_settings(region="Not A Region!")).capabilities()
 
     assert capabilities.enabled is False
     assert capabilities.reason_key == "invalidConfiguration"

@@ -38,8 +38,8 @@ from deeptutor.services.web_source.snapshot_assets import (
     localize_snapshot_images,
 )
 from deeptutor.services.workspace.activity import workspace_writer
-from deeptutor.utils.public_error import public_error_message, redact_paths
 from deeptutor.tools.web_fetch import FetchOutcome, fetch_url_as_markdown
+from deeptutor.utils.public_error import public_error_message, redact_paths
 
 logger = logging.getLogger(__name__)
 

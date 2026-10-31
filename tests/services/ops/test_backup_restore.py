@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -70,7 +70,9 @@ def test_sqlite_snapshot_includes_wal_committed_rows(tmp_path: Path) -> None:
     restored = tmp_path / "restored"
     restore_backup(destination, restored)
 
-    with sqlite3.connect(f"file:{(restored / 'workspaces' / 'live.db').as_posix()}?mode=ro", uri=True) as restored_connection:
+    with sqlite3.connect(
+        f"file:{(restored / 'workspaces' / 'live.db').as_posix()}?mode=ro", uri=True
+    ) as restored_connection:
         labels = [
             row[0]
             for row in restored_connection.execute(
@@ -83,7 +85,9 @@ def test_sqlite_snapshot_includes_wal_committed_rows(tmp_path: Path) -> None:
     # already covers committed WAL content.
     manifest_paths = {
         entry["path"]
-        for entry in json.loads((destination / "manifest.json").read_text(encoding="utf-8"))["files"]
+        for entry in json.loads((destination / "manifest.json").read_text(encoding="utf-8"))[
+            "files"
+        ]
     }
     assert "workspaces/live.db-wal" not in manifest_paths
     assert "workspaces/live.db-shm" not in manifest_paths
@@ -105,15 +109,13 @@ def test_backup_round_trip_preserves_files_and_rows(tmp_path: Path) -> None:
     source.mkdir()
     _build_source_tree(source)
     source_hashes = {
-        p.relative_to(source).as_posix(): p.read_bytes()
-        for p in source.rglob("*")
-        if p.is_file()
+        p.relative_to(source).as_posix(): p.read_bytes() for p in source.rglob("*") if p.is_file()
     }
 
     destination = tmp_path / "backup-out"
     summary = create_backup(source, destination)
     assert destination.is_dir()
-    assert summary["counts"]["files"] == 2          # settings file + user file
+    assert summary["counts"]["files"] == 2  # settings file + user file
     assert summary["counts"]["sqlite_databases"] == 1
 
     verification = verify_backup(destination)

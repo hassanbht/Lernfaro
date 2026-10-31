@@ -91,9 +91,7 @@ def test_a_signed_in_call_reads_that_accounts_own_preferences(auth_world, as_use
     alice = auth_world.create("alice")
     _store_preferences(as_user, str(alice["id"]), theme="dark", language="zh")
 
-    response = _public_client().get(
-        "/api/settings/ui", headers=auth_world.headers("alice")
-    )
+    response = _public_client().get("/api/settings/ui", headers=auth_world.headers("alice"))
 
     assert response.status_code == 200
     body = response.json()
@@ -110,12 +108,14 @@ def test_one_accounts_preferences_are_not_served_to_another(auth_world, as_user)
 
     client = _public_client()
 
-    assert client.get(
-        "/api/settings/ui", headers=auth_world.headers("alice")
-    ).json()["language"] == "zh"
-    assert client.get(
-        "/api/settings/ui", headers=auth_world.headers("bob")
-    ).json()["language"] == "fa-IR"
+    assert (
+        client.get("/api/settings/ui", headers=auth_world.headers("alice")).json()["language"]
+        == "zh"
+    )
+    assert (
+        client.get("/api/settings/ui", headers=auth_world.headers("bob")).json()["language"]
+        == "fa-IR"
+    )
 
 
 def test_the_session_cookie_is_enough(auth_world, as_user):
@@ -164,9 +164,7 @@ def test_an_unacknowledged_account_reads_defaults(auth_world, as_user, monkeypat
     alice = auth_world.create("alice")
     _store_preferences(as_user, str(alice["id"]), theme="dark", language="zh")
 
-    response = _public_client().get(
-        "/api/settings/ui", headers=auth_world.headers("alice")
-    )
+    response = _public_client().get("/api/settings/ui", headers=auth_world.headers("alice"))
 
     assert response.status_code == 200
     assert response.json() == _defaults()
@@ -205,9 +203,7 @@ def test_the_public_read_exposes_only_presentation_fields(auth_world, as_user):
             chat_response_timeout=900,
         )
 
-    body = _public_client().get(
-        "/api/settings/ui", headers=auth_world.headers("alice")
-    ).json()
+    body = _public_client().get("/api/settings/ui", headers=auth_world.headers("alice")).json()
 
     assert set(body) == set(settings_router.PRESESSION_UI_FIELDS)
     assert "enabled_optional_tools" not in body

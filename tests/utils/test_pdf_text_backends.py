@@ -1,7 +1,7 @@
 import io
+from pathlib import Path
 import sys
 import types
-from pathlib import Path
 
 import pytest
 
@@ -10,8 +10,8 @@ from deeptutor.utils.pdf_text import (
     PdfTextBackend,
     PdfTextExtractionError,
     PdfTextResult,
-    Pypdfium2TextBackend,
     PyMuPDFTextBackend,
+    Pypdfium2TextBackend,
 )
 
 
@@ -234,7 +234,6 @@ class TestPypdfium2TextBackend:
             assert "RIGHT HEADING" in text
             assert text.index("LEFT HEADING") < text.index("RIGHT HEADING")
             assert text.index("Left paragraph line two.") < text.index("RIGHT HEADING")
-
 
     def test_persian_fixture_pypdfium_extracts_base_characters(self) -> None:
         data = _read_fixture("persian_mixed.pdf")

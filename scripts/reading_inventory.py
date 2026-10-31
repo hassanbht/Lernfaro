@@ -78,7 +78,9 @@ def main(argv: list[str] | None = None) -> int:
             text = format_text(report, root_label=Path(args.store_root).name or "<root>")
         if args.output:
             written = write_report(text, args.output, args.store_root)
-            print(f"report written to {written.name} (outside the store); the store was not changed")
+            print(
+                f"report written to {written.name} (outside the store); the store was not changed"
+            )
         else:
             try:
                 sys.stdout.reconfigure(errors="replace")

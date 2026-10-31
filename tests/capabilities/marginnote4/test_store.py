@@ -66,7 +66,9 @@ def _seed_objects(device_id: str = "dev1") -> list[MarginNoteObject]:
 
 def test_pair_device_returns_token(tmp_path: Path) -> None:
     store = MarginNoteStore(tmp_path / "test.db")
-    device, token = store.pair_device(device_name="MacBook", device_kind="macos", owner_id="u_owner")
+    device, token = store.pair_device(
+        device_name="MacBook", device_kind="macos", owner_id="u_owner"
+    )
     assert device.device_id
     assert len(token) > 20
     assert device.device_name == "MacBook"

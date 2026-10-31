@@ -55,10 +55,14 @@ def test_truncated_download_is_rejected(tmp_path) -> None:
 
 
 def test_header_without_duration_is_rejected(tmp_path) -> None:
-    mvhd = (
-        b"\x00\x00\x00\x00" + struct.pack(">II", 0, 0) + struct.pack(">II", 0, 0) + b"\x00" * 80
+    mvhd = b"\x00\x00\x00\x00" + struct.pack(">II", 0, 0) + struct.pack(">II", 0, 0) + b"\x00" * 80
+    moov = (
+        struct.pack(">I", 8 + 8 + len(mvhd))
+        + b"moov"
+        + struct.pack(">I", 8 + len(mvhd))
+        + b"mvhd"
+        + mvhd
     )
-    moov = struct.pack(">I", 8 + 8 + len(mvhd)) + b"moov" + struct.pack(">I", 8 + len(mvhd)) + b"mvhd" + mvhd
     ftyp = struct.pack(">I", 16) + b"ftypisom" + b"\x00\x00\x02\x00"
     mdat = struct.pack(">I", 16) + b"mdat" + b"\x00" * 8
     path = _write(tmp_path, "nodur.mp4", ftyp + moov + mdat)

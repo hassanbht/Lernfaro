@@ -52,7 +52,9 @@ class _Transport:
     async def post(self, _client, url: str, **kwargs: Any) -> httpx.Response:
         self.posts.append((url, kwargs.get("json") or {}, kwargs.get("headers") or {}))
         return httpx.Response(
-            status_code=200, json={"id": "task-1", "status": "pending"}, request=httpx.Request("POST", url)
+            status_code=200,
+            json={"id": "task-1", "status": "pending"},
+            request=httpx.Request("POST", url),
         )
 
     async def get(self, _client, url: str, **kwargs: Any) -> httpx.Response:
@@ -102,7 +104,9 @@ def test_submit_posts_structured_fields_to_the_video_endpoint(monkeypatch) -> No
 def test_generate_polls_to_completion_and_downloads_with_auth(monkeypatch) -> None:
     transport = _Transport([{"status": "in_progress"}, {"status": "completed"}])
     _install(monkeypatch, transport)
-    content, content_type = asyncio.run(OpenRouterVideogenAdapter().generate("a plant cell", _config()))
+    content, content_type = asyncio.run(
+        OpenRouterVideogenAdapter().generate("a plant cell", _config())
+    )
     assert content == b"video-bytes"
     assert content_type == "video/mp4"
     assert len(transport.posts) == 1, "one submission per generate call"
@@ -142,9 +146,7 @@ def test_polling_is_bounded_by_the_configured_timeout(monkeypatch) -> None:
     started = time.monotonic()
     try:
         asyncio.run(
-            OpenRouterVideogenAdapter().generate(
-                "x", _config(poll_interval=0.02, poll_timeout=0.2)
-            )
+            OpenRouterVideogenAdapter().generate("x", _config(poll_interval=0.02, poll_timeout=0.2))
         )
     except GenerationProviderError as exc:
         assert "timed out" in str(exc)
@@ -175,5 +177,7 @@ def test_adapter_never_targets_the_chat_completions_endpoint(monkeypatch) -> Non
     transport = _Transport([{"status": "completed"}])
     _install(monkeypatch, transport)
     asyncio.run(OpenRouterVideogenAdapter().generate("x", _config()))
-    urls = [url for url, _payload, _headers in transport.posts] + [url for url, _h in transport.gets]
+    urls = [url for url, _payload, _headers in transport.posts] + [
+        url for url, _h in transport.gets
+    ]
     assert all("/chat/completions" not in url for url in urls)

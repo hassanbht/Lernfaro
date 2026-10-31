@@ -34,8 +34,8 @@ randomness, and every duration is computed from a documented word rate.
 
 from __future__ import annotations
 
-import re
 from datetime import datetime, timezone
+import re
 import time
 from typing import Any
 
@@ -132,9 +132,7 @@ def _iso(moment: float) -> str:
 
 def _tokens(value: str) -> set[str]:
     return {
-        token.lower()
-        for token in _TOKEN.findall(value or "")
-        if token.lower() not in _STOPWORDS
+        token.lower() for token in _TOKEN.findall(value or "") if token.lower() not in _STOPWORDS
     }
 
 
@@ -195,11 +193,7 @@ def _score(sentence: str, *, primary: set[str], secondary: set[str], tertiary: s
     tokens = _tokens(sentence)
     if not tokens:
         return 0
-    return (
-        3 * len(tokens & primary)
-        + 2 * len(tokens & secondary)
-        + 1 * len(tokens & tertiary)
-    )
+    return 3 * len(tokens & primary) + 2 * len(tokens & secondary) + 1 * len(tokens & tertiary)
 
 
 def _supporting_sentences(
@@ -220,9 +214,7 @@ def _supporting_sentences(
         if _carries_identifier(sentence):
             redactions["personal"] += 1
             continue
-        score = _score(
-            sentence, primary=primary, secondary=secondary, tertiary=tertiary
-        )
+        score = _score(sentence, primary=primary, secondary=secondary, tertiary=tertiary)
         if score <= 0:
             continue
         ranked.append((score, start, end, sentence))
@@ -302,8 +294,7 @@ def collect_personalization(
     )
     if candidate is None:
         finished = any(
-            str(row.get("path_id")) == path_id
-            for row in collected.get("finished_paths") or []
+            str(row.get("path_id")) == path_id for row in collected.get("finished_paths") or []
         )
         return {
             "personalized": False,
@@ -406,9 +397,7 @@ def build_plan(
             # Per-objective provenance first: the outline recorded which sources
             # justify this objective, and that is a stronger claim than "search
             # everything the learner attached".
-            declared = [
-                sid for sid in getattr(kp, "topic_source_ids", []) or [] if sid in by_sid
-            ]
+            declared = [sid for sid in getattr(kp, "topic_source_ids", []) or [] if sid in by_sid]
             candidates = [by_sid[sid] for sid in declared] or readable
 
             primary = _tokens(str(getattr(kp, "name", "")))
@@ -585,9 +574,7 @@ def build_plan(
     }
 
 
-def revalidate_sources(
-    plan: dict[str, Any], topic: Any, materials: Any
-) -> dict[str, Any]:
+def revalidate_sources(plan: dict[str, Any], topic: Any, materials: Any) -> dict[str, Any]:
     """Compare a stored plan's provenance with the topic as it is now.
 
     A plan is approved against a specific set of quotations. Between review and
@@ -664,12 +651,7 @@ def revalidate_sources(
                 changed.add(str(segment.get("segment_id") or ""))
                 continue
             quote = str(ref.get("quote") or "")
-            if (
-                start < 0
-                or end <= start
-                or end > len(text)
-                or _scrub(text[start:end]) != quote
-            ):
+            if start < 0 or end <= start or end > len(text) or _scrub(text[start:end]) != quote:
                 changed.add(str(segment.get("segment_id") or ""))
 
     blockers: list[dict[str, Any]] = []

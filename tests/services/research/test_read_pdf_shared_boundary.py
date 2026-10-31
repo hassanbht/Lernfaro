@@ -158,7 +158,9 @@ class TestVisiblePageAndErrorPolicy:
         assert _VISIBLE in text
         assert _OFF_PAGE not in text
 
-    def test_the_same_holds_for_the_pypdfium2_backend(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_the_same_holds_for_the_pypdfium2_backend(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         # The caller does not know the engine: swapping the backend keeps the contract.
         pytest.importorskip("pypdfium2")
         from deeptutor.utils.pdf_text import Pypdfium2TextBackend
@@ -349,7 +351,9 @@ class TestSelectionAndPageCapLimitsArePreserved:
         assert [row["page"] for row in default["pages"]] == list(range(1, 21))
         assert default["total_pages"] == 25 and default["partial"] is True
 
-    @pytest.mark.parametrize("bad", [0, 4, True, "1", 1.0], ids=["zero", "past-end", "bool", "str", "float"])
+    @pytest.mark.parametrize(
+        "bad", [0, 4, True, "1", 1.0], ids=["zero", "past-end", "bool", "str", "float"]
+    )
     def test_invalid_page_values_are_refused(self, bad: object) -> None:
         with pytest.raises(ResearchError, match=self._INVALID):
             read_pdf(_pdf("a", "b", "c"), [bad], False)  # type: ignore[list-item]
@@ -462,9 +466,16 @@ class TestResearchOutputMatchesThePreMigrationReader:
             ([5], True),
             ([6, 5, 4, 3, 2, 1], True),
         ],
-        ids=["default", "empty-list-is-default", "request-order-dedupe", "last-page",
-             "caption-discovery", "explicit-with-figures", "no-caption-page-with-figures",
-             "six-pages-with-figures"],
+        ids=[
+            "default",
+            "empty-list-is-default",
+            "request-order-dedupe",
+            "last-page",
+            "caption-discovery",
+            "explicit-with-figures",
+            "no-caption-page-with-figures",
+            "six-pages-with-figures",
+        ],
     )
     def test_results_are_identical(self, engine: str, pages, figures: bool) -> None:
         data = _captioned()
@@ -503,8 +514,13 @@ class TestResearchOutputMatchesThePreMigrationReader:
         result, images = read_pdf(_captioned(), [2], True)
 
         assert set(result) == {
-            "pages", "total_pages", "text_status", "figure_discovery", "partial",
-            "visual_scope", "rendered_pages",
+            "pages",
+            "total_pages",
+            "text_status",
+            "figure_discovery",
+            "partial",
+            "visual_scope",
+            "rendered_pages",
         }
         assert set(result["pages"][0]) == {"page", "text", "text_truncated"}
         assert isinstance(result["pages"], list) and isinstance(images, list)
@@ -567,7 +583,9 @@ class TestOnlyTheNeededPagesAreExtracted:
 
         assert calls["get_text"] == 20
 
-    def test_caption_discovery_still_reads_every_page(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_caption_discovery_still_reads_every_page(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         data = _captioned(count=30, captions=(7, 9))
         calls = self._count_engine_reads(monkeypatch)
 
@@ -600,10 +618,13 @@ class TestOnlyTheNeededPagesAreExtracted:
         read_pdf(data, [8], True)
 
         assert backend.requests == [
-            (), (3, 1),  # explicit pages
-            (), tuple(range(1, 21)),  # default selection
+            (),
+            (3, 1),  # explicit pages
+            (),
+            tuple(range(1, 21)),  # default selection
             None,  # caption discovery: every page, in a single call
-            (), (8,),  # explicit pages with figures: no caption search
+            (),
+            (8,),  # explicit pages with figures: no caption search
         ]
 
     def test_pymupdf_is_opened_only_to_render(self, monkeypatch: pytest.MonkeyPatch) -> None:

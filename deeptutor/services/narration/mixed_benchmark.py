@@ -519,15 +519,15 @@ def _block_variant(
         rows.append(row)
 
 
-def _azure_provider(environ: dict[str, str], override: NarrationProvider | None) -> NarrationProvider:
+def _azure_provider(
+    environ: dict[str, str], override: NarrationProvider | None
+) -> NarrationProvider:
     if override is not None:
         return override
     return AzureSpeechProvider(AzureSpeechSettings.from_env(environ))
 
 
-def _gemini_provider_for(
-    environ: dict[str, str], model: str
-) -> gem.GoogleGeminiTtsProvider:
+def _gemini_provider_for(environ: dict[str, str], model: str) -> gem.GoogleGeminiTtsProvider:
     """A Gemini provider with this variant's model forced.
 
     The model is the one thing that must differ between the two Gemini variants;
@@ -655,9 +655,7 @@ def inspect_existing(directory: Path) -> dict[str, Any]:
     by_variant: dict[str, dict[str, int]] = {}
     valid = 0
     for row in preserved.values():
-        entry = by_variant.setdefault(
-            row.variant_id, {"recorded": 0, "ok": 0, "valid_on_disk": 0}
-        )
+        entry = by_variant.setdefault(row.variant_id, {"recorded": 0, "ok": 0, "valid_on_disk": 0})
         entry["recorded"] += 1
         if row.status == "ok":
             entry["ok"] += 1
@@ -699,9 +697,7 @@ def _merge_rows(
     carried: list[str] = []
     not_selected: list[str] = []
     for variant in variant_list:
-        selected = (
-            azure_selected if variant.variant_id in AZURE_VARIANT_IDS else gemini_selected
-        )
+        selected = azure_selected if variant.variant_id in AZURE_VARIANT_IDS else gemini_selected
         for case in corpus.CASES:
             key = (variant.variant_id, case.case_id)
             fresh = produced_by_key.get(key)
@@ -709,11 +705,7 @@ def _merge_rows(
                 merged.append(fresh)
                 continue
             prior = preserved.get(key)
-            if (
-                prior is not None
-                and prior.status == "ok"
-                and _row_file_exists(prior, directory)
-            ):
+            if prior is not None and prior.status == "ok" and _row_file_exists(prior, directory):
                 carried_row = BenchmarkRow.from_dict(prior.as_dict())
                 carried_row.carried_forward = True
                 merged.append(carried_row)
@@ -741,9 +733,7 @@ def _merge_rows(
     return merged, summary
 
 
-def _run_counters(
-    rows: Sequence[BenchmarkRow], *, only: str, planned: int
-) -> dict[str, Any]:
+def _run_counters(rows: Sequence[BenchmarkRow], *, only: str, planned: int) -> dict[str, Any]:
     """What *this* invocation did, as opposed to what the manifest now holds.
 
     Counted from the rows this run produced, so a preserved clip cannot be
@@ -761,9 +751,7 @@ def _run_counters(
         "clips_generated": sum(1 for row in own if row.status == "ok"),
         "failed": sum(1 for row in own if row.status == "failed"),
         "not_generated": sum(1 for row in own if row.status == "not_generated"),
-        "cost_usd": round(
-            sum(float(row.cost_usd or 0.0) for row in own if row.status == "ok"), 6
-        ),
+        "cost_usd": round(sum(float(row.cost_usd or 0.0) for row in own if row.status == "ok"), 6),
     }
 
 
@@ -853,8 +841,7 @@ async def run_benchmark(
     by_id = {variant.variant_id: variant for variant in variant_list}
     if selection != SELECTION_ALL:
         events.append(
-            f"selection: {selection} — the unselected half is neither called nor "
-            "overwritten"
+            f"selection: {selection} — the unselected half is neither called nor overwritten"
         )
     if preserved:
         events.append(f"preserved {len(preserved)} recorded cases from an earlier run")
@@ -926,9 +913,7 @@ async def run_benchmark(
         variant_list=variant_list,
     )
     this_run = {
-        **_run_counters(
-            merged, only=selection, planned=planned_requests(plan, selection)
-        ),
+        **_run_counters(merged, only=selection, planned=planned_requests(plan, selection)),
         **merge_summary,
         "preserved_from": str(directory / "manifest.json") if preserved else "",
     }
@@ -977,16 +962,11 @@ async def _run_azure(
     budget_usd = min(float(requested_budget), PILOT_CEILING_USD) if requested_budget > 0 else 0.0
     if not capabilities.configured or not capabilities.enabled or budget_usd <= 0:
         reason = capabilities.reason_key or "notConfigured"
-        detail = (
-            "Azure Speech is not usable from this process, so no Azure audio was "
-            "produced."
-        )
+        detail = "Azure Speech is not usable from this process, so no Azure audio was produced."
         if capabilities.configured and capabilities.enabled and budget_usd <= 0:
             reason = "budgetUnconfigured"
         for variant_id in (AZURE_RAW, AZURE_SEGMENTED):
-            _block_variant(
-                variant=by_id[variant_id], rows=rows, reason_key=reason, detail=detail
-            )
+            _block_variant(variant=by_id[variant_id], rows=rows, reason_key=reason, detail=detail)
             events.append(f"{variant_id}: blocked ({reason})")
         return
 
@@ -1124,9 +1104,7 @@ async def _azure_segmented_case(
         target.write_bytes(result.audio)
         measured = result.duration_seconds or 0.0
         clips.append(
-            assembly.AudioClip(
-                path=target, label=f"{span.locale}:{span.index}", seconds=measured
-            )
+            assembly.AudioClip(path=target, label=f"{span.locale}:{span.index}", seconds=measured)
         )
         total_characters += result.characters
         total_cost += float(result.cost_usd or 0.0)
@@ -1143,9 +1121,7 @@ async def _azure_segmented_case(
             }
         )
 
-    joined_target = (
-        directory / "audio" / variant.variant_id / f"case-{case.case_id.lower()}.ogg"
-    )
+    joined_target = directory / "audio" / variant.variant_id / f"case-{case.case_id.lower()}.ogg"
     joined = await assembly.join_audio_segments(
         clips=clips,
         target=joined_target,
@@ -1265,9 +1241,7 @@ async def _run_gemini(
                 row.status = "failed"
                 row.error_code = type(exc).__name__
             else:
-                _record(
-                    variant=variant, case=case, row=row, directory=directory, result=result
-                )
+                _record(variant=variant, case=case, row=row, directory=directory, result=result)
                 row.usage = dict(getattr(provider, "last_usage", {}) or {})
                 spent["google_gemini_tts"] += float(result.cost_usd or 0.0)
             rows.append(row)
@@ -1408,11 +1382,7 @@ def _segmented_is_redistributable(rows: Sequence[dict[str, Any]]) -> bool:
     GPL build does.
     """
 
-    joined = [
-        row
-        for row in rows
-        if row.get("kind") == "segmented" and row.get("status") == "ok"
-    ]
+    joined = [row for row in rows if row.get("kind") == "segmented" and row.get("status") == "ok"]
     if not joined:
         return True
     for row in joined:
@@ -1438,8 +1408,7 @@ def _outstanding(rows: Sequence[BenchmarkRow]) -> list[dict[str, str]]:
                 "variant_id": variant_id,
                 "cases_missing": str(len(missing)),
                 "reason_key": first.error_code or first.status,
-                "reason": first.blocked_reason
-                or (first.error_code or first.status),
+                "reason": first.blocked_reason or (first.error_code or first.status),
             }
         )
     return outstanding
@@ -1539,9 +1508,10 @@ def _comparison_page(manifest: dict[str, Any]) -> str:
                     + "'></audio><div class='meta'>"
                     + f"{row.get('duration_seconds') or 0:.2f}s · {row.get('bytes') or 0} bytes · "
                     + html.escape(str(row.get("kind") or ""))
-                    + " · "                        + html.escape(str(row.get("format") or ""))
-                        + "</div>"
-                    )
+                    + " · "
+                    + html.escape(str(row.get("format") or ""))
+                    + "</div>"
+                )
                 if row.get("carried_forward"):
                     # Marked on the page, not just in the manifest: a listener must be
                     # able to tell a clip this run made from one an earlier run paid for.

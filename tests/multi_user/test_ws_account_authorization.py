@@ -208,7 +208,9 @@ def test_session_validity_tracks_the_current_account(auth_world) -> None:
     assert auth_router.ws_session_valid(socket) is False  # type: ignore[arg-type]
 
 
-def test_session_without_a_token_or_with_a_failing_store_is_invalid(auth_world, monkeypatch) -> None:
+def test_session_without_a_token_or_with_a_failing_store_is_invalid(
+    auth_world, monkeypatch
+) -> None:
     assert auth_router.ws_session_valid(_fake_socket(None)) is False  # type: ignore[arg-type]
     socket = _fake_socket(auth_world.token("root"))
     monkeypatch.setattr(

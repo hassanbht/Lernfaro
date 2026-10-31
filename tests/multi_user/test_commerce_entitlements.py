@@ -135,11 +135,7 @@ def test_catalog_localizes_display_without_inventing_content(mu_isolated_root):
     assert de["name"] == "Family"
 
     payload = {
-        "plans": [
-            _plan_payload(
-                i18n={"fa-IR": {"name": "خانواده", "features": ["فقط یک ویژگی"]}}
-            )
-        ]
+        "plans": [_plan_payload(i18n={"fa-IR": {"name": "خانواده", "features": ["فقط یک ویژگی"]}})]
     }
     partial = parse_catalog(payload).find("family").public_dict("fa-IR")
     # A translation that drops a feature is ignored rather than silently
@@ -214,12 +210,8 @@ def test_revocation_is_terminal_and_audited(mu_isolated_root, as_user):
     # An explicit administrator context keeps the audit actor well defined
     # whatever the developer's local auth settings are.
     with as_user("u_admin", role="admin", username="root"):
-        record = grant_manual(
-            user_id="u_alice", plan_id="family", reason="initial grant"
-        )
-        revoked = revoke(
-            user_id="u_alice", entitlement_id=record.id, reason="chargeback confirmed"
-        )
+        record = grant_manual(user_id="u_alice", plan_id="family", reason="initial grant")
+        revoked = revoke(user_id="u_alice", entitlement_id=record.id, reason="chargeback confirmed")
     assert revoked.effective_status() == "revoked"
     assert account_features("u_alice") == set()
 
@@ -256,9 +248,7 @@ def test_cancellation_honours_the_period_or_ends_access_immediately(mu_isolated_
     assert account_features("u_alice") == set(FAMILY_FEATURES)
     assert account_features("u_alice", now=utc_now() + timedelta(days=45)) == set()
 
-    immediate = grant_manual(
-        user_id="u_bob", plan_id="family", period_days=10, reason="grant two"
-    )
+    immediate = grant_manual(user_id="u_bob", plan_id="family", period_days=10, reason="grant two")
     service.cancel(
         user_id="u_bob",
         entitlement_id=immediate.id,
@@ -271,9 +261,7 @@ def test_cancellation_honours_the_period_or_ends_access_immediately(mu_isolated_
 def test_renewal_extends_the_expiry_and_clears_a_pending_cancellation(mu_isolated_root):
     write_catalog()
     now = utc_now()
-    record = grant_manual(
-        user_id="u_alice", plan_id="family", period_days=30, reason="initial"
-    )
+    record = grant_manual(user_id="u_alice", plan_id="family", period_days=30, reason="initial")
     service.cancel(
         user_id="u_alice",
         entitlement_id=record.id,
@@ -300,9 +288,7 @@ def test_renewal_extends_the_expiry_and_clears_a_pending_cancellation(mu_isolate
             reason="shorter than before",
         )
 
-    revoked = revoke(
-        user_id="u_alice", entitlement_id=record.id, reason="administrative error"
-    )
+    revoked = revoke(user_id="u_alice", entitlement_id=record.id, reason="administrative error")
     with pytest.raises(EntitlementConflict):
         renew(
             user_id="u_alice",
@@ -391,9 +377,7 @@ def test_grant_validates_reason_plan_and_period(mu_isolated_root):
     with pytest.raises(PlanUnknown):
         grant_manual(user_id="u_alice", plan_id="platinum", reason="not in catalog")
     with pytest.raises(EntitlementValidationError):
-        grant_manual(
-            user_id="u_alice", plan_id="family", period_days=5000, reason="too long"
-        )
+        grant_manual(user_id="u_alice", plan_id="family", period_days=5000, reason="too long")
     with pytest.raises(EntitlementValidationError):
         grant_manual(
             user_id="u_alice",

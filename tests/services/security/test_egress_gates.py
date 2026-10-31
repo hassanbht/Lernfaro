@@ -357,8 +357,8 @@ def test_tts_refuses_before_synthesis(production: None) -> None:
 
 
 def test_stt_sends_no_audio(production: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    import deeptutor.services.voice as voice
     from deeptutor.services.config import provider_runtime
+    import deeptutor.services.voice as voice
 
     config = SimpleNamespace(
         provider_name="openai", base_url="https://api.openai.com/v1", adapter="x", language=None
@@ -374,9 +374,9 @@ def test_stt_sends_no_audio(production: None, monkeypatch: pytest.MonkeyPatch) -
 def test_image_and_video_generation_send_no_prompt(
     production: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from deeptutor.services.config import provider_runtime
     import deeptutor.services.imagegen as imagegen
     import deeptutor.services.videogen as videogen
-    from deeptutor.services.config import provider_runtime
 
     config = SimpleNamespace(provider_name="openai", base_url="https://api.openai.com/v1")
     monkeypatch.setattr(
@@ -399,12 +399,8 @@ def test_chat_app_channels_are_not_constructed(
     from deeptutor.partners.channels import registry
     from deeptutor.partners.channels.manager import ChannelManager
 
-    monkeypatch.setattr(
-        registry, "discover_all_with_errors", lambda: ({"telegram": _explode}, {})
-    )
-    manager = ChannelManager(
-        SimpleNamespace(model_extra={"telegram": {"enabled": True}}), bus=None
-    )
+    monkeypatch.setattr(registry, "discover_all_with_errors", lambda: ({"telegram": _explode}, {}))
+    manager = ChannelManager(SimpleNamespace(model_extra={"telegram": {"enabled": True}}), bus=None)
     assert manager.channels == {}
     assert manager._configured_status["telegram"]["setup"]["status"] == "unavailable"
 
@@ -412,8 +408,8 @@ def test_chat_app_channels_are_not_constructed(
 def test_partner_voice_notes_are_not_sent_to_groq(
     production: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import deeptutor.partners.transcription as transcription
     from deeptutor.partners.channels.base import BaseChannel
+    import deeptutor.partners.transcription as transcription
 
     monkeypatch.setattr(transcription, "GroqTranscriptionProvider", _explode)
     channel = SimpleNamespace(transcription_api_key="gsk_test", name="telegram")
@@ -461,9 +457,12 @@ def test_research_tools_send_no_query(production: None) -> None:
     assert outcome.ok is False and "research:github" in outcome.error
     with pytest.raises(ExternalProviderDenied):
         asyncio.run(ZoteroSearchClient().search(query="q", user_id="123"))
-    assert TexDownloader.download_arxiv_source(
-        SimpleNamespace(_extract_arxiv_id=lambda url: "2101.00001"), "https://arxiv.org/abs/x"
-    ).success is False
+    assert (
+        TexDownloader.download_arxiv_source(
+            SimpleNamespace(_extract_arxiv_id=lambda url: "2101.00001"), "https://arxiv.org/abs/x"
+        ).success
+        is False
+    )
 
 
 def test_url_fetching_paths_fetch_nothing(production: None) -> None:
@@ -476,9 +475,14 @@ def test_url_fetching_paths_fetch_nothing(production: None) -> None:
         fetch_url_as_markdown("https://example.com/private", client_factory=_explode)
     )
     assert outcome.ok is False and "web:fetch" in outcome.error
-    assert asyncio.run(fetch_snapshot_image("https://example.com/a.png", client_factory=_explode)) is None
+    assert (
+        asyncio.run(fetch_snapshot_image("https://example.com/a.png", client_factory=_explode))
+        is None
+    )
     with pytest.raises(ExternalProviderDenied):
-        asyncio.run(crawler._fetch_page("https://example.com", client=SimpleNamespace(get=_explode)))
+        asyncio.run(
+            crawler._fetch_page("https://example.com", client=SimpleNamespace(get=_explode))
+        )
     with pytest.raises(ImageError, match="web:fetch"):
         asyncio.run(fetch_image_from_url("https://example.com/a.png"))
 
@@ -486,8 +490,8 @@ def test_url_fetching_paths_fetch_nothing(production: None) -> None:
 def test_reading_url_import_fails_visibly(
     production: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from deeptutor.reading.ingestion import ReadingIngestionService
     from deeptutor.reading.catalog_models import SourceKind
+    from deeptutor.reading.ingestion import ReadingIngestionService
 
     updates: list[dict] = []
     record = SimpleNamespace(
@@ -516,7 +520,9 @@ def test_skill_hub_and_github_sources_send_nothing(production: None) -> None:
     with pytest.raises(HubError, match="unavailable in production"):
         CommandProvider("local", fetch_cmd="echo {slug}").fetch("x")
     with pytest.raises(ExternalProviderDenied, match="research:github"):
-        asyncio.run(GitHubClient(client_factory=_explode)._request_json("GET", "https://api.github.com/x"))
+        asyncio.run(
+            GitHubClient(client_factory=_explode)._request_json("GET", "https://api.github.com/x")
+        )
 
 
 def test_remote_pocketbase_is_not_contacted(

@@ -140,17 +140,12 @@ def _settings(**overrides) -> az.AzureSpeechSettings:
 
 
 def _catalog(*rows: tuple[str, str]) -> list[dict[str, str]]:
-    return [
-        {"ShortName": voice, "Locale": locale, "Gender": "Female"}
-        for voice, locale in rows
-    ]
+    return [{"ShortName": voice, "Locale": locale, "Gender": "Female"} for voice, locale in rows]
 
 
 def _verify(rows, required, *, status: int = 200, settings=None) -> dict:
     transport = httpx.MockTransport(lambda request: httpx.Response(status, json=rows))
-    return asyncio.run(
-        az.verify_voices(settings or _settings(), required, transport=transport)
-    )
+    return asyncio.run(az.verify_voices(settings or _settings(), required, transport=transport))
 
 
 def test_every_required_voice_on_the_resource_verifies():
@@ -297,9 +292,7 @@ def test_the_sample_corpus_stays_synthetic_and_complete():
     # The German and English defaults are exercised by real sentences, not ids.
     ids = {sentence.sentence_id for sentence in corpus.LOCALE_SAMPLES["de-AT"]}
     assert ids == {"de-at-01", "de-at-02", "de-at-03"}
-    assert ids.isdisjoint(
-        {sentence.sentence_id for sentence in corpus.LOCALE_SAMPLES["en-US"]}
-    )
+    assert ids.isdisjoint({sentence.sentence_id for sentence in corpus.LOCALE_SAMPLES["en-US"]})
 
 
 class _FakeProvider:

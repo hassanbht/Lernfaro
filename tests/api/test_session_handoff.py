@@ -13,7 +13,6 @@ from deeptutor.api.routers import auth as auth_router
 from deeptutor.multi_user import session_handoff
 from deeptutor.services import auth as auth_service
 
-
 _ALICE: dict[str, str] = {}
 
 

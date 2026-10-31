@@ -38,9 +38,7 @@ GUARDIAN_PERMISSIONS = frozenset(
 #: Scopes a guardian may ask for through the self-service link flow. Credential
 #: reset stays administrator-only: it can lock the learner out of their own
 #: account, which is not a grant two ordinary accounts should exchange.
-SELF_SERVICE_PERMISSIONS = frozenset(
-    {"assign_materials", "manage_restrictions", "view_reports"}
-)
+SELF_SERVICE_PERMISSIONS = frozenset({"assign_materials", "manage_restrictions", "view_reports"})
 
 LINK_STATUS_PENDING = "pending"
 LINK_STATUS_ACTIVE = "active"
@@ -81,6 +79,7 @@ def _invite_expired(record: dict[str, Any]) -> bool:
     expires_at = _parse_time(record.get("invite_expires_at"))
     return expires_at is None or expires_at <= datetime.now(timezone.utc)
 
+
 def _canonical_record(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
@@ -109,23 +108,25 @@ def _canonical_record(value: Any) -> dict[str, Any] | None:
         return None
     if status == LINK_STATUS_ACTIVE:
         invite_hash = ""
-    granted_at = str(value.get("granted_at") or ("" if status == LINK_STATUS_PENDING else _utc_now()))
+    granted_at = str(
+        value.get("granted_at") or ("" if status == LINK_STATUS_PENDING else _utc_now())
+    )
     return {
         "id": relationship_id,
         "guardian_user_id": guardian_user_id,
         "learner_user_id": learner_user_id,
         "permissions": permissions,
         "status": status,
-        "initiated_by": str(value.get("initiated_by") or ("admin" if status == LINK_STATUS_ACTIVE else "")),
+        "initiated_by": str(
+            value.get("initiated_by") or ("admin" if status == LINK_STATUS_ACTIVE else "")
+        ),
         "granted_at": granted_at,
         "activated_at": (
             str(value.get("activated_at") or granted_at) if status == LINK_STATUS_ACTIVE else ""
         ),
         "invite_hash": invite_hash,
         "invite_expires_at": (
-            str(value.get("invite_expires_at") or "")
-            if status == LINK_STATUS_PENDING
-            else ""
+            str(value.get("invite_expires_at") or "") if status == LINK_STATUS_PENDING else ""
         ),
         "invite_attempts": (
             int(value.get("invite_attempts") or 0) if status == LINK_STATUS_PENDING else 0
@@ -307,8 +308,7 @@ def request_guardian_link(
     unsupported = sorted(set(requested) - SELF_SERVICE_PERMISSIONS)
     if unsupported:
         raise ValueError(
-            "Those permissions can only be granted by an administrator: "
-            + ", ".join(unsupported)
+            "Those permissions can only be granted by an administrator: " + ", ".join(unsupported)
         )
 
     code = secrets.token_urlsafe(32)
@@ -343,7 +343,10 @@ def request_guardian_link(
                 and record["learner_user_id"] == learner_user_id
             )
         ]
-        if len(_open_pending(records, account_id=guardian_user_id)) >= MAX_OPEN_REQUESTS_PER_ACCOUNT:
+        if (
+            len(_open_pending(records, account_id=guardian_user_id))
+            >= MAX_OPEN_REQUESTS_PER_ACCOUNT
+        ):
             raise ValueError(
                 "Too many open guardian requests. Cancel one before asking another learner."
             )

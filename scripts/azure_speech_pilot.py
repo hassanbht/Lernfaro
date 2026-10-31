@@ -95,9 +95,7 @@ async def _run(args) -> int:
     provider = AzureSpeechProvider(settings)
 
     groups = pilot_groups(args.voices, locale_samples=args.locale_samples)
-    estimate = estimate_pilot_cost(
-        voices=len(args.voices), locale_samples=args.locale_samples
-    )
+    estimate = estimate_pilot_cost(voices=len(args.voices), locale_samples=args.locale_samples)
 
     print("Azure Speech narration pilot")
     print(f"  corpus           : {len(corpus.SENTENCES)} synthetic Persian sentences")
@@ -111,7 +109,9 @@ async def _run(args) -> int:
     if settings.budget_usd is not None:
         effective = min(float(settings.budget_usd), PILOT_CEILING_USD)
         note = "" if float(settings.budget_usd) <= PILOT_CEILING_USD else "  (clamped)"
-        print(f"  effective ceiling: ${effective:.2f} of a ${PILOT_CEILING_USD:.2f} pilot cap{note}")
+        print(
+            f"  effective ceiling: ${effective:.2f} of a ${PILOT_CEILING_USD:.2f} pilot cap{note}"
+        )
     _print_plan(groups, estimate)
 
     if args.estimate_only:

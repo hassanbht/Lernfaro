@@ -45,9 +45,7 @@ _FILE_URL = re.compile(r"\bfile:(?:/{1,3})?[^\s'\"<>|,;()]*", re.IGNORECASE)
 #: A Windows drive path (``C:\Temp\x.pdf``, ``C:/Temp/x.pdf``) or a UNC share
 #: (``\\server\share\x.pdf``). The lookbehind keeps it from biting into a
 #: word or a version string like ``v1.2/C:``.
-_WINDOWS_PATH = re.compile(
-    r"(?<![\w.])(?:[A-Za-z]:[\\/]|\\\\[^\s\\/]+[\\/])[^\s'\"<>|,;]*"
-)
+_WINDOWS_PATH = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|\\\\[^\s\\/]+[\\/])[^\s'\"<>|,;]*")
 
 #: A POSIX absolute path with at least one directory level (``/tmp/a/x.pdf``).
 #: Requiring a directory segment leaves prose alone ("read/write", "50/50")

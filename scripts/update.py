@@ -450,7 +450,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     try:
-        return run_update(args.repo.resolve(), assume_yes=args.yes, allow_upstream=args.allow_upstream)
+        return run_update(
+            args.repo.resolve(), assume_yes=args.yes, allow_upstream=args.allow_upstream
+        )
     except KeyboardInterrupt:
         print()
         print("Update cancelled.")

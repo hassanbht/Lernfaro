@@ -33,9 +33,9 @@ from deeptutor.services.app_update import (
     detect_installation,
     get_version_check_service,
     launcher_available,
+    product_self_update_allowed,
     running_under_systemd_service,
     update_store_root,
-    product_self_update_allowed,
     upstream_updates_allowed,
 )
 from deeptutor.services.config import (

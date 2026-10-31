@@ -204,11 +204,16 @@ class MarginNoteStore:
     def _migrate_schema(self, conn: "sqlite3.Connection") -> None:
         # Ensure the owner-binding column exists on databases created before
         # Phase 4.5 (non-destructive: missing column is added, rows untouched).
-        columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(mn4_devices)").fetchall()}
+        columns = {
+            str(row["name"]) for row in conn.execute("PRAGMA table_info(mn4_devices)").fetchall()
+        }
         if "owner_id" not in columns:
             conn.execute("ALTER TABLE mn4_devices ADD COLUMN owner_id TEXT")
         # Record schema versions (idempotent).
-        applied = {str(row["version"]) for row in conn.execute("SELECT version FROM mn4_schema_migrations").fetchall()}
+        applied = {
+            str(row["version"])
+            for row in conn.execute("SELECT version FROM mn4_schema_migrations").fetchall()
+        }
         now = _now_iso()
         for version in ("1", "2"):
             if version not in applied:
@@ -308,8 +313,8 @@ class MarginNoteStore:
         if not owner_id:
             return False
         try:
-            from deeptutor.multi_user.models import LOCAL_ADMIN_ID
             from deeptutor.multi_user.context import identity_required
+            from deeptutor.multi_user.models import LOCAL_ADMIN_ID
 
             if owner_id == LOCAL_ADMIN_ID or not identity_required():
                 return True

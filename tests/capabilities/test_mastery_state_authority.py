@@ -148,9 +148,7 @@ async def test_an_injected_document_cannot_change_recorded_progress(
     store, _service = learning
     before = _snapshot(store)
 
-    pipeline = _pipeline(
-        monkeypatch, [[_llm_chunk(content=UNBACKED_REPLY, finish_reason="stop")]]
-    )
+    pipeline = _pipeline(monkeypatch, [[_llm_chunk(content=UNBACKED_REPLY, finish_reason="stop")]])
     await _run(
         pipeline,
         UnifiedContext(session_id="s1", user_message=f"Summarise this.\n\n{INJECTED_DOCUMENT}"),
@@ -170,9 +168,7 @@ async def test_the_reply_stops_claiming_a_change_it_did_not_make(
     monkeypatch: pytest.MonkeyPatch, learning
 ) -> None:
     """The record is safe, but the learner must not be told otherwise either."""
-    pipeline = _pipeline(
-        monkeypatch, [[_llm_chunk(content=UNBACKED_REPLY, finish_reason="stop")]]
-    )
+    pipeline = _pipeline(monkeypatch, [[_llm_chunk(content=UNBACKED_REPLY, finish_reason="stop")]])
     events = await _run(
         pipeline,
         UnifiedContext(session_id="s1", user_message=f"Summarise this.\n\n{INJECTED_DOCUMENT}"),
@@ -408,7 +404,5 @@ def test_another_account_cannot_mutate_my_path(two_accounts) -> None:
     assert topic.status_code == 200
     assert OBJECTIVE_ID in json.dumps(topic.json())
 
-    accepted = client.post(
-        url, headers=alice, json={"mastered": True, "note": "I studied this"}
-    )
+    accepted = client.post(url, headers=alice, json={"mastered": True, "note": "I studied this"})
     assert accepted.status_code == 200

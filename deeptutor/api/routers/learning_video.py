@@ -142,9 +142,7 @@ async def list_lessons(current: object = Depends(require_auth)) -> dict[str, Any
     try:
         with user_context(identity):
             store = LearningStore()
-            snapshots = await asyncio.to_thread(
-                lambda: store.list_topic_snapshots(status="active")
-            )
+            snapshots = await asyncio.to_thread(lambda: store.list_topic_snapshots(status="active"))
     except LearningStoreError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:  # pragma: no cover - storage failure paths
@@ -528,9 +526,7 @@ async def create_job(
             *verdict["blockers"],
             *account_blockers(usage["active"], usage["last_24h"], policy.limits),
         ]
-        if any(
-            code in {"active_job_limit", "daily_job_limit"} for code in blocker_codes(blockers)
-        ):
+        if any(code in {"active_job_limit", "daily_job_limit"} for code in blocker_codes(blockers)):
             raise HTTPException(
                 status_code=409,
                 detail={
@@ -876,7 +872,9 @@ async def generate_job(job_id: str, current: object = Depends(require_auth)) -> 
                 detail=f"{type(exc).__name__}: {exc}"[:400],
             )
         except (video_store.VideoTransitionError, video_store.VideoStoreError):
-            raise HTTPException(status_code=503, detail="The video could not be generated.") from exc
+            raise HTTPException(
+                status_code=503, detail="The video could not be generated."
+            ) from exc
         return {"job": _public_job(failed), "blocked": True, "started": False}
     finally:
         async with _IN_FLIGHT_GUARD:

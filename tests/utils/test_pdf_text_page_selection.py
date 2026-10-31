@@ -19,8 +19,8 @@ from deeptutor.utils.pdf_text import (
     PdfTextExtractionError,
     PdfTextPage,
     PdfTextResult,
-    Pypdfium2TextBackend,
     PyMuPDFTextBackend,
+    Pypdfium2TextBackend,
 )
 
 fitz = pytest.importorskip("fitz")
@@ -112,8 +112,19 @@ class TestSelectionSemantics:
     @pytest.mark.parametrize(
         "bad",
         [[0], [-1], [6], [1, 99], [True], [1.0], ["1"], [None], "12", b"12", 3],
-        ids=["zero", "negative", "past-end", "one-past-end", "bool", "float", "str-item", "none-item",
-             "str", "bytes", "int"],
+        ids=[
+            "zero",
+            "negative",
+            "past-end",
+            "one-past-end",
+            "bool",
+            "float",
+            "str-item",
+            "none-item",
+            "str",
+            "bytes",
+            "int",
+        ],
     )
     def test_invalid_selections_are_refused(self, backend, bad) -> None:
         with pytest.raises(PdfPageSelectionError) as info:
@@ -201,7 +212,9 @@ class TestSelectedTextEqualsFullExtraction:
 
 class TestDocumentErrorsAreUnchangedBySelection:
     @pytest.mark.parametrize("selection", [None, [1], []], ids=["all", "page", "empty"])
-    def test_an_encrypted_document_is_refused_whatever_is_selected(self, backend, selection) -> None:
+    def test_an_encrypted_document_is_refused_whatever_is_selected(
+        self, backend, selection
+    ) -> None:
         with pytest.raises(CorruptDocumentError) as info:
             backend.extract_text(_encrypted(), filename="locked.pdf", pages=selection)
 

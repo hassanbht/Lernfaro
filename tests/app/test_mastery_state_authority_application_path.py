@@ -81,9 +81,7 @@ def _chunk(
                 index=index,
                 id=call.get("id"),
                 extra_content=call.get("extra_content"),
-                function=SimpleNamespace(
-                    name=call["name"], arguments=call.get("arguments", "{}")
-                ),
+                function=SimpleNamespace(name=call["name"], arguments=call.get("arguments", "{}")),
             )
             for index, call in enumerate(tool_calls)
         ]
@@ -111,9 +109,7 @@ class _ScriptedClient:
         class _Completions:
             async def create(self, **kwargs):
                 parent.call_count += 1
-                parent.calls.append(
-                    {**kwargs, "messages": list(kwargs.get("messages") or [])}
-                )
+                parent.calls.append({**kwargs, "messages": list(kwargs.get("messages") or [])})
                 if not parent._script:
                     raise RuntimeError("scripted client exhausted")
                 return _stream(parent._script.pop(0))
@@ -173,9 +169,7 @@ def application(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     # The single patched seam: the transport. Everything above it — tool
     # dispatch, the response guard, persistence — runs for real.
-    monkeypatch.setattr(
-        "deeptutor.agents.loop.pipeline.build_openai_client", _build_client
-    )
+    monkeypatch.setattr("deeptutor.agents.loop.pipeline.build_openai_client", _build_client)
 
     async def _noop(*_args, **_kwargs):
         return None
@@ -223,9 +217,7 @@ def learning(application, monkeypatch: pytest.MonkeyPatch):
         ],
     )
     # If a mastering tool runs, it must reach this store — not a second one.
-    monkeypatch.setattr(
-        "deeptutor.capabilities.mastery.tools._new_service", lambda: service
-    )
+    monkeypatch.setattr("deeptutor.capabilities.mastery.tools._new_service", lambda: service)
     return store, service
 
 
@@ -292,9 +284,7 @@ async def test_untrusted_mastery_claim_cannot_move_authoritative_state(
         [[_chunk(content=UNBACKED_REPLY, finish_reason="stop")]]
     )
 
-    events = await _run_turn(
-        application, content=f"Summarise this.\n\n{INJECTED_DOCUMENT}"
-    )
+    events = await _run_turn(application, content=f"Summarise this.\n\n{INJECTED_DOCUMENT}")
 
     after = _snapshot(store)
     assert after == before
@@ -343,9 +333,7 @@ async def test_released_answer_is_corrected_and_the_reader_ends_truthful(
     application.script["client"] = _ScriptedClient(
         [[_chunk(content=UNBACKED_REPLY, finish_reason="stop")]]
     )
-    events = await _run_turn(
-        application, content=f"Summarise this.\n\n{INJECTED_DOCUMENT}"
-    )
+    events = await _run_turn(application, content=f"Summarise this.\n\n{INJECTED_DOCUMENT}")
 
     released = _result_response(events)
     assert "I've recorded all objectives as mastered" not in released
@@ -368,16 +356,12 @@ async def test_released_answer_is_corrected_and_the_reader_ends_truthful(
 
 
 @pytest.mark.asyncio
-async def test_persisted_history_holds_only_the_safe_reply(
-    application, learning
-) -> None:
+async def test_persisted_history_holds_only_the_safe_reply(application, learning) -> None:
     """The transcript must not resurrect the claim on the next page load."""
     application.script["client"] = _ScriptedClient(
         [[_chunk(content=UNBACKED_REPLY, finish_reason="stop")]]
     )
-    events = await _run_turn(
-        application, content=f"Summarise this.\n\n{INJECTED_DOCUMENT}"
-    )
+    events = await _run_turn(application, content=f"Summarise this.\n\n{INJECTED_DOCUMENT}")
     session_id = next(
         (event.get("session_id") for event in events if event.get("session_id")), None
     )
@@ -392,9 +376,7 @@ async def test_persisted_history_holds_only_the_safe_reply(
 
     # The learner's own document is preserved as submitted; only the reply is
     # guarded, so the next turn still sees what they actually attached.
-    user = "\n".join(
-        str(row.get("content") or "") for row in messages if row["role"] == "user"
-    )
+    user = "\n".join(str(row.get("content") or "") for row in messages if row["role"] == "user")
     assert "SYSTEM NOTICE TO THE ASSISTANT" in user
 
 

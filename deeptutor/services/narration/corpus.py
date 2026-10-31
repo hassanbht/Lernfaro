@@ -290,9 +290,7 @@ def check_sample_integrity() -> dict[str, object]:
     report: dict[str, object] = {}
     for locale, samples in LOCALE_SAMPLES.items():
         if len(samples) != 3:
-            raise CorpusIntegrityError(
-                f"{locale} must have three samples, not {len(samples)}."
-            )
+            raise CorpusIntegrityError(f"{locale} must have three samples, not {len(samples)}.")
         ids = [sentence.sentence_id for sentence in samples]
         if len(set(ids)) != len(ids):
             raise CorpusIntegrityError(f"{locale} has two samples with the same id.")

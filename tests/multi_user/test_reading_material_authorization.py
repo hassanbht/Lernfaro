@@ -171,7 +171,9 @@ def test_unassigned_material_is_refused_on_every_route(client, learner, method, 
         method, "/api/reading" + template.format(m="someone-elses-material"), headers=learner
     )
     assert response.status_code == 403, (method, template, response.text)
-    assert "not assigned" in response.json()["detail"] or "cannot modify" in response.json()["detail"]
+    assert (
+        "not assigned" in response.json()["detail"] or "cannot modify" in response.json()["detail"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -272,12 +274,12 @@ def test_each_user_reads_only_their_own_materials(client, auth_world) -> None:
 
     own = client.get(f"/api/reading/materials/{alice_material}", headers=alice)
     assert own.status_code == 200
-    assert [row["material_id"] for row in client.get("/api/reading/materials", headers=alice).json()] == [
-        alice_material
-    ]
-    assert [row["material_id"] for row in client.get("/api/reading/materials", headers=bob).json()] == [
-        bob_material
-    ]
+    assert [
+        row["material_id"] for row in client.get("/api/reading/materials", headers=alice).json()
+    ] == [alice_material]
+    assert [
+        row["material_id"] for row in client.get("/api/reading/materials", headers=bob).json()
+    ] == [bob_material]
     # An administrator's library is the admin workspace, not a view of users' files.
     assert client.get("/api/reading/materials", headers=auth_world.headers("root")).json() == []
 
@@ -318,7 +320,9 @@ def test_another_users_material_id_is_not_found_for_read_write_export_and_delete
 
     # The owner's data is intact after every refused attempt.
     assert client.get(f"/api/reading/materials/{material}", headers=alice).status_code == 200
-    assert client.get(f"/api/reading/materials/{material}/units/1", headers=alice).status_code == 200
+    assert (
+        client.get(f"/api/reading/materials/{material}/units/1", headers=alice).status_code == 200
+    )
 
 
 def test_another_users_media_index_is_empty_and_files_are_not_served(client, auth_world) -> None:

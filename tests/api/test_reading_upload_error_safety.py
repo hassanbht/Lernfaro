@@ -22,9 +22,9 @@ from fastapi.testclient import TestClient
 import pytest
 
 from deeptutor.api.routers import reading
-from deeptutor.utils.public_error import public_error_message, redact_paths
 from deeptutor.reading import ReadingError, ReadingStore
 from deeptutor.services.path_service import PathService
+from deeptutor.utils.public_error import public_error_message, redact_paths
 
 pymupdf = pytest.importorskip("pymupdf")
 
@@ -69,7 +69,15 @@ def _upload(client: TestClient, name: str, data: bytes):
 def _assert_no_location(text: str) -> None:
     """No absolute path of either style survived into the response."""
 
-    for fragment in ("dt-reading-", "AppData", "Temp\\", "/tmp/", "C:\\", "Users\\ana", "fileserver"):
+    for fragment in (
+        "dt-reading-",
+        "AppData",
+        "Temp\\",
+        "/tmp/",
+        "C:\\",
+        "Users\\ana",
+        "fileserver",
+    ):
         assert fragment not in text, f"{fragment!r} reached the learner: {text}"
 
 
@@ -134,9 +142,7 @@ def test_an_extractor_message_that_names_a_path_is_scrubbed_before_it_leaves(
     _assert_no_location(response.text)
 
 
-def test_an_unexplained_failure_answers_the_safe_fallback(
-    client: TestClient, monkeypatch
-) -> None:
+def test_an_unexplained_failure_answers_the_safe_fallback(client: TestClient, monkeypatch) -> None:
     """An unknown error must not be relabelled "your file is invalid"."""
 
     def explode(self, source, *, filename=None):
@@ -165,7 +171,9 @@ def test_a_refused_account_gets_a_code_and_no_path(client: TestClient, monkeypat
     _assert_no_location(response.text)
 
 
-def test_an_empty_upload_and_an_oversized_one_are_classified(client: TestClient, monkeypatch) -> None:
+def test_an_empty_upload_and_an_oversized_one_are_classified(
+    client: TestClient, monkeypatch
+) -> None:
     empty = _upload(client, "empty.pdf", b"")
     assert empty.status_code == 400
     assert empty.json()["detail"]["code"] == "empty_file"

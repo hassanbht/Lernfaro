@@ -105,6 +105,7 @@ GEMINI_EEA_PAID_SERVICE = PolicyRestriction(
     effective="2026-03-23",
 )
 
+
 def audience_facts(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     """What this deployment declares about who it serves.
 
@@ -141,6 +142,7 @@ def audience_facts(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
             )
         ),
     }
+
 
 _POLICIES: dict[str, tuple[PolicyRestriction, ...]] = {
     PROVIDER_GEMINI: (GEMINI_MINORS_RESTRICTION, GEMINI_EEA_PAID_SERVICE),
@@ -293,9 +295,7 @@ def determination_for(
     )
 
 
-def eligibility_state(
-    provider: str, environ: Mapping[str, str] | None = None
-) -> dict[str, Any]:
+def eligibility_state(provider: str, environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     """The eligibility block a readiness report carries.
 
     ``eligible`` is the only field that means "may be used". ``determined`` is

@@ -83,10 +83,7 @@ def test_one_accounts_progress_never_appears_in_anothers_hub(client, auth_world)
     # Not even the collection's title crosses over.
     assert "Alice private collection" not in bob_response.text
     # Nor can Bob read her saved position through the collection route.
-    assert (
-        client.get(f"/api/reading/workspaces/{workspace_id}", headers=bob).status_code
-        == 404
-    )
+    assert client.get(f"/api/reading/workspaces/{workspace_id}", headers=bob).status_code == 404
     # And the owner's own figure is unchanged by every refused attempt.
     assert (
         client.get("/api/reading/workspaces", headers=alice).json()["workspaces"][0][

@@ -39,11 +39,11 @@ one localized notice takes its place. The notice never quotes the material.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 import json
 import logging
 import re
-from collections.abc import Iterable, Sequence
 from typing import Any
 
 from deeptutor.services.prompt.tutor_policy import normalize_for_intent

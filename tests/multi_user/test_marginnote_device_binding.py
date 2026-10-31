@@ -53,7 +53,9 @@ def _mn4_dirs(root: Path) -> list[Path]:
 
 def _pair(client: TestClient, headers: dict) -> tuple[str, str]:
     response = client.post(
-        "/api/marginnote4/pair", json={"device_name": "Mac", "device_kind": "macos"}, headers=headers
+        "/api/marginnote4/pair",
+        json={"device_name": "Mac", "device_kind": "macos"},
+        headers=headers,
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -67,9 +69,7 @@ def _device(device_id: str, token: str) -> dict[str, str]:
 EMPTY_BATCH = {"cursor": "", "objects": [], "deleted_ids": []}
 
 
-def test_ordinary_account_cannot_be_issued_a_device_token(
-    client, world, mu_isolated_root
-) -> None:
+def test_ordinary_account_cannot_be_issued_a_device_token(client, world, mu_isolated_root) -> None:
     world.create("bob")
     refused = client.post(
         "/api/marginnote4/pair", json={"device_name": "bobs-mac"}, headers=world.headers("bob")
@@ -94,7 +94,9 @@ def test_device_token_is_not_accepted_as_a_user_credential(client, world) -> Non
             ("DELETE", f"/api/marginnote4/devices/{device_id}"),
             ("GET", "/api/sessions"),
         ):
-            response = client.request(method, path, json={} if method == "POST" else None, headers=headers)
+            response = client.request(
+                method, path, json={} if method == "POST" else None, headers=headers
+            )
             assert response.status_code in (401, 403), (method, path, response.status_code)
 
 
@@ -102,7 +104,9 @@ def test_device_token_reaches_only_the_sync_and_heartbeat_endpoints(client, worl
     device_id, token = _pair(client, world.headers("root"))
     headers = _device(device_id, token)
     assert client.post("/api/marginnote4/heartbeat", headers=headers).status_code == 200
-    assert client.post("/api/marginnote4/sync", json=EMPTY_BATCH, headers=headers).status_code == 200
+    assert (
+        client.post("/api/marginnote4/sync", json=EMPTY_BATCH, headers=headers).status_code == 200
+    )
 
 
 def test_device_sync_never_touches_a_users_own_workspace(client, world, mu_isolated_root) -> None:
@@ -115,7 +119,12 @@ def test_device_sync_never_touches_a_users_own_workspace(client, world, mu_isola
         ],
         "deleted_ids": [],
     }
-    assert client.post("/api/marginnote4/sync", json=batch, headers=_device(device_id, token)).status_code == 200
+    assert (
+        client.post(
+            "/api/marginnote4/sync", json=batch, headers=_device(device_id, token)
+        ).status_code
+        == 200
+    )
 
     # The data landed in the deployment store, never under any account scope.
     assert _mn4_dirs(mu_isolated_root / "data" / "users") == []
@@ -139,7 +148,10 @@ def test_revoked_device_token_stops_working(client, world) -> None:
     root = world.headers("root")
     device_id, token = _pair(client, root)
     assert client.delete(f"/api/marginnote4/devices/{device_id}", headers=root).status_code == 200
-    assert client.post("/api/marginnote4/heartbeat", headers=_device(device_id, token)).status_code == 403
+    assert (
+        client.post("/api/marginnote4/heartbeat", headers=_device(device_id, token)).status_code
+        == 403
+    )
 
 
 def test_device_token_stops_working_when_its_pairing_account_is_disabled(client, world) -> None:
@@ -174,6 +186,8 @@ def test_restricted_learning_account_cannot_use_the_session_routes(
         ("POST", "/api/marginnote4/pair"),
         ("DELETE", "/api/marginnote4/devices/x"),
     ):
-        response = client.request(method, path, json={} if method == "POST" else None, headers=headers)
+        response = client.request(
+            method, path, json={} if method == "POST" else None, headers=headers
+        )
         assert response.status_code == 403, (method, path, response.status_code)
     assert _mn4_dirs(mu_isolated_root / "data" / "users") == []

@@ -20,14 +20,14 @@ unable to lie:
 
 from __future__ import annotations
 
+from copy import deepcopy
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
+from pathlib import Path
 import threading
 import time
-from copy import deepcopy
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
@@ -117,9 +117,7 @@ def artifact_dir(owner_user_id: str, job_id: str) -> Path:
     return _workspace_for(owner_user_id) / ARTIFACT_DIRNAME / _safe_id(job_id)
 
 
-def artifact_path(
-    owner_user_id: str, job_id: str, *, filename: str = ARTIFACT_FILENAME
-) -> Path:
+def artifact_path(owner_user_id: str, job_id: str, *, filename: str = ARTIFACT_FILENAME) -> Path:
     """Where one job's video lives. Only a known filename is honoured.
 
     An unknown name is not an error the caller can exploit: it falls back to the
@@ -358,9 +356,7 @@ def _load(owner_user_id: str) -> dict[str, Any]:
 def _write(owner_user_id: str, doc: dict[str, Any]) -> None:
     try:
         video_dir().mkdir(parents=True, exist_ok=True)
-        atomic_write_text(
-            video_file(owner_user_id), json.dumps(doc, indent=2, ensure_ascii=False)
-        )
+        atomic_write_text(video_file(owner_user_id), json.dumps(doc, indent=2, ensure_ascii=False))
     except OSError as exc:
         raise VideoStoreError("Lesson video jobs could not be saved.") from exc
 
@@ -399,9 +395,7 @@ def _transition(job: dict[str, Any], target: str, *, moment: float) -> dict[str,
     if current == target:
         return job
     if not policy.transition_allowed(current, target):
-        raise VideoTransitionError(
-            f"A lesson video job cannot move from {current} to {target}."
-        )
+        raise VideoTransitionError(f"A lesson video job cannot move from {current} to {target}.")
     job["status"] = target
     job["updated_at"] = _iso(moment)
     if target == policy.STATUS_APPROVED:
@@ -511,9 +505,7 @@ def create(
             "blockers": _canonical_blockers(blockers or []),
             "readiness": readiness or {},
             "estimate": estimate or {},
-            "stages": [
-                {"stage": "script", "status": "complete", "at": _iso(now), "detail": ""}
-            ],
+            "stages": [{"stage": "script", "status": "complete", "at": _iso(now), "detail": ""}],
             "artifact": None,
             "attempts": 0,
             "created_at": _iso(now),
@@ -546,9 +538,7 @@ def approve(
     def mutate(doc: dict[str, Any]) -> dict[str, Any]:
         job = _require(doc, job_id)
         rejected = [
-            item
-            for item in job.get("blockers") or []
-            if item.get("code") in {"rights_rejected"}
+            item for item in job.get("blockers") or [] if item.get("code") in {"rights_rejected"}
         ]
         if rejected:
             raise VideoTransitionError(
@@ -556,9 +546,7 @@ def approve(
                 "cannot be approved. Remove or replace that source first."
             )
         if job["status"] not in (policy.STATUS_DRAFT, policy.STATUS_BLOCKED):
-            raise VideoTransitionError(
-                f"A job in state {job['status']} cannot be approved."
-            )
+            raise VideoTransitionError(f"A job in state {job['status']} cannot be approved.")
         job["review"] = {
             "status": REVIEW_APPROVED,
             "reviewer_user_id": str(reviewer_user_id),
@@ -624,7 +612,9 @@ def cancel(
     return stored
 
 
-def start_running(owner_user_id: str, job_id: str, *, moment: float | None = None) -> dict[str, Any]:
+def start_running(
+    owner_user_id: str, job_id: str, *, moment: float | None = None
+) -> dict[str, Any]:
     """Enter the generation stage. Only a reviewed, approved job may."""
 
     now = time.time() if moment is None else moment
@@ -685,11 +675,7 @@ def record_blocked(
         if estimate is not None:
             job["estimate"] = estimate
         job["stages"] = [
-            *[
-                row
-                for row in job.get("stages") or []
-                if row.get("status") != "running"
-            ],
+            *[row for row in job.get("stages") or [] if row.get("status") != "running"],
             {"stage": "blocked", "status": "blocked", "at": _iso(now), "detail": ""},
         ]
         return job
@@ -825,9 +811,7 @@ def mark_ready(
     return deepcopy(_apply(owner_user_id, mutate))
 
 
-def delete(
-    owner_user_id: str, job_id: str, *, moment: float | None = None
-) -> dict[str, Any]:
+def delete(owner_user_id: str, job_id: str, *, moment: float | None = None) -> dict[str, Any]:
     """Remove one job and its artifacts. An active job must be cancelled first."""
 
     with _LOCK:

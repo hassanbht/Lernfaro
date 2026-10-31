@@ -116,9 +116,7 @@ def test_successful_recovered_route_returns_dense_vectors(monkeypatch) -> None:
             },
         ),
     )
-    response = asyncio.run(
-        _adapter().embed(EmbeddingRequest(texts=["یک", "دو"], model="nvidia/x"))
-    )
+    response = asyncio.run(_adapter().embed(EmbeddingRequest(texts=["یک", "دو"], model="nvidia/x")))
     assert response.dimensions == 3
     assert len(response.embeddings) == 2
     assert response.usage["cost"] == 0

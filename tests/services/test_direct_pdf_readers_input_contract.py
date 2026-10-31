@@ -142,9 +142,7 @@ class TestBuildPdfDocuments:
         blocks = [{"text": f"Parser {i}", "page_idx": i} for i in range(count)] or None
         requests: list[object] = []
         real = pdf_text.get_pdf_text_backend
-        monkeypatch.setattr(
-            pdf_text, "get_pdf_text_backend", lambda: requests.append(1) or real()
-        )
+        monkeypatch.setattr(pdf_text, "get_pdf_text_backend", lambda: requests.append(1) or real())
         labels: list[object] = []
         real_label = pymupdf.Page.get_label
         monkeypatch.setattr(
@@ -169,7 +167,9 @@ class TestBuildPdfDocuments:
 
     @pytest.mark.parametrize("name", ["doc.pdf", "doc.dat", "doc.png"])
     @pytest.mark.parametrize("pages_located", [[], [0, 1], [0, 1, 2]])
-    def test_a_real_pdf_is_read_as_before_whatever_it_is_called(self, kb, name, pages_located) -> None:
+    def test_a_real_pdf_is_read_as_before_whatever_it_is_called(
+        self, kb, name, pages_located
+    ) -> None:
         path = _put(kb, name, _pdf(3))
         parsed = _parsed([{"text": f"Parser {i}", "page_idx": i} for i in pages_located] or None)
 
@@ -238,11 +238,15 @@ class TestSourceVisuals:
         with pytest.raises(ValueError, match="not a PDF document"):
             source_visuals.page_image(kb, "x.pdf", 1, expected_hash=digest)
 
-    def test_figure_discovery_names_the_problem_instead_of_listing_pages_of_a_non_pdf(self, kb) -> None:
+    def test_figure_discovery_names_the_problem_instead_of_listing_pages_of_a_non_pdf(
+        self, kb
+    ) -> None:
         for kind in ("html", "comic-zip"):
             _put(kb, "x.pdf", NON_PDF[kind][0])
 
-            result = source_visuals.retrieve_visual(kb, "kb", source_path="x.pdf", figure="Figure 1")
+            result = source_visuals.retrieve_visual(
+                kb, "kb", source_path="x.pdf", figure="Figure 1"
+            )
 
             assert result.error == "page_unavailable" and "not a PDF document" in result.content
             assert result.images == []
@@ -290,7 +294,11 @@ class TestReadingExtract:
         notes.write_text("# Title\n\nSome notes about cells.\n", encoding="utf-8")
 
         extracted = extract_material(pdf)
-        assert (extracted.extractor, extracted.render_mode, extracted.unit) == ("pymupdf", "pdf", "page")
+        assert (extracted.extractor, extracted.render_mode, extracted.unit) == (
+            "pymupdf",
+            "pdf",
+            "page",
+        )
         assert len(extracted.units) == 3
         assert extract_material(html).extractor != "pymupdf"
         assert extract_material(notes).render_mode == "text"
@@ -319,7 +327,11 @@ class TestReadingExport:
         store.save_annotation(
             manifest.material_id,
             Annotation(
-                annotation_id="", locator=1, quote="real", note="n", rects=(Rect(0.1, 0.1, 0.8, 0.15),)
+                annotation_id="",
+                locator=1,
+                quote="real",
+                note="n",
+                rects=(Rect(0.1, 0.1, 0.8, 0.15),),
             ),
         )
         return store, manifest
@@ -337,7 +349,9 @@ class TestReadingExport:
         self, tmp_path: Path, kind
     ) -> None:
         store, manifest = self._stored_with_annotation(tmp_path)
-        store.raw_path(manifest.material_id).write_bytes(NON_PDF[kind][0])  # a pre-guard legacy store
+        store.raw_path(manifest.material_id).write_bytes(
+            NON_PDF[kind][0]
+        )  # a pre-guard legacy store
 
         with pytest.raises(ReadingError, match="not a PDF document"):
             export_material(store, manifest.material_id, fmt="pdf")
@@ -354,7 +368,9 @@ class TestReadingPageRender:
         doc = fitz.open()
         page = doc.new_page()
         for index in range(10):
-            page.draw_line(pymupdf.Point(72, 100 + index * 12), pymupdf.Point(300, 100 + index * 12))
+            page.draw_line(
+                pymupdf.Point(72, 100 + index * 12), pymupdf.Point(300, 100 + index * 12)
+            )
         path = tmp_path / "drawn.pdf"
         doc.save(path)
         self._use(monkeypatch, path)
@@ -399,7 +415,9 @@ _PLAN_SCRIPT = textwrap.dedent(
 class TestMinerUTinyScanPlanner:
     """Multi-format pipeline, PDF-only preprocessing: not applicable means "upload as it is"."""
 
-    def test_a_tiny_image_under_a_pdf_name_is_passed_through_and_does_not_crash_the_process(self) -> None:
+    def test_a_tiny_image_under_a_pdf_name_is_passed_through_and_does_not_crash_the_process(
+        self,
+    ) -> None:
         # Run in a child process: on PyMuPDF 2.0 / MuPDF 1.28.5 the unguarded ``page.xref`` on this
         # input is an access violation, which would take the test run with it.
         done = subprocess.run(

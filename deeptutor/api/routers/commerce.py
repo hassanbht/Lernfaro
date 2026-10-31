@@ -57,9 +57,7 @@ webhook_router = APIRouter()
 _SLUG_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 #: Interface locales the catalog may be displayed in. An unknown value is
 #: dropped rather than echoed back, so the response stays bounded.
-DISPLAY_LOCALES: frozenset[str] = frozenset(
-    {"en", "fa-IR", "de-AT", "de", "zh", "fr", "uk", "pl"}
-)
+DISPLAY_LOCALES: frozenset[str] = frozenset({"en", "fa-IR", "de-AT", "de", "zh", "fr", "uk", "pl"})
 
 
 def _clean_locale(raw: str | None) -> str | None:

@@ -20,12 +20,12 @@ persistence, authorization or media assembly. A provider adapter implements
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import hashlib
 import json
 import re
-import unicodedata
 from typing import Protocol, runtime_checkable
+import unicodedata
 
 #: Bumped when the canonical form of a request changes. It is part of the cache
 #: key, so an old entry can never be mistaken for one produced under new rules.
@@ -146,9 +146,7 @@ class NarrationRequest:
             raise NarrationRequestError("The requested audio format is not valid.")
         for name, value in (("rate", self.rate), ("pitch", self.pitch)):
             if value and not _PROSODY.match(str(value)):
-                raise NarrationRequestError(
-                    f"Prosody {name} must look like '+10%' or '-5%'."
-                )
+                raise NarrationRequestError(f"Prosody {name} must look like '+10%' or '-5%'.")
         if self.style:
             style = str(self.style)
             if len(style) > MAX_STYLE_CHARS:

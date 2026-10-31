@@ -109,10 +109,7 @@ def test_a_gpl_banner_overrides_a_clean_configuration_line():
 
 def test_nonfree_is_detected_separately_from_gpl():
     build = _build(
-        version_output=(
-            "ffmpeg version 1\n"
-            "configuration: --enable-nonfree --enable-libfdk-aac\n"
-        ),
+        version_output=("ffmpeg version 1\nconfiguration: --enable-nonfree --enable-libfdk-aac\n"),
         license_output=LGPL_LICENSE,
     )
 
@@ -141,7 +138,9 @@ def test_a_clean_build_gets_the_vp9_opus_plan():
 
 def test_a_gpl_build_is_refused_for_encoding():
     with pytest.raises(codec_policy.CodecUnavailable) as caught:
-        codec_policy.choose_codec_plan(_build(version_output=GPL_VERSION, license_output=GPL_LICENSE))
+        codec_policy.choose_codec_plan(
+            _build(version_output=GPL_VERSION, license_output=GPL_LICENSE)
+        )
 
     assert caught.value.reason_key == "gplBuild"
 

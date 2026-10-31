@@ -97,9 +97,7 @@ def page_image(
             if not document.is_pdf:
                 # MuPDF renders HTML, SVG and images under a ``.pdf`` name just as well, which
                 # would be served as a "source page" of a document that has none.
-                raise ValueError(
-                    "The source is not a PDF document. Open the original document."
-                )
+                raise ValueError("The source is not a PDF document. Open the original document.")
             if document.needs_pass:
                 raise ValueError("PDF is encrypted; provide an unlocked source.")
             if not 1 <= page <= len(document):

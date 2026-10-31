@@ -53,9 +53,7 @@ def parse_remote(
 
     # The raw file goes to this server: local on loopback, otherwise approval.
     try:
-        require_provider(
-            "parse:docling_remote", endpoint=config.api_base_url, local_capable=True
-        )
+        require_provider("parse:docling_remote", endpoint=config.api_base_url, local_capable=True)
     except ExternalProviderDenied as exc:
         raise ParserError(str(exc)) from exc
 

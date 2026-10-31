@@ -27,11 +27,11 @@ that actually enforce those boundaries.
 
 from __future__ import annotations
 
+from enum import Enum
 import logging
 import re
-import unicodedata
-from enum import Enum
 from typing import Any
+import unicodedata
 
 from deeptutor.capabilities.protocol import PromptBlock
 from deeptutor.core.context import UnifiedContext
@@ -331,9 +331,7 @@ _FACTUAL_TAIL = re.compile(
 
 #: Persian/Arabic-Indic decimal digits -> ASCII. ``str.translate`` table, built
 #: once. Classification only: the learner's own text is never rewritten.
-_DIGIT_FOLD = str.maketrans(
-    "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"
-)
+_DIGIT_FOLD = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
 #: Arabic letter forms that Persian text uses interchangeably. Folding them
 #: keeps one cue string matching every spelling of the same word.

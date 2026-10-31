@@ -260,9 +260,7 @@ def _transition(
         # Idempotent: two tabs presenting the same advice is not an error.
         return record
     if record["status"] not in allowed:
-        raise TransitionError(
-            f"A recommendation cannot move from {record['status']} to {target}."
-        )
+        raise TransitionError(f"A recommendation cannot move from {record['status']} to {target}.")
     record["status"] = target
     stamp = _iso(moment)
     if target == "presented":
@@ -345,9 +343,7 @@ def history(learner_user_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
     return deepcopy(ordered[:bounded])
 
 
-def _apply(
-    learner_user_id: str, mutate: Callable[[dict[str, Any]], Any]
-) -> Any:
+def _apply(learner_user_id: str, mutate: Callable[[dict[str, Any]], Any]) -> Any:
     """Load, mutate and save one document under the store lock."""
 
     with _LOCK:
@@ -391,9 +387,9 @@ def respond(learner_user_id: str, recommendation_id: str, action: str) -> dict[s
                     str(record.get("type") or ""),
                 )
             )
-            doc["dismissals"] = [
-                entry for entry in doc["dismissals"] if entry["key"] != key
-            ] + [{"key": key, "at": moment}]
+            doc["dismissals"] = [entry for entry in doc["dismissals"] if entry["key"] != key] + [
+                {"key": key, "at": moment}
+            ]
         return record
 
     return deepcopy(_apply(learner_user_id, mutate))

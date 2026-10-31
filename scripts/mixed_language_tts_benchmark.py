@@ -89,29 +89,43 @@ def _print_plan(plan: dict, only: str = bench.SELECTION_ALL) -> None:
     print("Mixed-language TTS benchmark — plan (nothing was sent)")
     print()
     print(f"  selection: only {only!r}")
-    print(f"  corpus: {check_integrity()['cases']} synthetic cases, "
-          f"{plan['characters']['whole_sentence']} characters whole-sentence")
-    print(f"  requests: azure-raw {plan['requests']['azure_raw']} · "
-          f"azure-segmented {plan['requests']['azure_segmented']} · "
-          f"each Gemini model {plan['requests']['gemini_per_model']}")
-    print(f"  this selection would make {bench.planned_requests(plan, only)} "
-          f"synthesis requests in total")
+    print(
+        f"  corpus: {check_integrity()['cases']} synthetic cases, "
+        f"{plan['characters']['whole_sentence']} characters whole-sentence"
+    )
+    print(
+        f"  requests: azure-raw {plan['requests']['azure_raw']} · "
+        f"azure-segmented {plan['requests']['azure_segmented']} · "
+        f"each Gemini model {plan['requests']['gemini_per_model']}"
+    )
+    print(
+        f"  this selection would make {bench.planned_requests(plan, only)} "
+        f"synthesis requests in total"
+    )
     print()
     print(f"  Azure   (ceiling ${PILOT_CEILING_USD:.2f})")
     for item in plan["azure"]:
-        print(f"    {item['variant_id']:<18} {item['characters']:>4} chars → "
-              f"${item['estimated_usd']:.6f}")
-    print(f"    {'total':<18} ${plan['azure_total_usd']:.6f} "
-          f"({'within' if plan['azure_within_ceiling'] else 'OVER'} its ceiling)")
+        print(
+            f"    {item['variant_id']:<18} {item['characters']:>4} chars → "
+            f"${item['estimated_usd']:.6f}"
+        )
+    print(
+        f"    {'total':<18} ${plan['azure_total_usd']:.6f} "
+        f"({'within' if plan['azure_within_ceiling'] else 'OVER'} its ceiling)"
+    )
     print()
     print(f"  Google  (ceiling ${gem.EXPERIMENT_CEILING_USD:.2f})")
     for item in plan["google"]:
-        print(f"    {item['variant_id']:<26} {item['requests']} requests · "
-              f"{item['estimated_input_tokens']} input tokens · "
-              f"{item['estimated_audio_tokens']} audio tokens → "
-              f"${item['estimated_total_usd']:.6f}")
-    print(f"    {'total':<26} ${plan['google_total_usd']:.6f} "
-          f"({'within' if plan['google_within_ceiling'] else 'OVER'} its ceiling)")
+        print(
+            f"    {item['variant_id']:<26} {item['requests']} requests · "
+            f"{item['estimated_input_tokens']} input tokens · "
+            f"{item['estimated_audio_tokens']} audio tokens → "
+            f"${item['estimated_total_usd']:.6f}"
+        )
+    print(
+        f"    {'total':<26} ${plan['google_total_usd']:.6f} "
+        f"({'within' if plan['google_within_ceiling'] else 'OVER'} its ceiling)"
+    )
     print()
     print("  The two budgets are separate: neither borrows the other's headroom and")
     print("  neither is an OpenRouter credit balance.")
@@ -142,12 +156,12 @@ def _report_preserved(only: str, output_dir) -> None:
         return
     azure_in_scope = only in (bench.SELECTION_ALL, bench.SELECTION_AZURE)
     gemini_in_scope = only in (bench.SELECTION_ALL, bench.SELECTION_GEMINI)
-    print(f"    an earlier run is present: {facts['rows']} recorded cases, "
-          f"{facts['rows_ok_on_disk']} with audio on disk")
+    print(
+        f"    an earlier run is present: {facts['rows']} recorded cases, "
+        f"{facts['rows_ok_on_disk']} with audio on disk"
+    )
     for variant_id, counts in sorted(facts["by_variant"].items()):
-        in_scope = (
-            azure_in_scope if variant_id in bench.AZURE_VARIANT_IDS else gemini_in_scope
-        )
+        in_scope = azure_in_scope if variant_id in bench.AZURE_VARIANT_IDS else gemini_in_scope
         valid = int(counts["valid_on_disk"])
         if not in_scope:
             action = "out of scope this run — preserved untouched"
@@ -164,10 +178,17 @@ def _report_preserved(only: str, output_dir) -> None:
 
 def _report_blockers() -> None:
     print("Nothing was sent. Missing settings, by provider (presence only):")
-    azure = ("AZURE_SPEECH_KEY", "AZURE_SPEECH_REGION", "DEEPTUTOR_AZURE_SPEECH_PILOT",
-             "DEEPTUTOR_AZURE_SPEECH_PILOT_BUDGET_USD")
-    google = ("GEMINI_API_KEY", "DEEPTUTOR_GEMINI_TTS_PILOT",
-              "DEEPTUTOR_GEMINI_TTS_PILOT_BUDGET_USD")
+    azure = (
+        "AZURE_SPEECH_KEY",
+        "AZURE_SPEECH_REGION",
+        "DEEPTUTOR_AZURE_SPEECH_PILOT",
+        "DEEPTUTOR_AZURE_SPEECH_PILOT_BUDGET_USD",
+    )
+    google = (
+        "GEMINI_API_KEY",
+        "DEEPTUTOR_GEMINI_TTS_PILOT",
+        "DEEPTUTOR_GEMINI_TTS_PILOT_BUDGET_USD",
+    )
     for label, names in (("Azure", azure), ("Google", google)):
         print(f"  {label}:")
         for name in names:
@@ -234,20 +255,28 @@ async def _run(args: argparse.Namespace) -> int:
     totals = manifest["totals"]
     this_run = manifest.get("this_run") or {}
     directory = Path(manifest["directory"])
-    print(f"  selection: {manifest.get('selection')} · "
-          f"this run made {this_run.get('requests_made')} provider calls "
-          f"(planned {this_run.get('planned_requests')}) and generated "
-          f"{this_run.get('clips_generated')} clips")
-    print(f"  artefact now holds: {manifest['requests_made']} calls · "
-          f"{manifest['files_written']} files · "
-          f"audio: {totals['audio_seconds']}s · "
-          f"estimated spend: ${totals['cost_usd']}")
+    print(
+        f"  selection: {manifest.get('selection')} · "
+        f"this run made {this_run.get('requests_made')} provider calls "
+        f"(planned {this_run.get('planned_requests')}) and generated "
+        f"{this_run.get('clips_generated')} clips"
+    )
+    print(
+        f"  artefact now holds: {manifest['requests_made']} calls · "
+        f"{manifest['files_written']} files · "
+        f"audio: {totals['audio_seconds']}s · "
+        f"estimated spend: ${totals['cost_usd']}"
+    )
     if this_run.get("carried_forward_clips"):
-        print(f"  carried forward untouched: {this_run['carried_forward_clips']} clips "
-              f"({', '.join(this_run.get('carried_forward_variants') or [])})")
+        print(
+            f"  carried forward untouched: {this_run['carried_forward_clips']} clips "
+            f"({', '.join(this_run.get('carried_forward_variants') or [])})"
+        )
     for entry in manifest["still_open"]:
-        print(f"  not generated · {entry['variant_id']}: {entry['reason_key']} "
-              f"({entry['cases_missing']} cases)")
+        print(
+            f"  not generated · {entry['variant_id']}: {entry['reason_key']} "
+            f"({entry['cases_missing']} cases)"
+        )
     print()
     print(f"  index:    {directory / 'index.html'}")
     print(f"  manifest: {directory / 'manifest.json'}")
@@ -258,8 +287,13 @@ async def _run(args: argparse.Namespace) -> int:
     print("  term is pronounced correctly.")
     if args.json:
         print()
-        print(json.dumps({key: manifest[key] for key in ("totals", "spent_usd", "still_open")},
-                         ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                {key: manifest[key] for key in ("totals", "spent_usd", "still_open")},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
 
     # Decided on *this run's* calls, not the artifact's: a merged artifact always
     # holds the preserved half's calls, and using that total would report success for
@@ -273,27 +307,50 @@ async def _run(args: argparse.Namespace) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--plan-only", action="store_true",
-                        help="Print the recalculated plan and cost, then exit. Contacts nothing.")
-    parser.add_argument("--output-dir", type=Path, default=None,
-                        help="Where to write the audio, manifest and index (default: a temp dir).")
-    parser.add_argument("--gap-seconds", type=float, default=None,
-                        help=f"Pause inserted at each language switch in the segmented "
-                             f"variant (default {bench.assembly.AUDIO_GAP_SECONDS}).")
-    parser.add_argument("--local-rehearsal", action="store_true",
-                        help="Allow the segmented join on a non-redistributable FFmpeg build. "
-                             "Private listening artifacts only; never for distribution.")
-    parser.add_argument("--only", choices=bench.SELECTIONS, default=bench.SELECTION_ALL,
-                        help="Which provider half to run. 'gemini' makes no Azure request "
-                             "and preserves the Azure clips already present; 'azure' does "
-                             "the reverse. Default: all (refused into a non-empty "
-                             "artifact, so nothing already billed is overwritten).")
-    parser.add_argument("--list-voices", action="store_true",
-                        help="Query the provider's documented voice catalogue and exit. "
-                             "One GET: it synthesises nothing and costs nothing.")
-    parser.add_argument("--voice-language", default=gem.PERSIAN_LANGUAGE_CODE,
-                        help=f"Language filter for --list-voices "
-                             f"(default {gem.PERSIAN_LANGUAGE_CODE}).")
+    parser.add_argument(
+        "--plan-only",
+        action="store_true",
+        help="Print the recalculated plan and cost, then exit. Contacts nothing.",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="Where to write the audio, manifest and index (default: a temp dir).",
+    )
+    parser.add_argument(
+        "--gap-seconds",
+        type=float,
+        default=None,
+        help=f"Pause inserted at each language switch in the segmented "
+        f"variant (default {bench.assembly.AUDIO_GAP_SECONDS}).",
+    )
+    parser.add_argument(
+        "--local-rehearsal",
+        action="store_true",
+        help="Allow the segmented join on a non-redistributable FFmpeg build. "
+        "Private listening artifacts only; never for distribution.",
+    )
+    parser.add_argument(
+        "--only",
+        choices=bench.SELECTIONS,
+        default=bench.SELECTION_ALL,
+        help="Which provider half to run. 'gemini' makes no Azure request "
+        "and preserves the Azure clips already present; 'azure' does "
+        "the reverse. Default: all (refused into a non-empty "
+        "artifact, so nothing already billed is overwritten).",
+    )
+    parser.add_argument(
+        "--list-voices",
+        action="store_true",
+        help="Query the provider's documented voice catalogue and exit. "
+        "One GET: it synthesises nothing and costs nothing.",
+    )
+    parser.add_argument(
+        "--voice-language",
+        default=gem.PERSIAN_LANGUAGE_CODE,
+        help=f"Language filter for --list-voices (default {gem.PERSIAN_LANGUAGE_CODE}).",
+    )
     parser.add_argument("--json", action="store_true", help="Also print totals as JSON.")
     args = parser.parse_args()
     if args.list_voices:

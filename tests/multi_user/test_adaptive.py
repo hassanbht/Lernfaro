@@ -26,7 +26,6 @@ from deeptutor.learning.models import (
     ReviewTask,
 )
 
-
 # --------------------------------------------------------------------------
 # Rule layer
 # --------------------------------------------------------------------------
@@ -50,9 +49,7 @@ def _progress(
             type=KnowledgeType.PROCEDURE,
             module_id="m1",
         )
-        progress.modules = [
-            LearningModule(id="m1", name=name, order=1, knowledge_points=[kp])
-        ]
+        progress.modules = [LearningModule(id="m1", name=name, order=1, knowledge_points=[kp])]
         progress.mastery_levels["kp1"] = mastery
         progress.quiz_attempts = [
             QuizAttempt(
@@ -137,9 +134,7 @@ def test_due_review_outranks_other_work():
 
 def test_guardian_focus_changes_which_path_is_first_not_the_evidence():
     plain = adaptive.path_evidence(_progress(path_id="a", updated_at=10_000.0))
-    focused = adaptive.path_evidence(
-        _progress(path_id="b", updated_at=1.0), guardian_focus=True
-    )
+    focused = adaptive.path_evidence(_progress(path_id="b", updated_at=1.0), guardian_focus=True)
 
     decision = adaptive.decide([plain, focused])
     chosen = decision["candidate"]
@@ -312,13 +307,9 @@ def _client(mu_isolated_root, monkeypatch) -> tuple[TestClient, dict]:
     learner = save_user("learner", hash_password("learner-password"), preset="learner")
     second = save_user("learner2", hash_password("learner2-password"), preset="learner")
     tokens = {
-        "guardian-token": TokenPayload(
-            username="guardian", role="user", user_id=guardian["id"]
-        ),
+        "guardian-token": TokenPayload(username="guardian", role="user", user_id=guardian["id"]),
         "learner-token": TokenPayload(username="learner", role="user", user_id=learner["id"]),
-        "second-token": TokenPayload(
-            username="learner2", role="user", user_id=second["id"]
-        ),
+        "second-token": TokenPayload(username="learner2", role="user", user_id=second["id"]),
     }
     monkeypatch.setattr(auth_router, "AUTH_ENABLED", True)
     monkeypatch.setattr(auth_router, "decode_token", lambda token: tokens.get(token))
@@ -382,9 +373,9 @@ def test_one_stable_recommendation_per_learner_with_no_cross_account_access(
 def test_accept_then_dismiss_and_invalid_transitions(mu_isolated_root, monkeypatch):
     client, users = _client(mu_isolated_root, monkeypatch)
     _seed_path(users["learner"]["id"], _progress(attempts=3))
-    recommendation = client.get(
-        "/api/adaptive/next", headers=_auth("learner-token")
-    ).json()["recommendation"]
+    recommendation = client.get("/api/adaptive/next", headers=_auth("learner-token")).json()[
+        "recommendation"
+    ]
 
     accepted = client.post(
         f"/api/adaptive/recommendations/{recommendation['id']}/accept",
@@ -431,9 +422,9 @@ def test_accept_then_dismiss_and_invalid_transitions(mu_isolated_root, monkeypat
     assert suppressed["reason_key"] == "dismissedRecently"
     assert suppressed["suppressed"] == 1
 
-    history = client.get(
-        "/api/adaptive/recommendations", headers=_auth("learner-token")
-    ).json()["recommendations"]
+    history = client.get("/api/adaptive/recommendations", headers=_auth("learner-token")).json()[
+        "recommendations"
+    ]
     assert history[0]["status"] == "dismissed"
 
 
@@ -448,9 +439,9 @@ def test_accepting_advice_still_loads_the_next_visit(mu_isolated_root, monkeypat
 
     client, users = _client(mu_isolated_root, monkeypatch)
     _seed_path(users["learner"]["id"], _progress(attempts=3))
-    recommendation = client.get(
-        "/api/adaptive/next", headers=_auth("learner-token")
-    ).json()["recommendation"]
+    recommendation = client.get("/api/adaptive/next", headers=_auth("learner-token")).json()[
+        "recommendation"
+    ]
 
     accepted = client.post(
         f"/api/adaptive/recommendations/{recommendation['id']}/accept",
@@ -475,16 +466,14 @@ def test_accepting_advice_still_loads_the_next_visit(mu_isolated_root, monkeypat
     assert dismissed.json()["recommendation"]["status"] == "dismissed"
 
 
-def test_completion_requires_evidence_and_records_the_outcome(
-    mu_isolated_root, monkeypatch
-):
+def test_completion_requires_evidence_and_records_the_outcome(mu_isolated_root, monkeypatch):
     client, users = _client(mu_isolated_root, monkeypatch)
     learner_id = users["learner"]["id"]
     _seed_path(learner_id, _progress(mastery=0.4, attempts=3))
 
-    recommendation = client.get(
-        "/api/adaptive/next", headers=_auth("learner-token")
-    ).json()["recommendation"]
+    recommendation = client.get("/api/adaptive/next", headers=_auth("learner-token")).json()[
+        "recommendation"
+    ]
     assert recommendation["evidence"]["mastery"] == 0.4
 
     # Opening the page again proves nothing: the advice stays open.
@@ -499,9 +488,9 @@ def test_completion_requires_evidence_and_records_the_outcome(
     assert after["state"] == "complete"
     assert after["recommendation"] is None
 
-    history = client.get(
-        "/api/adaptive/recommendations", headers=_auth("learner-token")
-    ).json()["recommendations"]
+    history = client.get("/api/adaptive/recommendations", headers=_auth("learner-token")).json()[
+        "recommendations"
+    ]
     closed = next(item for item in history if item["id"] == recommendation["id"])
     assert closed["status"] == "completed"
     assert closed["closed_at"]
@@ -577,15 +566,11 @@ def test_guardian_focus_applies_only_while_the_relationship_is_active(
     with user_context(_identity(learner_id, "learner")):
         assert adaptive.guardian_focus_path_ids(learner_id, ["p1", "p2"]) == set()
 
-    inbox_after = client.get(
-        "/api/multi-user/me/feedback", headers=_auth("learner-token")
-    ).json()
+    inbox_after = client.get("/api/multi-user/me/feedback", headers=_auth("learner-token")).json()
     assert len(inbox_after["feedback"]) == 1
 
 
-def test_a_guardian_focus_pointing_at_a_foreign_path_is_ignored(
-    mu_isolated_root, monkeypatch
-):
+def test_a_guardian_focus_pointing_at_a_foreign_path_is_ignored(mu_isolated_root, monkeypatch):
     from deeptutor.multi_user.guardians import authorize_guardian
     from deeptutor.multi_user.paths import user_context
 
@@ -593,9 +578,7 @@ def test_a_guardian_focus_pointing_at_a_foreign_path_is_ignored(
     learner_id = users["learner"]["id"]
     _seed_path(learner_id, _progress(path_id="p1", name="Algebra"))
 
-    relationship = authorize_guardian(
-        users["guardian"]["id"], learner_id, ["view_reports"]
-    )
+    relationship = authorize_guardian(users["guardian"]["id"], learner_id, ["view_reports"])
     assert relationship["status"] == "active"
 
     sent = client.post(
@@ -614,9 +597,7 @@ def test_a_guardian_focus_pointing_at_a_foreign_path_is_ignored(
     assert "guardian_focus" not in body["recommendation"]["sources"]
 
 
-def test_responding_to_advice_never_touches_the_learning_store(
-    mu_isolated_root, monkeypatch
-):
+def test_responding_to_advice_never_touches_the_learning_store(mu_isolated_root, monkeypatch):
     """Accepting or dismissing advice is not a learning event.
 
     The recommendation service reads the mastery store; it must never write to
@@ -643,9 +624,9 @@ def test_responding_to_advice_never_touches_the_learning_store(
         )
 
     before = snapshot()
-    recommendation = client.get(
-        "/api/adaptive/next", headers=_auth("learner-token")
-    ).json()["recommendation"]
+    recommendation = client.get("/api/adaptive/next", headers=_auth("learner-token")).json()[
+        "recommendation"
+    ]
     assert (
         client.post(
             f"/api/adaptive/recommendations/{recommendation['id']}/accept",
@@ -670,9 +651,7 @@ def test_a_corrupt_store_fails_closed(mu_isolated_root, monkeypatch):
     client, users = _client(mu_isolated_root, monkeypatch)
     _seed_path(users["learner"]["id"], _progress())
     adaptive_store.adaptive_dir().mkdir(parents=True, exist_ok=True)
-    adaptive_store.adaptive_file(users["learner"]["id"]).write_text(
-        "{not json", encoding="utf-8"
-    )
+    adaptive_store.adaptive_file(users["learner"]["id"]).write_text("{not json", encoding="utf-8")
 
     response = client.get("/api/adaptive/next", headers=_auth("learner-token"))
     assert response.status_code == 503

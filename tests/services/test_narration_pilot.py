@@ -18,8 +18,8 @@ import io
 import json
 import pathlib
 import struct
-import wave
 from types import SimpleNamespace
+import wave
 
 import pytest
 
@@ -217,7 +217,9 @@ def test_a_failed_sentence_is_recorded_and_leaves_no_file(tmp_path):
     # The other voice still produced this sentence, so the comparison page must
     # show a real failure for one column rather than an empty success for both.
     assert manifest["totals"]["ok"] == 39
-    missing = tmp_path / "pilot" / "audio" / az.FA_IR_VOICES[0] / f"{corpus.SENTENCES[6].sentence_id}.mp3"
+    missing = (
+        tmp_path / "pilot" / "audio" / az.FA_IR_VOICES[0] / f"{corpus.SENTENCES[6].sentence_id}.mp3"
+    )
     assert not missing.exists()
 
     page = (tmp_path / "pilot" / "index.html").read_text(encoding="utf-8")

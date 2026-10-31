@@ -25,6 +25,7 @@ from dataclasses import dataclass
 import logging
 from typing import Literal
 
+from deeptutor.reading.extract import verify_pdf_original
 from deeptutor.reading.models import (
     ANNOTATION_COLORS,
     DEFAULT_ANNOTATION_COLOR,
@@ -32,7 +33,6 @@ from deeptutor.reading.models import (
     MaterialManifest,
     ReadingError,
 )
-from deeptutor.reading.extract import verify_pdf_original
 from deeptutor.reading.store import ReadingStore
 
 logger = logging.getLogger(__name__)

@@ -83,7 +83,9 @@ class StubNarrationProvider:
             handle.setframerate(SAMPLE_RATE)
             payload = bytearray()
             for index in range(frames):
-                envelope = min(1.0, index / (SAMPLE_RATE * 0.05), (frames - index) / (SAMPLE_RATE * 0.05))
+                envelope = min(
+                    1.0, index / (SAMPLE_RATE * 0.05), (frames - index) / (SAMPLE_RATE * 0.05)
+                )
                 sample = int(
                     self.amplitude
                     * max(0.0, envelope)

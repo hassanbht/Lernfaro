@@ -29,11 +29,10 @@ Everything is a pure function of the spec: same spec, same bytes.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import io
 import math
-from dataclasses import dataclass, field
-import random
 from typing import Any, Iterable, Mapping
 
 #: Scene templates this renderer supports. The plan's ``visual_direction`` is
@@ -140,9 +139,7 @@ def _sanitize_label(value: object) -> str:
     """
 
     text = "".join(
-        character
-        for character in str(value or "")
-        if character.isprintable() or character == " "
+        character for character in str(value or "") if character.isprintable() or character == " "
     )
     text = " ".join(text.split())
     for token in ("<", ">", "{", "}", "\\", "`"):
@@ -323,9 +320,7 @@ def _draw_comparison(draw, spec: VisualSpec, palette: Mapping[str, str], font) -
         outline=palette["line"],
         width=4,
     )
-    draw.line(
-        [(width // 2, top + 20), (width // 2, bottom - 20)], fill=palette["line"], width=4
-    )
+    draw.line([(width // 2, top + 20), (width // 2, bottom - 20)], fill=palette["line"], width=4)
 
 
 def _draw_relationship(draw, spec: VisualSpec, palette: Mapping[str, str], font) -> None:
@@ -414,15 +409,15 @@ def render_scene(spec: VisualSpec) -> tuple[bytes, dict[str, Any]]:
     font = ImageFont.load_default(size=max(16, spec.height // 28))
 
     # A quiet frame so every diagram reads as one family.
-    draw.rectangle(
-        [16, 16, spec.width - 16, spec.height - 16], outline=palette["line"], width=3
-    )
+    draw.rectangle([16, 16, spec.width - 16, spec.height - 16], outline=palette["line"], width=3)
     _DRAWERS[spec.template](draw, spec, palette, font)
 
     labels_rendered = False
     title = _sanitize_label(spec.title)
     if _label_drawable(title):
-        draw.text((int(spec.width * 0.08), int(spec.height * 0.07)), title, fill=palette["ink"], font=font)
+        draw.text(
+            (int(spec.width * 0.08), int(spec.height * 0.07)), title, fill=palette["ink"], font=font
+        )
         labels_rendered = True
 
     buffer = io.BytesIO()
@@ -472,10 +467,10 @@ class LocalSceneIllustrator:
     provider_name = "local-abstract"
     provider_kind = "local"
 
-    def __init__(self, scenes: Iterable[Mapping[str, Any]] = (), *, width: int = 1280, height: int = 720):
-        self._directions: list[str] = [
-            str(scene.get("visual_direction") or "") for scene in scenes
-        ]
+    def __init__(
+        self, scenes: Iterable[Mapping[str, Any]] = (), *, width: int = 1280, height: int = 720
+    ):
+        self._directions: list[str] = [str(scene.get("visual_direction") or "") for scene in scenes]
         self._ids: list[str] = [str(scene.get("scene_id") or "") for scene in scenes]
         self._width = width
         self._height = height
@@ -489,7 +484,11 @@ class LocalSceneIllustrator:
     async def __call__(self, prompt: str) -> tuple[bytes, str]:
         index = self._index
         self._index += 1
-        scene_id = self._ids[index] if index < len(self._ids) and self._ids[index] else f"scene-{index + 1:02d}"
+        scene_id = (
+            self._ids[index]
+            if index < len(self._ids) and self._ids[index]
+            else f"scene-{index + 1:02d}"
+        )
         direction = self._directions[index] if index < len(self._directions) else ""
         spec = spec_from_scene(
             scene_id=scene_id,

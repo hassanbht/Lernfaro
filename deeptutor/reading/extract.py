@@ -36,7 +36,6 @@ from pathlib import Path
 import re
 
 from deeptutor.reading.models import OutlineEntry, ReadingError, RenderMode, UnitKind, UnitReference
-from deeptutor.utils.public_error import redact_paths
 from deeptutor.utils.document_images import (
     EmbeddedImage,
     build_marker,
@@ -46,6 +45,7 @@ from deeptutor.utils.document_images import (
     find_markers,
     reading_image_budget,
 )
+from deeptutor.utils.public_error import redact_paths
 
 logger = logging.getLogger(__name__)
 

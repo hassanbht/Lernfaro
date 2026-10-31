@@ -181,8 +181,7 @@ def test_unauthenticated_stream_is_401(auth_world):
     alice = _as(auth_world, "alice")
     task_id = _new_task(alice)
     assert (
-        TestClient(_kb_app()).get(f"/api/knowledge-bases/tasks/{task_id}/stream").status_code
-        == 401
+        TestClient(_kb_app()).get(f"/api/knowledge-bases/tasks/{task_id}/stream").status_code == 401
     )
 
 
@@ -423,9 +422,7 @@ def test_revalidated_task_owner_returns_the_current_role_for_a_demoted_account(a
 
 
 @pytest.mark.parametrize("how", ["deleted", "disabled"])
-def test_upload_task_for_an_unavailable_owner_never_touches_the_files(
-    auth_world, tmp_path, how
-):
+def test_upload_task_for_an_unavailable_owner_never_touches_the_files(auth_world, tmp_path, how):
     owner = _captured_owner(auth_world, "alice")
     task_id = TaskIDManager.get_instance().generate_task_id("kb_upload", "k", owner_id=owner.id)
     staged = tmp_path / "upload.txt"

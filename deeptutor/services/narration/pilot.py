@@ -19,7 +19,7 @@ can prove a file is audio, never that a language sounds right.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import html
 import json
 import logging
@@ -29,7 +29,8 @@ import time
 from typing import Any, Callable, Iterable, Sequence
 from urllib.parse import urlparse
 
-from deeptutor.services.narration import corpus, voices as voice_map
+from deeptutor.services.narration import corpus
+from deeptutor.services.narration import voices as voice_map
 from deeptutor.services.narration.azure_speech import LESSON_LOCALE
 from deeptutor.services.narration.contract import (
     NarrationError,
@@ -88,9 +89,7 @@ class PilotGroup:
         }
 
 
-def pilot_groups(
-    voices: Sequence[str], *, locale_samples: bool = False
-) -> tuple[PilotGroup, ...]:
+def pilot_groups(voices: Sequence[str], *, locale_samples: bool = False) -> tuple[PilotGroup, ...]:
     """The plan: which sentences each voice speaks, in which language.
 
     ``locale_samples`` adds the short per-locale samples for every locale that
@@ -200,7 +199,9 @@ def _endpoint_provenance(provider: Any) -> dict[str, str]:
     if not url:
         return {"endpoint_host": "", "provenance": "unknown"}
     host = (urlparse(url).hostname or "").lower()
-    azure = host.endswith(".tts.speech.microsoft.com") or host.endswith(".api.cognitive.microsoft.com")
+    azure = host.endswith(".tts.speech.microsoft.com") or host.endswith(
+        ".api.cognitive.microsoft.com"
+    )
     return {
         "endpoint_host": host,
         "provenance": "azure_speech" if azure else "non_azure_endpoint",

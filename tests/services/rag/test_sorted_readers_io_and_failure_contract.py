@@ -44,8 +44,8 @@ from deeptutor.utils.pdf_text import (  # noqa: E402
     PdfPageSelectionError,
     PdfTextExtractionError,
     PdfTextOrder,
-    Pypdfium2TextBackend,
     PyMuPDFTextBackend,
+    Pypdfium2TextBackend,
 )
 from tests.services.rag.test_sorted_readers_shared_boundary import (  # noqa: E402
     PAGES,
@@ -62,7 +62,9 @@ from tests.services.rag.test_sorted_readers_shared_boundary import (  # noqa: E4
 def _other_pdf_bytes() -> bytes:
     document = fitz.open()
     for n in range(4):
-        document.new_page().insert_text((72, 100), f"Second document page {n + 1} osmosis", fontsize=12)
+        document.new_page().insert_text(
+            (72, 100), f"Second document page {n + 1} osmosis", fontsize=12
+        )
     buffer = io.BytesIO()
     document.save(buffer)
     document.close()
@@ -288,7 +290,11 @@ class TestMultipleCandidatesOfOneFileAreReadOnce:
 
         lessons._enrich_pages([workspace.candidate("doc.pdf", 4)])
 
-        assert (len(io_counts.digests), len(io_counts.byte_loads), io_counts.stream_opens) == (1, 1, 1)
+        assert (len(io_counts.digests), len(io_counts.byte_loads), io_counts.stream_opens) == (
+            1,
+            1,
+            1,
+        )
 
 
 class TestSeveralFilesGetOneRequestEach:
@@ -434,7 +440,10 @@ class TestEnrichPagesFailureOnARequestedPage:
         self, workspace, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         seen = _failing_get_text(monkeypatch, 4)
-        candidates = [workspace.candidate("doc.pdf", 1, "p"), workspace.candidate("doc.pdf", 4, "q")]
+        candidates = [
+            workspace.candidate("doc.pdf", 1, "p"),
+            workspace.candidate("doc.pdf", 4, "q"),
+        ]
 
         with pytest.raises(lessons.LessonUnavailable, match="could not be read"):
             lessons._enrich_pages(candidates)
@@ -454,7 +463,10 @@ class TestEnrichPagesFailureOnARequestedPage:
             return real(self, data, filename=filename, pages=pages, order=order)
 
         monkeypatch.setattr(PyMuPDFTextBackend, "extract_text", failing_for_other)
-        candidates = [workspace.candidate("doc.pdf", 0, "kept"), workspace.candidate("other.pdf", 0, "z")]
+        candidates = [
+            workspace.candidate("doc.pdf", 0, "kept"),
+            workspace.candidate("other.pdf", 0, "z"),
+        ]
 
         with pytest.raises(lessons.LessonUnavailable, match="could not be read"):
             lessons._enrich_pages(candidates)
@@ -465,7 +477,10 @@ class TestEnrichPagesFailureOnARequestedPage:
     def test_a_page_beyond_the_document_fails_the_whole_file_request(
         self, workspace, beyond: int
     ) -> None:
-        candidates = [workspace.candidate("doc.pdf", 0, "ok"), workspace.candidate("doc.pdf", beyond)]
+        candidates = [
+            workspace.candidate("doc.pdf", 0, "ok"),
+            workspace.candidate("doc.pdf", beyond),
+        ]
         before = copy.deepcopy(candidates)
 
         with pytest.raises(lessons.LessonUnavailable) as info:
@@ -488,7 +503,9 @@ class TestEnrichPagesFailureOnARequestedPage:
 
         candidate = workspace.candidate("doc.pdf", 0)
         workspace.files["doc.pdf"].unlink()
-        monkeypatch.setattr(source_pages, "source_digest", lambda path: candidate["ref"]["source_digest"])
+        monkeypatch.setattr(
+            source_pages, "source_digest", lambda path: candidate["ref"]["source_digest"]
+        )
         with pytest.raises(lessons.LessonUnavailable, match="could not be read") as gone:
             lessons._enrich_pages([candidate])
         assert isinstance(gone.value.__cause__, OSError)
@@ -518,7 +535,9 @@ class TestEnrichPagesFailureOnARequestedPage:
         with pytest.raises(lessons.LessonUnavailable, match="has changed"):
             lessons._enrich_pages(candidates)
 
-        assert io_counts.byte_loads == [] and io_counts.stream_opens == 0 and io_counts.requests == []
+        assert (
+            io_counts.byte_loads == [] and io_counts.stream_opens == 0 and io_counts.requests == []
+        )
 
 
 class TestBuildPdfDocumentsFailureOnRequestedAndExcludedPages:
@@ -616,7 +635,10 @@ class TestBuildPdfDocumentsFailureOnRequestedAndExcludedPages:
             source_pages.native_page_texts(workspace.files["doc.pdf"], [1, 2, 3])
         assert info.value.reason == "internal"
 
-        candidates = [workspace.candidate("doc.pdf", 0, "k"), workspace.candidate("doc.pdf", 1, "m")]
+        candidates = [
+            workspace.candidate("doc.pdf", 0, "k"),
+            workspace.candidate("doc.pdf", 1, "m"),
+        ]
         with pytest.raises(lessons.LessonUnavailable):
             lessons._enrich_pages(candidates)
         assert [c["text"] for c in candidates] == ["k", "m"]
@@ -636,10 +658,13 @@ class TestZeroPageDocuments:
         with pymupdf.open(zero.files["zero.pdf"]) as pdf:
             assert pdf.page_count == 0 and not pdf.needs_pass
 
-    @pytest.mark.parametrize("markdown, engine, expected", [
-        ("", "native_pdf", []),
-        ("Whole-document markdown", "markitdown", ["unlocated"]),
-    ])
+    @pytest.mark.parametrize(
+        "markdown, engine, expected",
+        [
+            ("", "native_pdf", []),
+            ("Whole-document markdown", "markitdown", ["unlocated"]),
+        ],
+    )
     def test_indexing_never_reaches_the_boundary_and_matches_the_legacy_reader(
         self, zero, monkeypatch: pytest.MonkeyPatch, markdown, engine, expected
     ) -> None:
@@ -818,7 +843,9 @@ class TestNativePageTextsRefusesNonPdfBytes:
             source_pages.native_page_texts(workspace.files["doc.pdf"], [1, 1])
 
         assert info.value.reason == "unreadable"
-        assert io_counts.byte_loads == ["doc.pdf"] and io_counts.requests == [((1,), PdfTextOrder.LAYOUT_SORTED)]
+        assert io_counts.byte_loads == ["doc.pdf"] and io_counts.requests == [
+            ((1,), PdfTextOrder.LAYOUT_SORTED)
+        ]
 
     def test_the_direct_call_sites_outside_the_boundary_still_open_it(self, workspace) -> None:
         # Remaining risk, documented: ``pymupdf.open(path)`` (indexing's password check, labels,

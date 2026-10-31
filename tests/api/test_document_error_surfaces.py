@@ -111,7 +111,9 @@ def test_the_knowledge_router_detail_never_names_a_location() -> None:
         OSError(f"cannot access '{WINDOWS_TEMP}'"),
         OSError(f"network path not found: {UNC_TEMP}"),
         OSError(f"could not open {FILE_URL}"),
-        OSError("Traceback (most recent call last):\n  File \"/srv/app/x.py\", line 3\n" + WINDOWS_TEMP),
+        OSError(
+            'Traceback (most recent call last):\n  File "/srv/app/x.py", line 3\n' + WINDOWS_TEMP
+        ),
     ]
     for error in cases:
         detail = knowledge_router._safe_detail(error)

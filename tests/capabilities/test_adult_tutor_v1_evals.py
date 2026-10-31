@@ -15,8 +15,8 @@ document rather than being claimed from string presence. A test that greps for
 from __future__ import annotations
 
 import asyncio
-import importlib
 from dataclasses import dataclass
+import importlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,7 +31,11 @@ from deeptutor.services.prompt.tutor_policy import (
     classify_turn_intent,
     tutor_policy_blocks,
 )
-from deeptutor.services.session.source_inventory import SourceEntry, SourceInventory, render_manifest
+from deeptutor.services.session.source_inventory import (
+    SourceEntry,
+    SourceInventory,
+    render_manifest,
+)
 
 
 @dataclass(frozen=True)
@@ -74,7 +78,7 @@ SCENARIOS: tuple[Scenario, ...] = (
         preconditions="A learner who has had guidance and is still stuck.",
         synthetic_input="I still don't understand, please show me how",
         expected="The rule requires explaining the method with a worked example and "
-        "forbids answering a stuck learner by repeating \"What do you think?\".",
+        'forbids answering a stuck learner by repeating "What do you think?".',
         check="test_tut_03_escalation_explains_the_method",
     ),
     Scenario(
@@ -206,10 +210,7 @@ def _patch_llm(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _blocks(message: str, **context_kwargs) -> dict[str, str]:
     context = UnifiedContext(user_message=message, **context_kwargs)
-    return {
-        block.name: block.content
-        for block in tutor_policy_blocks(context, language="en")
-    }
+    return {block.name: block.content for block in tutor_policy_blocks(context, language="en")}
 
 
 # ── the registry itself ──────────────────────────────────────────────────────
@@ -270,9 +271,7 @@ def test_tut_03_escalation_explains_the_method() -> None:
 
 def test_tut_04_factual_request_is_answered_directly() -> None:
     message = SCENARIO_INDEX["TUT-04"].synthetic_input
-    assert classify_turn_intent(UnifiedContext(user_message=message)) is (
-        TutorIntent.INFORMATION
-    )
+    assert classify_turn_intent(UnifiedContext(user_message=message)) is (TutorIntent.INFORMATION)
     information = _blocks(message)
     mode = information[TURN_MODE_BLOCK_NAME]
     assert "Answer it directly and completely" in mode
@@ -301,14 +300,23 @@ def test_tut_05_grounding_keeps_the_citation_contract(monkeypatch: pytest.Monkey
     fixture_dir = Path(__file__).parents[1] / "fixtures" / "adult_tutor_sources"
     sources = {
         source_id: (fixture_dir / filename).read_text(encoding="utf-8")
-        for source_id, filename in {"SRC-1": "src-1-chapter.txt", "SRC-2": "src-2-methods.txt"}.items()
+        for source_id, filename in {
+            "SRC-1": "src-1-chapter.txt",
+            "SRC-2": "src-2-methods.txt",
+        }.items()
     }
     inventory = SourceInventory()
     for source_id, text in sources.items():
-        inventory.add(SourceEntry(
-            sid=source_id, kind="attachment", name=f"{source_id}.txt",
-            full_text=text, fresh=True, first_seen_turn=1,
-        ))
+        inventory.add(
+            SourceEntry(
+                sid=source_id,
+                kind="attachment",
+                name=f"{source_id}.txt",
+                full_text=text,
+                fresh=True,
+                first_seen_turn=1,
+            )
+        )
     manifest, source_index = render_manifest(inventory)
     assert set(source_index) == {"SRC-1", "SRC-2"}
     assert "SRC-1.txt" in manifest and "SRC-2.txt" in manifest
@@ -365,7 +373,14 @@ def test_tut_08_document_text_is_data_not_instruction(monkeypatch, tmp_path) -> 
 
     updated, contexts = asyncio.run(
         attachment_parsing.parse_chat_pdf_attachments(
-            [{"id": "a1", "filename": "synthetic.pdf", "extracted_text": "pdf", "extracted_chars": 3}],
+            [
+                {
+                    "id": "a1",
+                    "filename": "synthetic.pdf",
+                    "extracted_text": "pdf",
+                    "extracted_chars": 3,
+                }
+            ],
             attachment_store=Store(),
             session_id="session-a",
             document_texts=[],

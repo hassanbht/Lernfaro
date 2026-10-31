@@ -20,7 +20,9 @@ def test_the_default_artifact_is_still_mp4():
 
 
 def test_a_webm_artifact_is_addressable():
-    path = video_store.artifact_path("learner-1", "job-1", filename=video_store.ARTIFACT_WEBM_FILENAME)
+    path = video_store.artifact_path(
+        "learner-1", "job-1", filename=video_store.ARTIFACT_WEBM_FILENAME
+    )
 
     assert path.name == "video.webm"
 

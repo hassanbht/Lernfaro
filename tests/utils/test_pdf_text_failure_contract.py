@@ -28,8 +28,8 @@ from deeptutor.utils.pdf_text import (
     PdfTextExtractionError,
     PdfTextOrder,
     PdfTextOrderError,
-    Pypdfium2TextBackend,
     PyMuPDFTextBackend,
+    Pypdfium2TextBackend,
 )
 
 fitz = pytest.importorskip("fitz")
@@ -324,9 +324,7 @@ class TestAnErrorAfterAnEarlierPageWasRead:
         monkeypatch.setattr(fitz.Page, "get_text", failing_second)
 
         with pytest.raises(PdfTextExtractionError):
-            PyMuPDFTextBackend().extract_text(
-                data, pages=[3, 1], order=PdfTextOrder.LAYOUT_SORTED
-            )
+            PyMuPDFTextBackend().extract_text(data, pages=[3, 1], order=PdfTextOrder.LAYOUT_SORTED)
 
         assert len(opened) == 1 and opened[0].is_closed
 

@@ -81,9 +81,7 @@ PLAN = {
             "sources": [{"source_sid": "src-fractions", "quote": "synthetic source paragraph"}],
         },
     ],
-    "source_summary": [
-        {"name": "synthetic fractions note", "rights": "verified", "used": True}
-    ],
+    "source_summary": [{"name": "synthetic fractions note", "rights": "verified", "used": True}],
 }
 
 
@@ -236,7 +234,13 @@ def main() -> int:
         (output_dir / "rehearsal-report.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        print(json.dumps({k: report[k] for k in ("verdict", "reason_key", "detail", "file")}, ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                {k: report[k] for k in ("verdict", "reason_key", "detail", "file")},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
         if report.get("ffprobe"):
             print(json.dumps(report["ffprobe"], ensure_ascii=False, indent=2))
         print(f"report: {output_dir / 'rehearsal-report.json'}")

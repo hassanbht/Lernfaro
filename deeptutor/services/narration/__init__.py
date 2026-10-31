@@ -161,12 +161,8 @@ def narrator_for_route(
     report and the runner agree about one configuration rather than two.
     """
 
-    resolved = provider or provider_for_route(
-        route, job_max_usd=budget_usd, environ=environ
-    )
-    service = service_for(
-        resolved, user_id=user_id, budget_usd=budget_usd, use_cache=use_cache
-    )
+    resolved = provider or provider_for_route(route, job_max_usd=budget_usd, environ=environ)
+    service = service_for(resolved, user_id=user_id, budget_usd=budget_usd, use_cache=use_cache)
     # Azure's request token and Gemini's MIME type are different identifiers for
     # different containers; each must be asked for in its own vocabulary.
     output_format = (
@@ -199,9 +195,7 @@ def narrator_for_pilot(
     """Build the per-lesson narrator for the Azure pilot."""
 
     resolved = provider or provider_from_env()
-    service = service_for(
-        resolved, user_id=user_id, budget_usd=budget_usd, use_cache=use_cache
-    )
+    service = service_for(resolved, user_id=user_id, budget_usd=budget_usd, use_cache=use_cache)
     return service.narrator(
         NarratorBinding(locale=locale, voice=voice, output_format="audio-24khz-48kbitrate-mono-mp3")
     )

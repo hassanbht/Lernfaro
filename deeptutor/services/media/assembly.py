@@ -36,7 +36,6 @@ from typing import Any, Sequence
 
 from deeptutor.services.media.codec_policy import (
     CodecPlan,
-    CodecPolicyError,
     CodecUnavailable,
     choose_codec_plan,
 )
@@ -591,8 +590,7 @@ def choose_audio_plan(build: FFmpegBuild) -> AudioPlan:
         if build.has_encoder(plan.encoder):
             return plan
     raise MediaAssemblyError(
-        "This FFmpeg build has neither libopus, libvorbis nor pcm_s16le, so no audio "
-        "was joined."
+        "This FFmpeg build has neither libopus, libvorbis nor pcm_s16le, so no audio was joined."
     )
 
 
@@ -835,9 +833,9 @@ async def join_audio_segments(
     plan = choose_audio_plan(build)
     expected_total = 0.0
     if all(clip.seconds for clip in clips):
-        expected_total = sum(float(clip.seconds or 0.0) for clip in clips) + float(
-            gap_seconds
-        ) * (len(clips) - 1)
+        expected_total = sum(float(clip.seconds or 0.0) for clip in clips) + float(gap_seconds) * (
+            len(clips) - 1
+        )
         if expected_total > MAX_JOINED_SECONDS:
             raise MediaAssemblyError(
                 "The joined narration would be longer than "

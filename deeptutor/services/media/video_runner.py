@@ -113,7 +113,9 @@ def _grounded_segment(plan: Mapping[str, Any]) -> Mapping[str, Any]:
     )
 
 
-def build_clip_request(plan: Mapping[str, Any], *, max_cost_usd: float = MAX_CLIP_COST_USD) -> ClipRequest:
+def build_clip_request(
+    plan: Mapping[str, Any], *, max_cost_usd: float = MAX_CLIP_COST_USD
+) -> ClipRequest:
     """Shape one provider prompt from a grounded scene, without inventing facts."""
 
     segment = _grounded_segment(plan)
@@ -126,9 +128,7 @@ def build_clip_request(plan: Mapping[str, Any], *, max_cost_usd: float = MAX_CLI
     except (TypeError, ValueError):
         seconds = 0
     seconds = max(MIN_CLIP_SECONDS, min(seconds or MIN_CLIP_SECONDS, MAX_CLIP_SECONDS))
-    prompt = (
-        f"{direction}. " if direction else ""
-    ) + (
+    prompt = (f"{direction}. " if direction else "") + (
         "Educational scene illustrating the following passage; no on-screen text, "
         f"no captions, no logos: {narration}"
     )
@@ -167,8 +167,7 @@ def _seconds_price(entry: Mapping[str, Any], resolution: str) -> tuple[float, st
     preferred = [
         key
         for key in skus
-        if "second" in str(key)
-        and (not resolution or str(key).endswith(f"_{resolution}"))
+        if "second" in str(key) and (not resolution or str(key).endswith(f"_{resolution}"))
     ]
     for key in sorted(preferred, key=len):
         try:
@@ -278,9 +277,7 @@ async def run_clip_job(
         return RunnerOutcome(
             status="blocked",
             reason_key="modelNotAvailable",
-            detail=(
-                f"The provider catalog does not list {config.model!r}; no request was sent."
-            ),
+            detail=(f"The provider catalog does not list {config.model!r}; no request was sent."),
         )
     resolution = str(config.resolution or "")
     priced = _seconds_price(entry, resolution)
@@ -324,10 +321,17 @@ async def run_clip_job(
         content, _content_type = await generator(request.prompt, config)
     except GenerationProviderError as exc:
         _discard(staged)
-        return RunnerOutcome(status="failed", reason_key="providerFailed", detail=str(exc), estimate=estimate)
+        return RunnerOutcome(
+            status="failed", reason_key="providerFailed", detail=str(exc), estimate=estimate
+        )
     except MediaError as exc:
         _discard(staged)
-        return RunnerOutcome(status="blocked", reason_key="validationToolUnavailable", detail=str(exc), estimate=estimate)
+        return RunnerOutcome(
+            status="blocked",
+            reason_key="validationToolUnavailable",
+            detail=str(exc),
+            estimate=estimate,
+        )
     except Exception as exc:  # noqa: BLE001 - the job record needs the reason
         _discard(staged)
         return RunnerOutcome(
@@ -352,7 +356,10 @@ async def run_clip_job(
     except MediaToolUnavailable as exc:
         _discard(staged)
         return RunnerOutcome(
-            status="blocked", reason_key="validationToolUnavailable", detail=str(exc), estimate=estimate
+            status="blocked",
+            reason_key="validationToolUnavailable",
+            detail=str(exc),
+            estimate=estimate,
         )
     except MediaValidationError as exc:
         _discard(staged)

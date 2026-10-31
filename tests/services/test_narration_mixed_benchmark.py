@@ -397,9 +397,7 @@ def test_an_azure_run_speaks_every_case_exactly_once(tmp_path):
             environ={mb.AZURE_BUDGET_ENV: "0.10"},
             output_dir=tmp_path,
             azure_provider=double,
-            gemini_providers={
-                model: GeminiDouble(model, approved=False) for model in gem.MODELS
-            },
+            gemini_providers={model: GeminiDouble(model, approved=False) for model in gem.MODELS},
         )
     )
 
@@ -408,9 +406,7 @@ def test_an_azure_run_speaks_every_case_exactly_once(tmp_path):
     assert [row["status"] for row in raw] == ["ok"] * 5
     assert [row["case_id"] for row in raw] == ["A", "B", "C", "D", "E"]
     # Five whole-sentence requests, and one per span. Nothing was sent twice.
-    assert len(double.requests) == len(corpus.CASES) + sum(
-        len(case.spans) for case in corpus.CASES
-    )
+    assert len(double.requests) == len(corpus.CASES) + sum(len(case.spans) for case in corpus.CASES)
     for row in raw:
         assert row["kind"] == "original"
         assert pathlib.Path(tmp_path / row["file"]).is_file()
@@ -433,9 +429,7 @@ def test_the_counters_report_calls_and_files_not_completed_clips(tmp_path):
             environ={mb.AZURE_BUDGET_ENV: "0.10"},
             output_dir=tmp_path,
             azure_provider=double,
-            gemini_providers={
-                model: GeminiDouble(model, approved=False) for model in gem.MODELS
-            },
+            gemini_providers={model: GeminiDouble(model, approved=False) for model in gem.MODELS},
             local_rehearsal=True,
         )
     )
@@ -446,8 +440,7 @@ def test_the_counters_report_calls_and_files_not_completed_clips(tmp_path):
 
     # Every call the double saw is counted, and there are more calls than clips.
     assert manifest["requests_made"] == len(double.requests), (
-        f"counter says {manifest['requests_made']}, the provider received "
-        f"{len(double.requests)}"
+        f"counter says {manifest['requests_made']}, the provider received {len(double.requests)}"
     )
     assert manifest["requests_made"] == len(whole_sentence) + span_count, (
         f"counter says {manifest['requests_made']}, but "
@@ -460,9 +453,7 @@ def test_the_counters_report_calls_and_files_not_completed_clips(tmp_path):
 
     # The double answers in WAV, so the whole-sentence clips land as .wav here while
     # a real Azure run writes .mp3 — the counter must match whichever it wrote.
-    on_disk = [
-        path for path in tmp_path.rglob("*") if path.suffix in (".mp3", ".ogg", ".wav")
-    ]
+    on_disk = [path for path in tmp_path.rglob("*") if path.suffix in (".mp3", ".ogg", ".wav")]
     assert manifest["files_written"] == len(on_disk), (
         f"counter says {manifest['files_written']} files, {len(on_disk)} are on disk"
     )
@@ -481,9 +472,7 @@ def test_the_segmented_variant_keeps_the_span_order_and_says_it_was_joined(tmp_p
             environ={mb.AZURE_BUDGET_ENV: "0.10"},
             output_dir=tmp_path,
             azure_provider=double,
-            gemini_providers={
-                model: GeminiDouble(model, approved=False) for model in gem.MODELS
-            },
+            gemini_providers={model: GeminiDouble(model, approved=False) for model in gem.MODELS},
             local_rehearsal=True,
         )
     )
@@ -556,9 +545,7 @@ def test_a_failing_case_is_recorded_and_does_not_end_the_run(tmp_path):
             # Case A exactly, so one case fails and the rest of the run continues.
             # (A substring match would also catch case D, which embeds the same term.)
             if request.text == corpus.case("A").text:
-                raise NarrationError(
-                    "rate_limited", public_message="throttled", retryable=True
-                )
+                raise NarrationError("rate_limited", public_message="throttled", retryable=True)
             return await super().synthesize(request)
 
     manifest = asyncio.run(
@@ -566,9 +553,7 @@ def test_a_failing_case_is_recorded_and_does_not_end_the_run(tmp_path):
             environ={mb.AZURE_BUDGET_ENV: "0.10"},
             output_dir=tmp_path,
             azure_provider=FlakyDouble(),
-            gemini_providers={
-                model: GeminiDouble(model, approved=False) for model in gem.MODELS
-            },
+            gemini_providers={model: GeminiDouble(model, approved=False) for model in gem.MODELS},
         )
     )
 
@@ -578,20 +563,23 @@ def test_a_failing_case_is_recorded_and_does_not_end_the_run(tmp_path):
     assert raw["A"]["error_code"] == "rate_limited"
     # The remaining cases still ran.
     assert [raw[case_id]["status"] for case_id in ("B", "C", "D", "E")] == ["ok"] * 4
-    assert mb._outstanding(
-        [
-            mb.BenchmarkRow(
-                variant_id=mb.AZURE_RAW,
-                provider="azure_speech",
-                model="m",
-                case_id="A",
-                text="t",
-                kind="original",
-                status="failed",
-                error_code="rate_limited",
-            )
-        ]
-    )[0]["reason_key"] == "rate_limited"
+    assert (
+        mb._outstanding(
+            [
+                mb.BenchmarkRow(
+                    variant_id=mb.AZURE_RAW,
+                    provider="azure_speech",
+                    model="m",
+                    case_id="A",
+                    text="t",
+                    kind="original",
+                    status="failed",
+                    error_code="rate_limited",
+                )
+            ]
+        )[0]["reason_key"]
+        == "rate_limited"
+    )
 
 
 def test_the_plan_is_refused_when_it_would_cross_a_ceiling(monkeypatch, tmp_path):
@@ -642,9 +630,7 @@ def test_no_credential_reaches_the_artifacts(tmp_path):
             environ=environ,
             output_dir=tmp_path,
             azure_provider=AzureDouble(configured=False, enabled=False),
-            gemini_providers={
-                model: GeminiDouble(model, approved=False) for model in gem.MODELS
-            },
+            gemini_providers={model: GeminiDouble(model, approved=False) for model in gem.MODELS},
         )
     )
 
@@ -691,9 +677,7 @@ def test_gemini_is_reachable_only_through_the_routing_table():
         assert "google_gemini" not in source.lower()
 
     # The one module that does name it is the one that validates it.
-    routing_source = (ROOT / "deeptutor/services/narration/routing.py").read_text(
-        encoding="utf-8"
-    )
+    routing_source = (ROOT / "deeptutor/services/narration/routing.py").read_text(encoding="utf-8")
     assert "gemini_tts" in routing_source
     assert "validate_route" in routing_source
 
@@ -882,7 +866,9 @@ def test_a_gemini_only_run_preserves_the_azure_clips_and_their_records(tmp_path)
 
     manifest = asyncio.run(
         mb.run_benchmark(
-            environ={}, output_dir=tmp_path, only=mb.SELECTION_GEMINI,
+            environ={},
+            output_dir=tmp_path,
+            only=mb.SELECTION_GEMINI,
             gemini_providers=providers,
         )
     )
@@ -899,14 +885,14 @@ def test_a_gemini_only_run_preserves_the_azure_clips_and_their_records(tmp_path)
 
 
 def test_a_gemini_only_run_reuses_an_existing_gemini_clip_without_paying_again(tmp_path):
-    written = _write_prior_artifact(
-        tmp_path, gem.MODELS[0], suffix=".wav", cost=0.008503
-    )
+    written = _write_prior_artifact(tmp_path, gem.MODELS[0], suffix=".wav", cost=0.008503)
     providers = {model: GeminiDouble(model) for model in gem.MODELS}
 
     manifest = asyncio.run(
         mb.run_benchmark(
-            environ={}, output_dir=tmp_path, only=mb.SELECTION_GEMINI,
+            environ={},
+            output_dir=tmp_path,
+            only=mb.SELECTION_GEMINI,
             gemini_providers=providers,
         )
     )
@@ -932,14 +918,18 @@ def test_a_recorded_clip_missing_from_disk_is_requested_again(tmp_path):
     the artifact would claim a sample it does not have.
     """
 
-    rows = [_prior_row(gem.MODELS[0], case_id, file=f"audio/{gem.MODELS[0]}/gone-{case_id}.wav")
-            for case_id in "ABCDE"]
+    rows = [
+        _prior_row(gem.MODELS[0], case_id, file=f"audio/{gem.MODELS[0]}/gone-{case_id}.wav")
+        for case_id in "ABCDE"
+    ]
     (tmp_path / "manifest.json").write_text(json.dumps({"rows": rows}), encoding="utf-8")
     providers = {model: GeminiDouble(model) for model in gem.MODELS}
 
     manifest = asyncio.run(
         mb.run_benchmark(
-            environ={}, output_dir=tmp_path, only=mb.SELECTION_GEMINI,
+            environ={},
+            output_dir=tmp_path,
+            only=mb.SELECTION_GEMINI,
             gemini_providers=providers,
         )
     )
@@ -961,7 +951,9 @@ def test_a_failed_case_is_recorded_without_disturbing_preserved_clips(tmp_path):
     providers = {model: FlakyDouble(model) for model in gem.MODELS}
     manifest = asyncio.run(
         mb.run_benchmark(
-            environ={}, output_dir=tmp_path, only=mb.SELECTION_GEMINI,
+            environ={},
+            output_dir=tmp_path,
+            only=mb.SELECTION_GEMINI,
             gemini_providers=providers,
         )
     )
@@ -1001,7 +993,9 @@ def test_the_this_run_block_separates_this_run_from_the_whole_manifest(tmp_path)
 
     manifest = asyncio.run(
         mb.run_benchmark(
-            environ={}, output_dir=tmp_path, only=mb.SELECTION_GEMINI,
+            environ={},
+            output_dir=tmp_path,
+            only=mb.SELECTION_GEMINI,
             gemini_providers=providers,
         )
     )
@@ -1091,9 +1085,7 @@ def test_a_gemini_only_run_with_the_pilot_off_makes_no_request(monkeypatch, tmp_
     environ = {"GEMINI_API_KEY": FAKE_GEMINI_KEY, gem.BUDGET_ENV: "0.25"}
 
     manifest = asyncio.run(
-        mb.run_benchmark(
-            environ=environ, output_dir=tmp_path, only=mb.SELECTION_GEMINI
-        )
+        mb.run_benchmark(environ=environ, output_dir=tmp_path, only=mb.SELECTION_GEMINI)
     )
 
     gemini_rows = [row for row in manifest["rows"] if row["variant_id"] in gem.MODELS]
@@ -1169,9 +1161,7 @@ def test_the_voice_catalogue_reports_matches_and_never_synthesises():
     transport = _Catalogue(payload)
 
     findings = asyncio.run(
-        gem.list_voices(
-            environ={"GEMINI_API_KEY": FAKE_GEMINI_KEY}, transport=transport
-        )
+        gem.list_voices(environ={"GEMINI_API_KEY": FAKE_GEMINI_KEY}, transport=transport)
     )
 
     assert findings["available"] is True
@@ -1202,9 +1192,7 @@ def test_a_catalogue_without_a_persian_voice_says_so_rather_than_substituting():
     payload = {"voices": [{"voice_id": "Kore", "language_code": "en-US"}]}
 
     findings = asyncio.run(
-        gem.list_voices(
-            environ={"GEMINI_API_KEY": FAKE_GEMINI_KEY}, transport=_Catalogue(payload)
-        )
+        gem.list_voices(environ={"GEMINI_API_KEY": FAKE_GEMINI_KEY}, transport=_Catalogue(payload))
     )
 
     assert findings["available"] is True
@@ -1217,9 +1205,7 @@ def test_a_catalogue_without_a_persian_voice_says_so_rather_than_substituting():
 def test_the_catalogue_query_builder_omits_empty_filters():
     settings = gem.GeminiTtsSettings(api_key="x")
 
-    assert gem.voices_url(settings) == (
-        "https://generativelanguage.googleapis.com/v1beta/voices"
-    )
+    assert gem.voices_url(settings) == ("https://generativelanguage.googleapis.com/v1beta/voices")
     assert gem.voices_url(settings, language_code="fa-IR") == (
         "https://generativelanguage.googleapis.com/v1beta/voices?language_code=fa-IR"
     )

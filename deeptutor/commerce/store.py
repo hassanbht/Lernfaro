@@ -23,7 +23,7 @@ from typing import Callable, Iterable, Iterator
 from deeptutor.services.file_io import atomic_write_text
 
 from .models import Entitlement, EntitlementStorageError
-from .paths import USER_ID_RE, entitlements_dir, ensure_dirs, entitlement_path
+from .paths import USER_ID_RE, ensure_dirs, entitlement_path, entitlements_dir
 
 DOCUMENT_VERSION = 1
 #: A sanity bound, not a business rule: an account cannot accumulate an
@@ -94,9 +94,7 @@ def _decode(user_id: str, text: str) -> list[Entitlement]:
     if raw_records is None:
         return []
     if not isinstance(raw_records, list):
-        raise EntitlementStorageError(
-            f"Entitlement records for account {user_id} must be a list"
-        )
+        raise EntitlementStorageError(f"Entitlement records for account {user_id} must be a list")
     return [Entitlement.from_record(record, expected_user_id=user_id) for record in raw_records]
 
 

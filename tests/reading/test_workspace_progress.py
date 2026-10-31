@@ -85,9 +85,7 @@ def test_a_material_without_a_known_length_contributes_nothing() -> None:
 def test_nothing_measurable_yields_no_percentage() -> None:
     assert workspace_reading_progress([])["percent"] is None
     assert (
-        workspace_reading_progress(
-            [MaterialReadingFact("rm_processing", unit_count=0)]
-        )["percent"]
+        workspace_reading_progress([MaterialReadingFact("rm_processing", unit_count=0)])["percent"]
         is None
     )
 
@@ -195,9 +193,7 @@ def test_the_hub_and_the_library_agree_about_the_same_material(client: TestClien
     row = rows[material["material_id"]]
     hub = _workspaces(client)[workspace["workspace_id"]]["reading_progress"]
 
-    library_units = round(
-        row["reading_progress"]["furthest_percentage"] * row["unit_count"]
-    )
+    library_units = round(row["reading_progress"]["furthest_percentage"] * row["unit_count"])
     assert row["unit_count"] == hub["unit_count"] == 4
     assert library_units == hub["units_read"] == 3
     assert hub["percent"] == 0.75
@@ -241,9 +237,7 @@ def test_an_empty_collection_is_not_an_error(client: TestClient) -> None:
 def test_a_material_still_processing_is_not_counted_as_read(client: TestClient) -> None:
     processed = _upload(client, 2, name="ready.pdf")
     pending = _upload(client, 2, name="pending.pdf")
-    workspace = _workspace(
-        client, "Mixed", [processed["material_id"], pending["material_id"]]
-    )
+    workspace = _workspace(client, "Mixed", [processed["material_id"], pending["material_id"]])
     # A re-ingest puts the material back behind the queue: it cannot be read
     # until it is ready again, so its pages are not part of the denominator.
     ReadingCatalogStore().update_material_status(pending["material_id"], "processing", progress=10)
@@ -263,9 +257,7 @@ def test_a_removed_material_leaves_no_stale_figure(client: TestClient) -> None:
     gone = _upload(client, 2, name="gone.pdf")
     workspace = _workspace(client, "Stale", [kept["material_id"], gone["material_id"]])
     _read(client, gone["material_id"], locator=2, percentage=1.0)
-    assert (
-        client.delete(f"/api/reading/materials/{gone['material_id']}").status_code == 200
-    )
+    assert client.delete(f"/api/reading/materials/{gone['material_id']}").status_code == 200
 
     progress = _workspaces(client)[workspace["workspace_id"]]["reading_progress"]
 

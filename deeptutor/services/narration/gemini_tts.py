@@ -59,8 +59,8 @@ closed and is not exposed in the settings interface.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import base64
+from dataclasses import dataclass, field
 import json
 import os
 import re
@@ -288,8 +288,7 @@ class GeminiBudget:
             raise NarrationError(
                 "budget_unconfigured",
                 public_message=(
-                    "No Gemini experiment budget has been approved, so no paid request "
-                    "was made."
+                    "No Gemini experiment budget has been approved, so no paid request was made."
                 ),
             )
         remaining = self.remaining_usd or 0.0
@@ -415,8 +414,7 @@ class GeminiProductionBudget:
             raise NarrationError(
                 "budget_exceeded",
                 public_message=(
-                    "This request would exceed the per-job narration ceiling, so it was "
-                    "not sent."
+                    "This request would exceed the per-job narration ceiling, so it was not sent."
                 ),
             )
 
@@ -549,9 +547,7 @@ class GeminiTtsSettings:
         )
 
 
-def build_interaction_body(
-    *, model: str, voice: str, text: str, style: str = ""
-) -> dict[str, Any]:
+def build_interaction_body(*, model: str, voice: str, text: str, style: str = "") -> dict[str, Any]:
     """The Interactions request body for one single-speaker utterance.
 
     Pure, so the request shape can be asserted in a test without a network call.
@@ -616,9 +612,7 @@ def extract_audio(payload: Any) -> tuple[bytes, str]:
     return audio, mime
 
 
-def estimate_request_cost(
-    model: str, *, characters: int, style: str = ""
-) -> dict[str, Any]:
+def estimate_request_cost(model: str, *, characters: int, style: str = "") -> dict[str, Any]:
     """Price one request before it is sent, from the recorded model rate.
 
     Raises :class:`~deeptutor.services.narration.pricing.PriceUnknown` when the
@@ -643,9 +637,7 @@ def estimate_request_cost(
         "estimated_input_tokens": input_tokens,
         "estimated_audio_seconds": estimate_audio_seconds(spoken),
         "estimated_audio_tokens": audio_tokens,
-        "estimated_usd": price.estimate_usd(
-            input_tokens=input_tokens, audio_tokens=audio_tokens
-        ),
+        "estimated_usd": price.estimate_usd(input_tokens=input_tokens, audio_tokens=audio_tokens),
         "usd_per_million_input_tokens": price.usd_per_million_input_tokens,
         "usd_per_million_audio_output_tokens": price.usd_per_million_audio_output_tokens,
         "source": price.source_url,
@@ -794,9 +786,7 @@ class GoogleGeminiTtsProvider:
         # and long before the socket is opened: an unpriced or unaffordable request
         # must not be able to reach the network at all.
         try:
-            estimate = estimate_request_cost(
-                model, characters=len(text), style=request.style
-            )
+            estimate = estimate_request_cost(model, characters=len(text), style=request.style)
         except PriceUnknown as exc:
             raise NarrationError(
                 "price_unknown",
@@ -809,15 +799,12 @@ class GoogleGeminiTtsProvider:
             raise NarrationError(
                 "budget_unconfigured",
                 public_message=(
-                    "No Gemini experiment budget has been approved, so no paid request "
-                    "was made."
+                    "No Gemini experiment budget has been approved, so no paid request was made."
                 ),
             )
         self.budget.check(float(estimate["estimated_usd"]))
 
-        body = build_interaction_body(
-            model=model, voice=voice, text=text, style=request.style
-        )
+        body = build_interaction_body(model=model, voice=voice, text=text, style=request.style)
         headers = {
             "x-goog-api-key": settings.api_key,
             "Content-Type": "application/json",
@@ -1060,9 +1047,7 @@ async def list_voices(
     settings = GeminiTtsSettings.from_env(environ)
     findings: dict[str, Any] = {
         "provider": PROVIDER_ID,
-        "endpoint": voices_url(
-            settings, language_code=language_code, accent=accent, search=search
-        ),
+        "endpoint": voices_url(settings, language_code=language_code, accent=accent, search=search),
         "endpoint_host": "",
         "query": {
             "language_code": str(language_code or "").strip(),
@@ -1138,11 +1123,7 @@ async def list_voices(
     matches = [
         entry.voice_id
         for entry in entries
-        if wanted
-        and (
-            wanted in entry.language_code.lower()
-            or wanted in entry.accent.lower()
-        )
+        if wanted and (wanted in entry.language_code.lower() or wanted in entry.accent.lower())
     ]
     findings["available"] = True
     findings["count"] = len(entries)
@@ -1207,9 +1188,7 @@ def provider_for_production(
     source = os.environ if environ is None else environ
     settings = GeminiTtsSettings.from_env(source)
     budget = GeminiProductionBudget.from_env(source, job_max_usd=job_max_usd)
-    return GoogleGeminiTtsProvider(
-        settings, budget=budget, transport=transport, environ=source
-    )
+    return GoogleGeminiTtsProvider(settings, budget=budget, transport=transport, environ=source)
 
 
 def planned_experiment_state(environ: dict[str, str] | None = None) -> dict[str, Any]:
@@ -1234,9 +1213,7 @@ def planned_experiment_state(environ: dict[str, str] | None = None) -> dict[str,
         "ceiling_usd": EXPERIMENT_CEILING_USD,
         "reason_key": capabilities.reason_key,
         "problems": settings.problems(),
-        "pricing": {
-            model: gemini_price(model).as_dict() for model in MODELS
-        },
+        "pricing": {model: gemini_price(model).as_dict() for model in MODELS},
     }
 
 

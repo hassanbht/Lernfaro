@@ -154,7 +154,9 @@ def inventory_store(root: Path | str) -> InventoryReport:
     catalog_rows = _read_catalog(base, errors)
 
     records = _build_records(base, content_dirs, catalog_rows, errors)
-    inspected: dict[str, dict[str, Any] | None] = {}  # this run only; one read and one open per directory
+    inspected: dict[
+        str, dict[str, Any] | None
+    ] = {}  # this run only; one read and one open per directory
     entries: list[dict[str, Any]] = []
     for record in records:
         directory = record["content_id"]
@@ -162,7 +164,9 @@ def inventory_store(root: Path | str) -> InventoryReport:
             inspected[directory] = _inspect_directory(base, directory, pymupdf, errors)
         _classify_into(record, inspected[directory], entries, skipped)
     _mark_duplicates(entries)
-    summary = _summarise(entries, skipped, errors, distinct_files=sum(1 for v in inspected.values() if v))
+    summary = _summarise(
+        entries, skipped, errors, distinct_files=sum(1 for v in inspected.values() if v)
+    )
     return InventoryReport(summary=summary, entries=entries, skipped=skipped, errors=errors)
 
 
@@ -241,7 +245,9 @@ def _read_catalog(base: Path, errors: list[str]) -> list[dict[str, Any]]:
         ).fetchall()
         return [dict(zip(wanted, row, strict=True)) for row in rows]
     except sqlite3.Error as exc:
-        errors.append(f"the catalog could not be read read-only ({type(exc).__name__}); manifests only")
+        errors.append(
+            f"the catalog could not be read read-only ({type(exc).__name__}); manifests only"
+        )
         return []
     finally:
         if connection is not None:
@@ -254,7 +260,9 @@ def _read_manifest(base: Path, directory: str, errors: list[str]) -> dict[str, A
         if path.is_symlink() or not path.is_file():
             return None
         if path.stat().st_size > MAX_MANIFEST_BYTES:
-            errors.append(f"{directory}: manifest.json is larger than {MAX_MANIFEST_BYTES} bytes; ignored")
+            errors.append(
+                f"{directory}: manifest.json is larger than {MAX_MANIFEST_BYTES} bytes; ignored"
+            )
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -298,7 +306,9 @@ def _record(
     r = row or {}
     manifest_mode = _manifest_mode(m) if manifest else None
     catalog_mode = str(r.get("render_mode") or "") or None
-    mode = catalog_mode or manifest_mode  # the catalog row wins, exactly as ReadingStore._load_manifest does
+    mode = (
+        catalog_mode or manifest_mode
+    )  # the catalog row wins, exactly as ReadingStore._load_manifest does
     if mode is not None and mode not in _RENDER_MODES:
         mode = None
     extractor = str(m.get("extractor") or "")
@@ -335,7 +345,9 @@ def _manifest_mode(data: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _inspect_directory(base: Path, directory: str, pymupdf, errors: list[str]) -> dict[str, Any] | None:
+def _inspect_directory(
+    base: Path, directory: str, pymupdf, errors: list[str]
+) -> dict[str, Any] | None:
     """Hash and open the first file under ``raw/``; ``None`` when there is no original to inspect."""
     raw_dir = base / directory / RAW_DIR
     try:
@@ -350,12 +362,19 @@ def _inspect_directory(base: Path, directory: str, pymupdf, errors: list[str]) -
         errors.append(f"{directory}: raw/ could not be listed ({type(exc).__name__})")
         return {"error": "io_error", "path": None, "files_in_raw": 0}
 
-    files = [item for item in candidates if item.is_file(follow_symlinks=False) and not _is_link(item)]
+    files = [
+        item for item in candidates if item.is_file(follow_symlinks=False) and not _is_link(item)
+    ]
     links = [item for item in candidates if _is_link(item)]
     if not files:
         if links:  # an original that is only a link is not inspected, and is not "missing" either
             errors.append(f"{directory}: raw/ holds only links; they are not followed")
-            return {"error": "link_not_followed", "path": None, "files_in_raw": 0, "links_in_raw": len(links)}
+            return {
+                "error": "link_not_followed",
+                "path": None,
+                "files_in_raw": 0,
+                "links_in_raw": len(links),
+            }
         return None
     chosen = files[0]
     result: dict[str, Any] = {
@@ -399,13 +418,21 @@ def _read_and_open(path: Path, pymupdf) -> dict[str, Any]:
     try:
         with pymupdf.open(path) as document:  # one open; closed on success and on failure
             is_pdf = bool(document.is_pdf)
-            needs_password = bool(is_pdf and document.is_encrypted and not document.authenticate(""))
-            fmt = None if is_pdf else _clean(str((document.metadata or {}).get("format") or ""), 40) or None
+            needs_password = bool(
+                is_pdf and document.is_encrypted and not document.authenticate("")
+            )
+            fmt = (
+                None
+                if is_pdf
+                else _clean(str((document.metadata or {}).get("format") or ""), 40) or None
+            )
         # Recorded only after every read succeeded: a fault part-way is "could not classify".
         engine.update(opened=True, is_pdf=is_pdf, format=fmt)
         encrypted = needs_password
     except Exception as exc:  # noqa: BLE001 - any engine failure means "could not classify", not "not a PDF"
-        engine["error"] = type(exc).__name__  # the message names the absolute path, so it is not kept
+        engine["error"] = type(
+            exc
+        ).__name__  # the message names the absolute path, so it is not kept
     out["engine"] = engine
     out["encrypted"] = encrypted
 
@@ -448,7 +475,10 @@ def _signature(path: Path, header: bytes) -> dict[str, str] | None:
         (head[:4] == b"OggS", "ogg"),
         (head[:4] == b"fLaC", "flac"),
         (head[:4] == b"RIFF" and head[8:12] in {b"WAVE", b"AVI "}, "riff_wave_avi"),
-        (head[:3] == b"ID3" or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0), "mp3"),
+        (
+            head[:3] == b"ID3" or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0),
+            "mp3",
+        ),
     )
     for matched, name in checks:
         if matched:
@@ -484,8 +514,22 @@ _EXT_FAMILY = {
     ".pdf": "pdf",
     ".epub": "epub",
     **dict.fromkeys(
-        (".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".mp3", ".m4a", ".wav", ".ogg", ".oga",
-         ".flac", ".aac", ".opus"),
+        (
+            ".mp4",
+            ".m4v",
+            ".mov",
+            ".webm",
+            ".mkv",
+            ".avi",
+            ".mp3",
+            ".m4a",
+            ".wav",
+            ".ogg",
+            ".oga",
+            ".flac",
+            ".aac",
+            ".opus",
+        ),
         "av",
     ),
 }
@@ -496,7 +540,9 @@ def _extension(filename: str) -> str:
 
 
 def _mode_family(mode: str | None) -> str | None:
-    return {"pdf": "pdf", "epub": "epub", "video": "av", "audio": "av", "text": "text"}.get(mode or "")
+    return {"pdf": "pdf", "epub": "epub", "video": "av", "audio": "av", "text": "text"}.get(
+        mode or ""
+    )
 
 
 def _ext_agrees(mode: str | None, extension: str) -> bool | None:
@@ -526,7 +572,11 @@ def _classify_into(
 ) -> None:
     mode = record["mode"]
     findings: list[str] = []
-    if record["manifest_mode"] and record["catalog_mode"] and record["manifest_mode"] != record["catalog_mode"]:
+    if (
+        record["manifest_mode"]
+        and record["catalog_mode"]
+        and record["manifest_mode"] != record["catalog_mode"]
+    ):
         findings.append("catalog_and_manifest_render_modes_differ")
     if record["shared"] > 1:
         findings.append("content_shared_by_several_records")
@@ -678,7 +728,10 @@ _HEADLINES = (
     (EXPECTED_PDF_BUT_NON_PDF, "recorded as PDF, content positively another format"),
     (PDF_CONTENT_METADATA_MISMATCH, "content is a PDF, recorded format is not"),
     (PDF_CONTENT_EXTENSION_MISMATCH, "content is a PDF, file extension is not .pdf"),
-    (METADATA_EXTENSION_MISMATCH, "recorded format and extension disagree, content not established"),
+    (
+        METADATA_EXTENSION_MISMATCH,
+        "recorded format and extension disagree, content not established",
+    ),
     (ENCRYPTED_PDF, "encrypted PDFs (password needed)"),
     (UNREADABLE_OR_MALFORMED, "unreadable or malformed (not shown to be non-PDF)"),
     (MISSING_FILE, "original referenced but absent"),
@@ -707,14 +760,22 @@ def format_text(report: InventoryReport, *, root_label: str = "") -> str:
     for name, text in _HEADLINES:
         lines.append(f"  {summary['classifications'][name]:>6}  {name}: {text}")
     if summary["overlapping_findings"]:
-        lines += ["", "Overlapping findings (a record may carry several; not part of the counts above):"]
-        lines += [f"  {count:>6}  {name}" for name, count in summary["overlapping_findings"].items()]
+        lines += [
+            "",
+            "Overlapping findings (a record may carry several; not part of the counts above):",
+        ]
+        lines += [
+            f"  {count:>6}  {name}" for name, count in summary["overlapping_findings"].items()
+        ]
     if summary["skipped_by_reason"]:
         lines += ["", "Skipped:"]
         lines += [f"  {count:>6}  {name}" for name, count in summary["skipped_by_reason"].items()]
     flagged = [entry for entry in report.entries if entry["classification"] not in _CONSISTENT]
     if flagged:
-        lines += ["", "Records needing attention (id, classification, recorded mode, extension, size, method):"]
+        lines += [
+            "",
+            "Records needing attention (id, classification, recorded mode, extension, size, method):",
+        ]
         for entry in flagged:
             lines.append(
                 "  {id}  {cls}  mode={mode}  ext={ext}  size={size}  via={via}".format(

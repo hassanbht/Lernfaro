@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import hashlib
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import pytest
 
 from deeptutor.learning.models import (
     KnowledgePoint,
@@ -105,9 +105,7 @@ def _materials(text: str = MATERIAL_TEXT, **kwargs):
     from deeptutor.learning.topic_materials import TopicMaterial, TopicMaterials
 
     return TopicMaterials(
-        materials=[
-            TopicMaterial(sid="s1", kind="book", name="Textbook", full_text=text, **kwargs)
-        ]
+        materials=[TopicMaterial(sid="s1", kind="book", name="Textbook", full_text=text, **kwargs)]
     )
 
 
@@ -151,9 +149,7 @@ def test_lessons_and_jobs_belong_to_the_authenticated_account(
     assert foreign.status_code == 404
 
 
-def test_a_draft_quotes_the_material_and_stays_a_draft(
-    mu_isolated_root, auth_world, monkeypatch
-):
+def test_a_draft_quotes_the_material_and_stays_a_draft(mu_isolated_root, auth_world, monkeypatch):
     client, actors = _client(auth_world, monkeypatch)
     _seed_lesson(actors["learner"]["record"]["id"])
     headers = actors["learner"]["headers"]
@@ -200,9 +196,9 @@ def test_generation_stops_and_names_the_stages_instead_of_producing_a_video(
     client, actors = _client(auth_world, monkeypatch)
     _seed_lesson(actors["learner"]["record"]["id"])
     headers = actors["learner"]["headers"]
-    job = client.post(
-        "/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers
-    ).json()["job"]
+    job = client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).json()[
+        "job"
+    ]
 
     # A draft cannot be generated before review.
     assert (
@@ -211,7 +207,9 @@ def test_generation_stops_and_names_the_stages_instead_of_producing_a_video(
     )
 
     approved = client.post(
-        f"/api/learning-video/jobs/{job['id']}/approve", json={"note": "looks right"}, headers=headers
+        f"/api/learning-video/jobs/{job['id']}/approve",
+        json={"note": "looks right"},
+        headers=headers,
     )
     assert approved.status_code == 200, approved.text
     assert approved.json()["job"]["status"] == "approved"
@@ -236,7 +234,8 @@ def test_generation_stops_and_names_the_stages_instead_of_producing_a_video(
 
     # A blocked job has no media to serve.
     assert (
-        client.get(f"/api/learning-video/jobs/{job['id']}/video", headers=headers).status_code == 409
+        client.get(f"/api/learning-video/jobs/{job['id']}/video", headers=headers).status_code
+        == 409
     )
 
 
@@ -246,8 +245,8 @@ def test_a_generated_clip_is_published_only_after_validation_and_served_to_its_o
     """The runner's success path: store transition, artifact facts, playback, isolation."""
 
     from deeptutor.api.routers import learning_video as lv
-    from deeptutor.services.media.video_runner import RunnerOutcome
     from deeptutor.multi_user import video_store
+    from deeptutor.services.media.video_runner import RunnerOutcome
     from deeptutor.services.videogen.config import VideogenConfig
     from tests.fixtures.synthetic_media import mp4_bytes
 
@@ -305,9 +304,9 @@ def test_a_generated_clip_is_published_only_after_validation_and_served_to_its_o
 
     monkeypatch.setattr(lv, "run_clip_job", fake_runner)
 
-    job = client.post(
-        "/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers
-    ).json()["job"]
+    job = client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).json()[
+        "job"
+    ]
     client.post(f"/api/learning-video/jobs/{job['id']}/approve", json={}, headers=headers)
     generated = client.post(f"/api/learning-video/jobs/{job['id']}/generate", headers=headers)
     assert generated.status_code == 200, generated.text
@@ -348,9 +347,9 @@ def test_a_narrated_lesson_is_published_as_a_lesson_not_a_clip(
     """When narration, stills and assembly are all configured, that is the route."""
 
     from deeptutor.api.routers import learning_video as lv
+    from deeptutor.multi_user import video_store
     from deeptutor.services.media.lesson_runner import LessonOutcome
     from deeptutor.services.media.video_runner import RunnerOutcome
-    from deeptutor.multi_user import video_store
     from deeptutor.services.videogen.config import VideogenConfig
     from tests.fixtures.synthetic_media import mp4_bytes
 
@@ -441,9 +440,9 @@ def test_a_narrated_lesson_is_published_as_a_lesson_not_a_clip(
 
     monkeypatch.setattr(lv, "run_lesson_job", fake_lesson)
 
-    job = client.post(
-        "/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers
-    ).json()["job"]
+    job = client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).json()[
+        "job"
+    ]
     client.post(f"/api/learning-video/jobs/{job['id']}/approve", json={}, headers=headers)
     generated = client.post(f"/api/learning-video/jobs/{job['id']}/generate", headers=headers)
     assert generated.status_code == 200, generated.text
@@ -493,12 +492,14 @@ def test_a_rejected_script_is_never_generated(mu_isolated_root, auth_world, monk
     client, actors = _client(auth_world, monkeypatch)
     _seed_lesson(actors["learner"]["record"]["id"])
     headers = actors["learner"]["headers"]
-    job = client.post(
-        "/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers
-    ).json()["job"]
+    job = client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).json()[
+        "job"
+    ]
 
     rejected = client.post(
-        f"/api/learning-video/jobs/{job['id']}/reject", json={"note": "wrong emphasis"}, headers=headers
+        f"/api/learning-video/jobs/{job['id']}/reject",
+        json={"note": "wrong emphasis"},
+        headers=headers,
     )
     assert rejected.status_code == 200, rejected.text
     assert rejected.json()["job"]["status"] == "cancelled"
@@ -516,9 +517,9 @@ def test_restricted_material_cannot_be_approved(mu_isolated_root, auth_world, mo
     _seed_lesson(actors["learner"]["record"]["id"], rights="restricted")
     headers = actors["learner"]["headers"]
 
-    job = client.post(
-        "/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers
-    ).json()["job"]
+    job = client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).json()[
+        "job"
+    ]
     assert job["plan"]["source_summary"][0]["rights"] == "rejected"
     assert "rights_rejected" in [blocker["code"] for blocker in job["blockers"]]
 
@@ -570,9 +571,9 @@ def test_playback_needs_a_validated_artifact_and_untampered_bytes(
     learner_id = actors["learner"]["record"]["id"]
     _seed_lesson(learner_id)
     headers = actors["learner"]["headers"]
-    job = client.post(
-        "/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers
-    ).json()["job"]
+    job = client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).json()[
+        "job"
+    ]
 
     video_store.approve(learner_id, job["id"], reviewer_user_id=learner_id)
     video_store.start_running(learner_id, job["id"])
@@ -623,9 +624,9 @@ def test_a_ready_job_cannot_be_marked_ready_without_a_file(
     learner_id = actors["learner"]["record"]["id"]
     _seed_lesson(learner_id)
     headers = actors["learner"]["headers"]
-    job = client.post(
-        "/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers
-    ).json()["job"]
+    job = client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).json()[
+        "job"
+    ]
     video_store.approve(learner_id, job["id"], reviewer_user_id=learner_id)
     video_store.start_running(learner_id, job["id"])
     video_store.start_assembling(learner_id, job["id"])
@@ -649,12 +650,14 @@ def test_cancel_then_delete_removes_the_job_and_its_media(
     learner_id = actors["learner"]["record"]["id"]
     _seed_lesson(learner_id)
     headers = actors["learner"]["headers"]
-    job = client.post(
-        "/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers
-    ).json()["job"]
+    job = client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).json()[
+        "job"
+    ]
 
     # An active job must not be erased mid-flight.
-    assert client.delete(f"/api/learning-video/jobs/{job['id']}", headers=headers).status_code == 409
+    assert (
+        client.delete(f"/api/learning-video/jobs/{job['id']}", headers=headers).status_code == 409
+    )
 
     cancelled = client.post(f"/api/learning-video/jobs/{job['id']}/cancel", headers=headers)
     assert cancelled.status_code == 200
@@ -674,8 +677,14 @@ def test_the_account_ceiling_stops_a_second_job(mu_isolated_root, auth_world, mo
     _seed_lesson(learner_id, path_id="p2")
     _seed_lesson(learner_id, path_id="p3")
 
-    assert client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).status_code == 201
-    assert client.post("/api/learning-video/jobs", json={"path_id": "p2"}, headers=headers).status_code == 201
+    assert (
+        client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).status_code
+        == 201
+    )
+    assert (
+        client.post("/api/learning-video/jobs", json={"path_id": "p2"}, headers=headers).status_code
+        == 201
+    )
 
     third = client.post("/api/learning-video/jobs", json={"path_id": "p3"}, headers=headers)
     assert third.status_code == 409
@@ -706,9 +715,7 @@ def test_capabilities_separate_configuration_from_approval(
 ):
     client, actors = _client(auth_world, monkeypatch)
 
-    response = client.get(
-        "/api/learning-video/capabilities", headers=actors["learner"]["headers"]
-    )
+    response = client.get("/api/learning-video/capabilities", headers=actors["learner"]["headers"])
     assert response.status_code == 200, response.text
     body = response.json()
 
@@ -736,9 +743,9 @@ def test_mark_ready_refuses_facts_that_do_not_match_the_file(
     learner_id = actors["learner"]["record"]["id"]
     _seed_lesson(learner_id)
     headers = actors["learner"]["headers"]
-    job = client.post(
-        "/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers
-    ).json()["job"]
+    job = client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).json()[
+        "job"
+    ]
     video_store.approve(learner_id, job["id"], reviewer_user_id=learner_id)
     video_store.start_running(learner_id, job["id"])
     video_store.start_assembling(learner_id, job["id"])
@@ -768,18 +775,16 @@ def test_mark_ready_refuses_facts_that_do_not_match_the_file(
     assert ready["artifact"]["sha256"] == good["sha256"]
 
 
-def test_approval_refuses_a_script_whose_source_changed(
-    mu_isolated_root, auth_world, monkeypatch
-):
+def test_approval_refuses_a_script_whose_source_changed(mu_isolated_root, auth_world, monkeypatch):
     from deeptutor.api.routers import learning_video as lv
 
     client, actors = _client(auth_world, monkeypatch)
     learner_id = actors["learner"]["record"]["id"]
     _seed_lesson(learner_id)
     headers = actors["learner"]["headers"]
-    job = client.post(
-        "/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers
-    ).json()["job"]
+    job = client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).json()[
+        "job"
+    ]
 
     # The learner edits the book after the script was prepared: the quoted spans
     # no longer address the same text, so the script cannot be approved as-is.
@@ -793,9 +798,7 @@ def test_approval_refuses_a_script_whose_source_changed(
     assert approval.json()["detail"]["code"] == "source_changed"
     assert "source_changed" in [b["code"] for b in approval.json()["detail"]["blockers"]]
     assert (
-        client.get(f"/api/learning-video/jobs/{job['id']}", headers=headers).json()["job"][
-            "status"
-        ]
+        client.get(f"/api/learning-video/jobs/{job['id']}", headers=headers).json()["job"]["status"]
         == "draft"
     )
 
@@ -809,9 +812,9 @@ def test_generation_refuses_a_script_whose_source_changed(
     learner_id = actors["learner"]["record"]["id"]
     _seed_lesson(learner_id)
     headers = actors["learner"]["headers"]
-    job = client.post(
-        "/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers
-    ).json()["job"]
+    job = client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).json()[
+        "job"
+    ]
     assert (
         client.post(
             f"/api/learning-video/jobs/{job['id']}/approve", json={}, headers=headers
@@ -842,9 +845,9 @@ def test_generation_refuses_a_script_whose_source_is_gone(
     learner_id = actors["learner"]["record"]["id"]
     _seed_lesson(learner_id)
     headers = actors["learner"]["headers"]
-    job = client.post(
-        "/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers
-    ).json()["job"]
+    job = client.post("/api/learning-video/jobs", json={"path_id": "p1"}, headers=headers).json()[
+        "job"
+    ]
     assert (
         client.post(
             f"/api/learning-video/jobs/{job['id']}/approve", json={}, headers=headers
@@ -864,8 +867,8 @@ def test_generation_refuses_a_script_whose_source_is_gone(
 
 
 def test_account_deletion_removes_the_jobs_and_media(mu_isolated_root, auth_world, monkeypatch):
-    from deeptutor.multi_user.identity import delete_user
     from deeptutor.multi_user import video_store
+    from deeptutor.multi_user.identity import delete_user
 
     client, actors = _client(auth_world, monkeypatch)
     learner_id = actors["learner"]["record"]["id"]

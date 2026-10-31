@@ -122,9 +122,7 @@ def test_a_stuck_learner_stays_in_the_exercise_instead_of_the_workspace() -> Non
 
 def test_a_lone_show_me_how_with_no_open_exercise_is_just_a_question() -> None:
     """Nothing to be stuck on, so this is informational — and reading is allowed."""
-    mounted = _mounted(
-        UnifiedContext(user_message="I still don't understand, please show me how")
-    )
+    mounted = _mounted(UnifiedContext(user_message="I still don't understand, please show me how"))
     assert "ask_user" in mounted
     assert mounted.intersection(WORKSPACE_BASELINE_TOOLS)
 

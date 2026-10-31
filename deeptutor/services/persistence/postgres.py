@@ -8,12 +8,13 @@ diagnostic output.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
-from contextlib import contextmanager
 from typing import Any, Iterator
 
-from sqlalchemy import create_engine as sa_create_engine, text
+from sqlalchemy import create_engine as sa_create_engine
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 MIGRATION_LOCK_KEY = 4606046
@@ -213,7 +214,9 @@ def apply_migrations(engine: Engine) -> list[str]:
         connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MIGRATION_LOCK_KEY})
         existing = {
             row[0]
-            for row in connection.execute(text(f"SELECT version FROM {MIGRATIONS_TABLE}")).fetchall()
+            for row in connection.execute(
+                text(f"SELECT version FROM {MIGRATIONS_TABLE}")
+            ).fetchall()
         }
         for version, sql in MIGRATIONS:
             if version in existing:
@@ -230,7 +233,9 @@ def apply_migrations(engine: Engine) -> list[str]:
 def schema_version(engine: Engine) -> list[str]:
     with engine.connect() as connection:
         try:
-            rows = connection.execute(text(f"SELECT version FROM {MIGRATIONS_TABLE} ORDER BY version")).fetchall()
+            rows = connection.execute(
+                text(f"SELECT version FROM {MIGRATIONS_TABLE} ORDER BY version")
+            ).fetchall()
         except Exception:
             return []
         return [str(row[0]) for row in rows]
@@ -305,15 +310,23 @@ class PostgresAccountStore:
     def get_account(self, *, username: str = "", user_id: str = "") -> dict[str, Any] | None:
         with self.engine.connect() as connection:
             if username:
-                row = connection.execute(
-                    text(f"SELECT * FROM {ACCOUNTS_TABLE} WHERE username = :username"),
-                    {"username": username},
-                ).mappings().first()
+                row = (
+                    connection.execute(
+                        text(f"SELECT * FROM {ACCOUNTS_TABLE} WHERE username = :username"),
+                        {"username": username},
+                    )
+                    .mappings()
+                    .first()
+                )
             elif user_id:
-                row = connection.execute(
-                    text(f"SELECT * FROM {ACCOUNTS_TABLE} WHERE id = :id"),
-                    {"id": user_id},
-                ).mappings().first()
+                row = (
+                    connection.execute(
+                        text(f"SELECT * FROM {ACCOUNTS_TABLE} WHERE id = :id"),
+                        {"id": user_id},
+                    )
+                    .mappings()
+                    .first()
+                )
             else:
                 return None
         if row is None:
@@ -328,23 +341,31 @@ class PostgresAccountStore:
 
     def list_accounts(self) -> list[dict[str, Any]]:
         with self.engine.connect() as connection:
-            rows = connection.execute(text(f"SELECT * FROM {ACCOUNTS_TABLE} ORDER BY username")).mappings().all()
+            rows = (
+                connection.execute(text(f"SELECT * FROM {ACCOUNTS_TABLE} ORDER BY username"))
+                .mappings()
+                .all()
+            )
         return [_row_to_account(row) for row in rows]
 
     def set_password(self, username: str, password_hash: str) -> dict[str, Any] | None:
         with self.engine.begin() as connection:
-            result = connection.execute(
-                text(
-                    f"""
+            result = (
+                connection.execute(
+                    text(
+                        f"""
                     UPDATE {ACCOUNTS_TABLE}
                     SET password_hash = :password_hash,
                         token_version = token_version + 1
                     WHERE username = :username
                     RETURNING *
                     """
-                ),
-                {"username": username, "password_hash": password_hash},
-            ).mappings().first()
+                    ),
+                    {"username": username, "password_hash": password_hash},
+                )
+                .mappings()
+                .first()
+            )
         return _row_to_account(result) if result is not None else None
 
     def set_disabled(self, username: str, disabled: bool) -> bool:
@@ -367,12 +388,16 @@ class PostgresAccountStore:
         with self.engine.begin() as connection:
             if username:
                 result = connection.execute(
-                    text(f"UPDATE {ACCOUNTS_TABLE} SET token_version = token_version + 1 WHERE username = :username"),
+                    text(
+                        f"UPDATE {ACCOUNTS_TABLE} SET token_version = token_version + 1 WHERE username = :username"
+                    ),
                     {"username": username},
                 )
             elif user_id:
                 result = connection.execute(
-                    text(f"UPDATE {ACCOUNTS_TABLE} SET token_version = token_version + 1 WHERE id = :id"),
+                    text(
+                        f"UPDATE {ACCOUNTS_TABLE} SET token_version = token_version + 1 WHERE id = :id"
+                    ),
                     {"id": user_id},
                 )
             else:
@@ -391,7 +416,9 @@ class PostgresAccountStore:
     def export_accounts(self) -> list[dict[str, Any]]:
         return self.list_accounts()
 
-    def import_accounts(self, records: list[dict[str, Any]], *, dry_run: bool = False) -> dict[str, Any]:
+    def import_accounts(
+        self, records: list[dict[str, Any]], *, dry_run: bool = False
+    ) -> dict[str, Any]:
         summary = {"total": len(records), "created": 0, "skipped": 0, "conflicts": []}
         # Preflight duplicate/conflict detection.
         existing = {a["username"]: a for a in self.list_accounts()}

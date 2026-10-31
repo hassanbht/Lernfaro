@@ -185,12 +185,18 @@ def test_a_real_pdf_is_stored_with_a_raw_view(store: ReadingStore, pages: int) -
         raw_data=data,
     )
 
-    assert (manifest.render_mode, manifest.has_raw_view, manifest.unit_count) == ("pdf", True, pages)
+    assert (manifest.render_mode, manifest.has_raw_view, manifest.unit_count) == (
+        "pdf",
+        True,
+        pages,
+    )
     assert store.raw_path(MID).read_bytes() == data
 
 
 @pytest.mark.parametrize("filename", ["paper.html", "paper.bin", "paper.txt", "paper", "PAPER.PDF"])
-def test_content_decides_not_the_filename_for_a_real_pdf(store: ReadingStore, filename: str) -> None:
+def test_content_decides_not_the_filename_for_a_real_pdf(
+    store: ReadingStore, filename: str
+) -> None:
     manifest = store.ingest_units(
         MID,
         filename=filename,
@@ -244,7 +250,9 @@ def test_bytes_mupdf_cannot_open_fail_as_unreadable_with_the_cause_kept(
     assert not store.exists(MID)
 
 
-def test_empty_bytes_are_still_refused_before_any_open(store: ReadingStore, opens: list[str]) -> None:
+def test_empty_bytes_are_still_refused_before_any_open(
+    store: ReadingStore, opens: list[str]
+) -> None:
     with pytest.raises(ReadingError, match="require playable source bytes"):
         store.ingest_units(
             MID, filename="empty.pdf", units=["x"], unit="page", render_mode="pdf", raw_data=b""
@@ -300,9 +308,7 @@ def test_the_check_opens_the_data_once_from_memory(store: ReadingStore, opens: l
     assert opens == ["stream"]
 
 
-def test_the_check_touches_no_page(
-    store: ReadingStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_check_touches_no_page(store: ReadingStore, monkeypatch: pytest.MonkeyPatch) -> None:
     # A tiny image under a PDF name crashes the interpreter on the first page attribute (3.12), so
     # the verdict is read from the document alone.
     valid = _pdf(2)  # built before the patch: creating a document loads its pages
@@ -322,7 +328,12 @@ def test_a_refused_replacement_leaves_the_stored_material_untouched(
     store: ReadingStore,
 ) -> None:
     store.ingest_units(
-        MID, filename="v1.pdf", units=["one"], unit="page", render_mode="pdf", raw_data=_pdf(tag="v1")
+        MID,
+        filename="v1.pdf",
+        units=["one"],
+        unit="page",
+        render_mode="pdf",
+        raw_data=_pdf(tag="v1"),
     )
     before = _tree(store.root)
 
@@ -413,7 +424,9 @@ def test_pdf_mode_is_not_silently_downgraded_when_validation_fails(store: Readin
     assert store.list_materials() == []
 
 
-def test_unsupported_modes_and_missing_bytes_keep_their_existing_errors(store: ReadingStore) -> None:
+def test_unsupported_modes_and_missing_bytes_keep_their_existing_errors(
+    store: ReadingStore,
+) -> None:
     with pytest.raises(ReadingError, match="unsupported render mode"):
         store.ingest_units(MID, filename="x", units=["x"], render_mode="docx", raw_data=_pdf())
     with pytest.raises(ReadingError, match="pdf materials require playable source bytes"):
@@ -575,7 +588,11 @@ def test_a_real_pdf_under_a_text_name_follows_the_declared_route(
 
     manifest = store.ingest(source)
 
-    assert (manifest.render_mode, manifest.extractor, manifest.has_raw_view) == ("text", "text", False)
+    assert (manifest.render_mode, manifest.extractor, manifest.has_raw_view) == (
+        "text",
+        "text",
+        False,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -650,9 +667,7 @@ def test_export_checks_the_original_with_a_single_open(
 
 
 @pytest.mark.parametrize("kind", sorted(NOT_PDF_BYTES))
-def test_page_render_declines_a_stored_non_pdf_and_leaves_it(
-    reading_home: Path, kind: str
-) -> None:
+def test_page_render_declines_a_stored_non_pdf_and_leaves_it(reading_home: Path, kind: str) -> None:
     store = ReadingStore()
     mid = _legacy_pdf_record(store, NOT_PDF_BYTES[kind])
     before = _tree(store.root)
@@ -663,9 +678,7 @@ def test_page_render_declines_a_stored_non_pdf_and_leaves_it(
 
 
 @pytest.mark.parametrize("kind", sorted(NOT_PDF_BYTES))
-def test_refresh_declines_a_stored_non_pdf_without_writing(
-    store: ReadingStore, kind: str
-) -> None:
+def test_refresh_declines_a_stored_non_pdf_without_writing(store: ReadingStore, kind: str) -> None:
     mid = _legacy_pdf_record(store, NOT_PDF_BYTES[kind])
     before = _tree(store.root)
 

@@ -710,6 +710,7 @@ class TestExtractPdfFailsClosed:
         assert not hasattr(document_extractor_module, "PdfReader")
         assert not hasattr(document_extractor_module, "_PypdfNotDecryptedError")
 
+
 # ---------------------------------------------------------------------------
 # Failure modes
 # ---------------------------------------------------------------------------

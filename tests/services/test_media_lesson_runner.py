@@ -28,7 +28,8 @@ from deeptutor.services.media.lesson_runner import (
     scene_requests,
     synchronised_seconds,
 )
-from tests.fixtures.synthetic_media import mp4_bytes, mp3_bytes, png_bytes, wav_bytes
+from tests.fixtures.synthetic_media import mp3_bytes, mp4_bytes, png_bytes, wav_bytes
+
 
 def _close(actual, expected, tol: float = 1e-6) -> bool:
     """Float comparison with an explicit tolerance, so no plugin is required."""
@@ -65,9 +66,7 @@ def _verified_build():
 TOOLS = assembly.MediaTools(
     ffmpeg="/usr/bin/ffmpeg", ffprobe="/usr/bin/ffprobe", build=_verified_build()
 )
-QUOTE = LessonQuote(
-    currency="USD", narration_usd_per_second=0.0001, visuals_usd_per_scene=0.01
-)
+QUOTE = LessonQuote(currency="USD", narration_usd_per_second=0.0001, visuals_usd_per_scene=0.01)
 
 
 def _segments(*, count: int = 2, support: str = "supported", seconds: float = 8.0):
