@@ -9,6 +9,8 @@ import { formatRelativeTime } from '@/lib/relative-time'
 interface LearningCardContentProps {
   title: string
   subtitle?: ReactNode
+  /** A second, quieter line of fact about this item (e.g. "2 of 3 started"). */
+  summary?: ReactNode
   icon: ReactNode
   updatedAt?: number
   progress?: number
@@ -18,6 +20,7 @@ interface LearningCardContentProps {
 export function LearningCardContent({
   title,
   subtitle,
+  summary,
   icon,
   updatedAt,
   progress,
@@ -32,6 +35,11 @@ export function LearningCardContent({
         <h3 className="truncate text-sm font-medium">{title}</h3>
         {subtitle && (
           <div className="mt-1 line-clamp-2 text-xs text-[var(--muted-foreground)]">{subtitle}</div>
+        )}
+        {summary && (
+          <div className="mt-0.5 line-clamp-1 text-[11px] text-[var(--muted-foreground)]/85">
+            {summary}
+          </div>
         )}
       </div>
       <div className="flex shrink-0 flex-col items-end gap-2">

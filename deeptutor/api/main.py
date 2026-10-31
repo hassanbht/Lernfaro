@@ -643,6 +643,7 @@ from deeptutor.api.routers.multi_user import router as multi_user_router  # noqa
 from deeptutor.api.routers.guardian import router as guardian_router  # noqa: E402
 from deeptutor.api.routers.audience import router as audience_router  # noqa: E402
 from deeptutor.api.routers.audience import require_guardian_audience  # noqa: E402
+from deeptutor.api.routers.adaptive import router as adaptive_router  # noqa: E402
 
 # Auth router is public — login/logout/register/status require no token
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
@@ -688,6 +689,17 @@ app.include_router(
     prefix="/api/multi-user",
     tags=["guardian"],
     dependencies=[Depends(require_auth), Depends(require_guardian_audience)],
+)
+
+# Adaptive study advice is account-level too: it is built from the learner's own
+# mastery evidence, and an account whose policy hides a surface still owns the
+# explanation of what it should study next. The handlers derive the learner
+# from the session and read the learning store inside that identity.
+app.include_router(
+    adaptive_router,
+    prefix="/api/adaptive",
+    tags=["adaptive"],
+    dependencies=[Depends(require_auth)],
 )
 app.include_router(question.router, prefix="/api/question", tags=["question"], dependencies=_auth)
 app.include_router(knowledge.router, prefix="/api", tags=["knowledge-bases"], dependencies=_auth)

@@ -295,6 +295,14 @@ class PendingQuestion(BaseModel):
     # One active interaction can present multiple independent questions. The
     # parent owns lifecycle only; answer keys and credit remain on its leaves.
     questions: list[PendingQuestion] = Field(default_factory=list)
+    # Learner-authored practice provenance and hints (Adaptive Practice). All
+    # server-side: ``public_pending_question`` never projects them, so a hint
+    # is only ever served by the explicit hint request, one level at a time.
+    practice_item_id: str = ""
+    origin: str = ""
+    hints: list[str] = Field(default_factory=list)
+    hints_revealed: int = 0
+    citation: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _validate_group(self) -> PendingQuestion:
@@ -616,6 +624,32 @@ class ReadingLearningRecords(BaseModel):
     activities: list[ReadingActivityRecord] = Field(default_factory=list)
 
 
+class PracticeItem(BaseModel):
+    """One learner-authored multiple-choice practice question.
+
+    Stored on the path aggregate (one store, one owner) and registered as a
+    real interaction only when practised. ``origin`` is always the learner:
+    nothing here is system-verified. ``citation`` is a validated ``SourceRef``
+    plus its public form when the learner cited a page of their own material;
+    an empty citation means "no source claimed", never "verified".
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    item_id: str
+    knowledge_point_id: str
+    prompt: str
+    options: list[PendingOption]
+    expected_label: str
+    explanation: str
+    hints: list[str] = Field(default_factory=list)
+    difficulty: str = ""
+    origin: Literal["learner_authored"] = "learner_authored"
+    citation: dict[str, Any] = Field(default_factory=dict)
+    status: Literal["published", "retired"] = "published"
+    created_at: float = Field(default_factory=time.time)
+
+
 class LearningProgress(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -666,6 +700,11 @@ class LearningProgress(BaseModel):
     # A single outstanding question; grading reads its expected answer so the
     # model never has to recall it across turns.
     pending_question: PendingQuestion | None = None
+    # Learner-authored practice questions for this path's objectives. Not an
+    # attempt and not evidence: registering one changes no mastery or schedule.
+    # ``exclude=True`` keeps keys/hints out of every ordinary ``model_dump``;
+    # the store's persistence helper adds them back explicitly.
+    practice_items: list[PracticeItem] = Field(default_factory=list, exclude=True)
     feynman_retries: dict[str, int] = Field(default_factory=dict)
     feynman_explanations: dict[str, str] = Field(default_factory=dict)
     stage_failure_counts: dict[str, int] = Field(default_factory=dict)
@@ -690,6 +729,7 @@ __all__ = [
     "RepetitionState",
     "ReviewTask",
     "PendingQuestion",
+    "PracticeItem",
     "InteractionStatus",
     "MasteryInteraction",
     "MasteryEvent",

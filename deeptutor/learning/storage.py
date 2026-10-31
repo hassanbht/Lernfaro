@@ -716,11 +716,21 @@ class LearningStore:
         return progress
 
     @staticmethod
-    def _progress_payload(progress: LearningProgress, revision: int, updated_at: float) -> str:
+    def _dump_state(progress: LearningProgress) -> dict[str, Any]:
+        """The persisted form. ``practice_items`` hold answer keys and hints, so
+        the model excludes them from every ordinary ``model_dump`` (API, prompts,
+        exports); only persistence adds them back."""
+
+        data = progress.model_dump(mode="json")
+        data["practice_items"] = [item.model_dump(mode="json") for item in progress.practice_items]
+        return data
+
+    @classmethod
+    def _progress_payload(cls, progress: LearningProgress, revision: int, updated_at: float) -> str:
         persisted = progress.model_copy(deep=True)
         persisted.version = revision
         persisted.updated_at = updated_at
-        return json.dumps(persisted.model_dump(mode="json"), ensure_ascii=False)
+        return json.dumps(cls._dump_state(persisted), ensure_ascii=False)
 
     @staticmethod
     def _sync_evidence_projection(
@@ -1750,7 +1760,7 @@ class LearningStore:
                         """,
                         (
                             path_id,
-                            json.dumps(progress.model_dump(mode="json"), ensure_ascii=False),
+                            json.dumps(self._dump_state(progress), ensure_ascii=False),
                             progress.created_at,
                             now,
                         ),

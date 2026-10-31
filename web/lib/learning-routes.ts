@@ -7,6 +7,7 @@ export const LEARNING_HUB = '/learning'
 export const BOOKS_HOME = `${LEARNING_HUB}/books`
 export const PRACTICE_HOME = `${LEARNING_HUB}/practice`
 export const MASTERY_HOME = `${LEARNING_HUB}/mastery`
+export const ADAPTIVE_PRACTICE_HOME = `${LEARNING_HUB}/adaptive-practice`
 export const READING_HOME = `${LEARNING_HUB}/reading`
 export const READING_MATERIALS = `${READING_HOME}/materials`
 export const WATCHING_HOME = `${LEARNING_HUB}/watching`

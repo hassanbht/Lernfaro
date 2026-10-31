@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   learningSurfaceStats,
+  readingStartCounts,
   recentLearningActivity,
   learningTodos,
   isWatchingSession,
+  shouldRefreshLearningIndex,
   type LearningSources,
 } from '../lib/learning-dashboard'
 import type { MasteryTopic } from '../lib/learning-api'
@@ -73,6 +75,18 @@ test('recent learning mixes four sources by epoch seconds and keeps six', () => 
   assert.equal(recent[4].title, 'Settings')
 })
 
+test('the hub always loads once, even in a tab that starts hidden', () => {
+  // A page can be born hidden — restored in a background tab, or opened by a
+  // browser that fires no visibility change for it. Skipping the first fetch
+  // left the hub on its skeleton until the reader focused the window.
+  assert.equal(shouldRefreshLearningIndex({ initial: true, busy: false, hidden: true }), true)
+  assert.equal(shouldRefreshLearningIndex({ initial: true, busy: false, hidden: false }), true)
+  // Later refreshes are still skipped while unseen, and never overlap.
+  assert.equal(shouldRefreshLearningIndex({ initial: false, busy: false, hidden: true }), false)
+  assert.equal(shouldRefreshLearningIndex({ initial: false, busy: false, hidden: false }), true)
+  assert.equal(shouldRefreshLearningIndex({ initial: true, busy: true, hidden: false }), false)
+})
+
 test('todos contain due active topics and paused or compiling books only', () => {
   const todos = learningTodos(sources)
   assert.deepEqual(
@@ -89,6 +103,116 @@ test('todos contain due active topics and paused or compiling books only', () =>
 test('watching accepts legacy preferences without claiming ordinary chats', () => {
   assert.equal(isWatchingSession(sources.watching[1]), true)
   assert.equal(isWatchingSession({ preferences: { capability: 'chat' } } as SessionSummary), false)
+})
+
+test('a reading card shows the collection progress the server derived', () => {
+  const readingWith = (progress: unknown) =>
+    ({
+      ...sources,
+      reading: [
+        {
+          ...sources.reading[0],
+          reading_progress: progress,
+        } as LearningSources['reading'][number],
+      ],
+      // Older rows would otherwise win the newest-first sort.
+      books: [],
+      mastery: [],
+      watching: [],
+    }) as LearningSources
+
+  const opened = recentLearningActivity(
+    readingWith({
+      percent: 0.8,
+      units_read: 4,
+      unit_count: 5,
+      materials_opened: 1,
+      materials_ready: 2,
+      last_read_at: 70,
+    })
+  )
+  assert.equal(opened[0].progress, 0.8)
+
+  // Nothing opened: the server answers null rather than "0% read", and the
+  // card must not draw a ring it cannot justify.
+  const untouched = recentLearningActivity(
+    readingWith({
+      percent: null,
+      units_read: 0,
+      unit_count: 12,
+      materials_opened: 0,
+      materials_ready: 1,
+      last_read_at: null,
+    })
+  )
+  assert.equal(untouched[0].progress, undefined)
+
+  // A payload from before the field existed behaves the same way.
+  assert.equal(recentLearningActivity(readingWith(undefined))[0].progress, undefined)
+})
+
+test('a reading card carries the counts behind its summary line', () => {
+  const readingWith = (progress: unknown) =>
+    ({
+      ...sources,
+      reading: [{ ...sources.reading[0], reading_progress: progress } as LearningSources['reading'][number]],
+      books: [],
+      mastery: [],
+      watching: [],
+    }) as LearningSources
+
+  const partial = recentLearningActivity(
+    readingWith({
+      percent: 0.4,
+      units_read: 8,
+      unit_count: 20,
+      materials_opened: 2,
+      materials_ready: 3,
+      last_read_at: 70,
+    })
+  )
+  assert.deepEqual(readingStartCounts(partial[0]), { started: 2, ready: 3 })
+
+  // Nothing opened yet: a true "0 of 3", never a percentage.
+  const untouched = recentLearningActivity(
+    readingWith({
+      percent: null,
+      units_read: 0,
+      unit_count: 0,
+      materials_opened: 0,
+      materials_ready: 3,
+      last_read_at: null,
+    })
+  )
+  assert.equal(untouched[0].progress, undefined)
+  assert.deepEqual(readingStartCounts(untouched[0]), { started: 0, ready: 3 })
+
+  // A payload with no counts at all draws no summary, rather than "0 of 0".
+  assert.equal(readingStartCounts(recentLearningActivity(readingWith(undefined))[0]), null)
+})
+
+test('the summary counts cannot claim more started than readable, or survive nonsense', () => {
+  assert.deepEqual(readingStartCounts({ startedMaterials: 3, readyMaterials: 3 }), {
+    started: 3,
+    ready: 3,
+  })
+  assert.deepEqual(readingStartCounts({ startedMaterials: 0, readyMaterials: 0 }), {
+    started: 0,
+    ready: 0,
+  })
+  // Stale payload: more opened than the collection now holds readable.
+  assert.deepEqual(readingStartCounts({ startedMaterials: 5, readyMaterials: 2 }), {
+    started: 2,
+    ready: 2,
+  })
+  // Negative and fractional numbers cannot become a claim either.
+  assert.deepEqual(readingStartCounts({ startedMaterials: -1, readyMaterials: 2.7 }), {
+    started: 0,
+    ready: 2,
+  })
+  // Unknown denominators are not a measurement.
+  assert.equal(readingStartCounts({ startedMaterials: 1 }), null)
+  assert.equal(readingStartCounts({ readyMaterials: Number.NaN }), null)
 })
 
 test('surface stats count each kind and name the piece of it touched last', () => {

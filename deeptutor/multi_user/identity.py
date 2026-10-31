@@ -395,6 +395,14 @@ def delete_user(username: str) -> bool:
         delete_feedback_for_user(user_id)
     except Exception:
         logger.exception("Could not clean up guardian feedback after user deletion")
+    try:
+        from .adaptive_store import delete_adaptive_for_user
+
+        # Study recommendations are this account's own advice history; nothing
+        # else references them, and no other account can read them.
+        delete_adaptive_for_user(user_id)
+    except Exception:
+        logger.exception("Could not clean up study recommendations after user deletion")
     return True
 
 
