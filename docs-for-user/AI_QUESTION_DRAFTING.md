@@ -6,6 +6,9 @@ into Adaptive Practice. **Live generation is off.** No generation provider has b
 approved for this feature, so the UI explains that and offers manual authoring
 instead. Everything below the provider gate is built and tested with a
 deterministic test generator only. That proves the workflow, not question quality.
+Provider qualification, the quality-evaluation harness, request and storage limits,
+and the owner decision package are in
+[AI_QUESTION_DRAFTING_EVALUATION.md](AI_QUESTION_DRAFTING_EVALUATION.md).
 
 ## Where it lives
 
@@ -39,13 +42,18 @@ validation, limits and duplicate check as manual authoring, and it is marked
    - a strict schema check (unknown fields such as `mastery` or `approved` are refused);
    - 2–4 options with exactly one correct and no duplicates;
    - exactly two hints that don't reveal the answer;
-   - a known difficulty and the requested language;
+   - a known difficulty and the requested language, written in that language's
+     script (a real generator labelling English text "fa-IR" is refused as
+     `script_mismatch`);
    - a policy-leak check;
    - evidence: every quote must appear on a selected page of the pinned
      version. A page number the model names on its own is never a citation.
 
    Rejected questions are counted by code. Nothing is stored until the whole
-   response has been checked, so a cancelled request leaves no trace.
+   response has been checked, so a cancelled request leaves no drafts. It still
+   counts against the account's generation budget. Budgets, the
+   one-request-at-a-time rule, expiry of unreviewed drafts after 30 days and the
+   retention of closed drafts are listed in the evaluation guide, §8.
 4. **Review.** Every draft is labelled "AI-generated draft — not yet verified". The
    owner sees the proposed key, explanation, hints, objective and quoted evidence,
    with a link to the cited page image. Edits are revalidated and versioned.
@@ -74,18 +82,23 @@ Generation is enabled only by an operator setting
 | anything else | disabled: `provider_unknown` |
 
 A configured chat model is not an approved one. Switching the model disables
-drafting (`approved_model_mismatch`). There is no fallback.
+drafting (`approved_model_mismatch`). The adapter also re-checks the model at call
+time and sends the request with that one configuration snapshot. There is no
+fallback. Operators may tune `DEEPTUTOR_QUESTION_DRAFTING_HOURLY_LIMIT` and
+`DEEPTUTOR_QUESTION_DRAFTING_DAILY_LIMIT`, within ceilings.
 
-### Before activating a real provider (owner decision, not done in Phase 4.16)
+### Before activating a real provider (owner decision, not done in Phases 4.16 and 4.16.1)
+
+The full decision list is in the evaluation guide, §10. In short:
 
 1. Choose the provider and model, and confirm the account's data-processing terms
    cover learners' private PDFs.
 2. Approve the provider in the egress allowlist (`approved_providers`) through the
    normal security review. Don't loosen the allowlist for this feature alone.
-3. Evaluate drafts on synthetic and owner-approved documents in each language you
-   intend to enable, with native reviewers. Persian must not be judged with
-   `qwen2.5:7b-instruct`. Check ambiguity, distractors that are also correct,
-   unsupported explanations, revealing hints and citation support.
+3. Run the evaluation harness (`python -m deeptutor.learning.drafting_eval`) on the
+   synthetic corpus, and have every intended language reviewed with the scorecard
+   by a qualified native reviewer. Enable only languages whose verdict is
+   `meets_thresholds`. Persian must not be judged with `qwen2.5:7b-instruct`.
 4. Set the three variables above, restart, and confirm `GET
    /api/mastery-paths/practice/drafting/status` reports the expected model and
    languages.
@@ -96,6 +109,8 @@ drafting (`approved_model_mismatch`). There is no fallback.
 - `deeptutor/learning/tests/test_question_drafting.py`: gate, validation codes,
   injection, provenance, stale sources, idempotency, cancellation, timeouts,
   approval without learning-state change, and the HTTP boundary.
+- `deeptutor/learning/tests/test_drafting_eval.py`: corpus integrity, critical
+  checks, reviewer signals, runner, replay and scorecard verdicts.
 - `tests/multi_user/test_question_drafting_isolation.py`: cross-account isolation
   and the adults-only gate.
 - `web/tests/question-drafts.spec.tsx`, `web/tests/question-draft-display.test.ts`:
