@@ -182,6 +182,19 @@ def collect_violations() -> list[Violation]:
             Violation("ssl_verify_disabled", "system.json `disable_ssl_verify` must be false.")
         )
 
+    # The experimental upstream "typescript-native" chat engine sends provider
+    # requests from a Node process, outside the egress allowlist and the answer
+    # guard enforced here. The "python" and "typescript" schedulers keep every
+    # provider/tool effect in this process and stay allowed.
+    if os.environ.get("DEEPTUTOR_CHAT_ENGINE", "").strip().lower() == "typescript-native":
+        violations.append(
+            Violation(
+                "chat_engine_unreviewed",
+                "DEEPTUTOR_CHAT_ENGINE=typescript-native is not approved for production: its "
+                "provider calls bypass the egress allowlist. Use python or typescript.",
+            )
+        )
+
     from deeptutor.services.app_update import upstream_updates_allowed
 
     if upstream_updates_allowed():

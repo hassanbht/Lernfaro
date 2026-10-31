@@ -131,6 +131,23 @@ def test_disabled_tls_verification_and_upstream_updates_are_refused(
     assert "upstream_updates_enabled" in codes
 
 
+@pytest.mark.parametrize(
+    ("engine", "refused"),
+    [
+        ("typescript-native", True),
+        (" TypeScript-Native ", True),
+        ("typescript", False),
+        ("python", False),
+    ],
+)
+def test_native_typescript_chat_engine_is_refused_in_production(
+    secure_settings: dict, monkeypatch: pytest.MonkeyPatch, engine: str, refused: bool
+) -> None:
+    """The native engine calls providers from Node, outside the egress allowlist."""
+    monkeypatch.setenv("DEEPTUTOR_CHAT_ENGINE", engine)
+    assert ("chat_engine_unreviewed" in _codes()) is refused
+
+
 def test_malformed_approval_entries_are_refused(
     secure_settings: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
