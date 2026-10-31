@@ -55,6 +55,9 @@ class ZoteroSearchClient:
             raise ValueError("Zotero query must be a non-empty string.")
         if not _LIBRARY_ID_RE.fullmatch(user_id):
             raise ValueError("Zotero user ID must be a non-empty URL-safe identifier.")
+        from deeptutor.services.security.egress import require_provider
+
+        require_provider("research:zotero")
 
         try:
             limit = min(max(int(max_results), 1), MAX_LIMIT)

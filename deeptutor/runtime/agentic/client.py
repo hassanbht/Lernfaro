@@ -239,7 +239,10 @@ def build_openai_client(config: LLMClientConfig) -> Any:
     and prevents a new allocator/socket high-water mark on every turn.
     """
     from deeptutor.services.llm.metrics import instrument_client
+    from deeptutor.services.security.egress import require_model_provider
 
+    # Production egress policy, before the pool: a cached client is no exception.
+    require_model_provider("llm", config.binding, config.base_url)
     disable_ssl_verify = bool(load_system_settings()["disable_ssl_verify"])
     try:
         loop = asyncio.get_running_loop()

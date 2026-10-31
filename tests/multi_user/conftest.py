@@ -139,3 +139,75 @@ def seed_user(mu_isolated_root):
         return save_user(username, hash_password(password), role=role)  # type: ignore[arg-type]
 
     return _seed
+
+
+class AuthWorld:
+    """Real token authentication over the isolated account store (Phase 4.4).
+
+    Accounts are real records in the tmp store and tokens are real signed JWTs,
+    so every protected entry point exercises the production resolution path
+    (signature -> expiry -> *current* account state) rather than a stub.
+    """
+
+    SECRET = "test-secret-phase-44"
+
+    def __init__(self) -> None:
+        from deeptutor.services import auth as auth_service
+        from deeptutor.services.auth import hash_password
+
+        self._auth = auth_service
+        self._hash = hash_password
+        # The first account of an empty store is promoted to admin.
+        self.root = self.create("root", role="admin")
+
+    def create(self, username: str, *, role: str = "user", preset: str = "standard") -> dict:
+        from deeptutor.multi_user.identity import save_user
+
+        return save_user(username, self._hash(f"{username}-password"), role=role, preset=preset)  # type: ignore[arg-type]
+
+    def token(self, username: str, *, role: str | None = None, user_id: str | None = None) -> str:
+        """A signed token; claims default to the account's current record."""
+        from deeptutor.multi_user.identity import get_user
+
+        record = get_user(username) or {}
+        return self._auth.create_token(
+            username,
+            role if role is not None else str(record.get("role") or "user"),
+            user_id if user_id is not None else str(record.get("id") or ""),
+        )
+
+    def headers(self, username: str, **claims) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token(username, **claims)}"}
+
+    def raw_token(self, claims: dict, *, secret: str | None = None) -> str:
+        from jose import jwt
+
+        return jwt.encode(claims, secret or self.SECRET, algorithm="HS256")
+
+    def set_disabled(self, username: str, disabled: bool = True) -> None:
+        from deeptutor.multi_user import identity
+
+        assert identity.set_disabled(username, disabled)
+
+    def set_role(self, username: str, role: str) -> None:
+        from deeptutor.multi_user import identity
+
+        assert identity.set_role(username, role)  # type: ignore[arg-type]
+
+    def delete(self, username: str) -> None:
+        from deeptutor.multi_user import identity
+
+        assert identity.delete_user(username)
+
+
+@pytest.fixture
+def auth_world(mu_isolated_root, monkeypatch) -> AuthWorld:
+    from deeptutor.api.routers import auth as auth_router
+    from deeptutor.services import auth as auth_service
+
+    monkeypatch.setattr(auth_service, "AUTH_ENABLED", True)
+    monkeypatch.setattr(auth_service, "AUTH_SECRET", AuthWorld.SECRET)
+    monkeypatch.setattr(auth_service, "POCKETBASE_ENABLED", False)
+    monkeypatch.setattr(auth_router, "AUTH_ENABLED", True)
+    monkeypatch.setattr(auth_router, "POCKETBASE_ENABLED", False)
+    return AuthWorld()

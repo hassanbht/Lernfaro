@@ -106,3 +106,45 @@ def log_guardian_action(
     if summary:
         payload["summary"] = summary
     _write(payload)
+
+
+def read_admin_actions(
+    *,
+    prefix: str = "",
+    target_user_id: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Most recent privileged actions, newest first.
+
+    Reads the same append-only log :func:`log_admin_action` writes. Entries are
+    already secret-free by construction (callers pass short summaries), so this
+    only filters and reverses them; it never returns raw file content.
+    """
+    path = _audit_file()
+    if not path.exists():
+        return []
+    bounded = max(1, min(int(limit), 500))
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return []
+    found: list[dict[str, Any]] = []
+    for line in reversed(lines):
+        if len(found) >= bounded:
+            break
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            entry = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        action = str(entry.get("action") or "")
+        if prefix and not action.startswith(prefix):
+            continue
+        if target_user_id and str(entry.get("target_user_id") or "") != target_user_id:
+            continue
+        found.append(entry)
+    return found

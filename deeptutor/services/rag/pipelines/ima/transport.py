@@ -53,6 +53,10 @@ class ImaTransport:
         timeout: float = DEFAULT_TIMEOUT,
         transport: Optional[httpx.AsyncBaseTransport] = None,
     ) -> None:
+        from deeptutor.services.security.egress import require_provider
+
+        # Tencent IMA is a remote service: refused in production unless approved.
+        require_provider("rag:tencent_ima")
         self.config = config
         self.timeout = timeout
         self.transport = transport

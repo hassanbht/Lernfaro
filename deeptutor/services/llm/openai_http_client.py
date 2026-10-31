@@ -33,7 +33,9 @@ def disable_ssl_verify_enabled() -> bool:
     """Return whether outbound TLS verification should be disabled."""
     if not load_system_settings()["disable_ssl_verify"]:
         return False
-    if os.getenv("ENVIRONMENT", "").strip().lower() in {"prod", "production"}:
+    from deeptutor.services.security.production import production_mode
+
+    if production_mode():
         raise LLMConfigError("DISABLE_SSL_VERIFY is not allowed in production")
     global _warning_logged
     with _warning_lock:

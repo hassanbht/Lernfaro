@@ -89,6 +89,12 @@ async def fetch_url_as_markdown(
     :py:func:`_is_disallowed_host`. Both default to real production
     behaviour; tests inject stubs to bypass DNS or network I/O.
     """
+    from deeptutor.services.security.egress import ExternalProviderDenied, require_provider
+
+    try:
+        require_provider("web:fetch")
+    except ExternalProviderDenied as exc:
+        return FetchOutcome(ok=False, error=str(exc))
     url_clean = (url or "").strip().strip("`\"'")
     parsed = urlparse(url_clean)
     if parsed.scheme.lower() not in ALLOWED_SCHEMES:

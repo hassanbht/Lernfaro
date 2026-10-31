@@ -150,11 +150,32 @@ def get_admin_path_service() -> PathService:
     return get_path_service_for_scope(admin_scope())
 
 
+def deployment_path_service() -> PathService:
+    """The deployment's own (admin-workspace) paths; needs no identity.
+
+    For import-time constants and system code that is not acting for an
+    account. Request code must use :func:`get_current_path_service`, which
+    fails closed instead of falling back to this.
+    """
+    return PathService.get_instance()
+
+
 def get_account_path_service() -> PathService:
-    from .context import get_current_user_or_none
+    from .context import (
+        MissingIdentityError,
+        current_system_purpose,
+        get_current_user_or_none,
+        strict_path_resolution,
+    )
 
     user = get_current_user_or_none()
-    if user is None:
+    if user is None or current_system_purpose():
+        if user is None and strict_path_resolution():
+            # While serving, an unset identity must never resolve to the shared
+            # admin workspace. (Start-up and single-user local runs may.)
+            raise MissingIdentityError("No authenticated identity is bound to this operation.")
+        # A named system actor is deployment-level work: it uses the deployment's
+        # own (re-homeable) paths, exactly as the implicit fallback used to.
         return PathService.get_instance()
     if user.scope.kind == "user":
         ensure_scope_workspace(user.scope)
@@ -181,11 +202,20 @@ def _resolve_owner() -> tuple[str, PathService]:
     """
     from deeptutor.services.partners.scope import is_partner_user_id
 
-    from .context import get_current_user_or_none
+    from .context import (
+        MissingIdentityError,
+        current_system_purpose,
+        get_current_user_or_none,
+        identity_required,
+    )
 
     user = get_current_user_or_none()
-    if user is None:
-        # No request scope: CLI runs and background jobs act as the deployment.
+    if user is None or current_system_purpose():
+        if user is None and identity_required():
+            # CLI and deployment jobs enter a named system actor instead; an
+            # unidentified caller must not receive the admin account's secrets.
+            raise MissingIdentityError("No authenticated identity is bound to this operation.")
+        # Single-user local run, or a named system actor: the deployment's owner.
         return LOCAL_ADMIN_ID, PathService.get_instance()
     if is_partner_user_id(user.id):
         # A partner is a synthetic user, not a person: it has a workspace but no

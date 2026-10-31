@@ -205,6 +205,11 @@ async def message_connection(name: str, payload: SubagentMessageRequest):
         raise HTTPException(status_code=400, detail=f"Unknown agent kind: {kind!r}")
 
     config = load_subagent_settings().backend(kind)
+    from deeptutor.services.subagent.policy import subagent_refusal
+
+    refusal = subagent_refusal(backend, config)
+    if refusal:
+        raise HTTPException(status_code=403, detail=refusal)
     skey = session_key(payload.chat_session_id, name) if payload.chat_session_id else ""
     resume_id = get_session(skey) if skey else None
 

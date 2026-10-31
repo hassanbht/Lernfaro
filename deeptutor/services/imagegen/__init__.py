@@ -34,6 +34,10 @@ async def generate_image(
     if not prompt:
         raise GenerationProviderError("Cannot generate an image from an empty prompt.")
     config = resolve_imagegen_runtime_config(catalog=catalog)
+    from deeptutor.services.security.egress import require_model_provider
+
+    # Production egress policy: no prompt leaves for an unapproved provider.
+    require_model_provider("imagegen", config.provider_name, config.base_url)
     if size:
         config.size = size
     if quality:

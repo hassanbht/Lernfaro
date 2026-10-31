@@ -153,8 +153,16 @@ class WebSourceSyncScheduler:
         source_keys: set[tuple[str, str, str]] = set()
         sources: dict[tuple[str, str, str], dict[str, Any]] = {}
         scanned_owner_ids: set[str] = set()
+        from deeptutor.multi_user.context import account_active
+
         for owner_id in owner_ids:
             owner_sources: dict[tuple[str, str, str], dict[str, Any]] = {}
+            if not await asyncio.to_thread(account_active, owner_id):
+                # A deleted/disabled account (or an unreadable account store)
+                # keeps its files but gets no scheduled work: scanning it as
+                # empty reconciles its queued jobs away.
+                scanned_owner_ids.add(owner_id)
+                continue
             try:
                 owner_manager = await asyncio.to_thread(self._manager_for_owner, owner_id)
                 for kb_name, source in owner_manager.get_all_web_sources():

@@ -72,6 +72,12 @@ async def fetch_image_from_url(url: str) -> tuple[bytes, str]:
     """
     if not is_valid_image_url(url):
         raise ImageError(f"Invalid image URL: {url}")
+    from deeptutor.services.security.egress import ExternalProviderDenied, require_provider
+
+    try:
+        require_provider("web:fetch")
+    except ExternalProviderDenied as exc:
+        raise ImageError(str(exc)) from exc
 
     logger.info(f"Fetching image from URL: {url[:100]}...")
 

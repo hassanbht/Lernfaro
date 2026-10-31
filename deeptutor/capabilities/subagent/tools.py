@@ -154,6 +154,14 @@ class ConsultSubagentTool(BaseTool):
         async def on_event(event: SubagentEvent) -> None:
             await _stream(event.kind, event.text, event.meta)
 
+        # Production policy first: nothing is staged or launched when refused.
+        from deeptutor.services.subagent.policy import subagent_refusal
+
+        refusal = subagent_refusal(backend, spec.get("config"))
+        if refusal:
+            await _stream("error", refusal)
+            return ToolResult(content=refusal, success=False)
+
         # Materialize any forwarded images (gated by the per-backend
         # ``forward_images`` setting) to a temp dir the CLI can ingest; cleaned up
         # in ``finally`` once the run ends.

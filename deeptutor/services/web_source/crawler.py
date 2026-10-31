@@ -201,6 +201,9 @@ async def _fetch_page(
     Retries up to ``_MAX_RETRIES`` times on transient status codes (429,
     5xx) and network errors, with exponential backoff.
     """
+    from deeptutor.services.security.egress import require_provider
+
+    require_provider("web:fetch")
     current_url = url
     redirects = 0
     attempt = 0

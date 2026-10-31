@@ -122,6 +122,14 @@ def _run_provider(
     provider_kwargs: dict[str, Any],
 ) -> tuple[WebSearchResponse, bool]:
     """Run one query through *provider_name*, also reporting answer support."""
+    from deeptutor.services.security.egress import provider_id, require_provider
+
+    # Before the provider (or ddgs) is even constructed.
+    require_provider(
+        provider_id("search", provider_name),
+        endpoint=provider_kwargs.get("base_url"),
+        local_capable=provider_name == "searxng",
+    )
     search_provider = get_provider(provider_name, **provider_kwargs)
     _logger.info(f"[{search_provider.name}] Searching: {query[:50]}...")
     response = search_provider.search(query, **provider_kwargs)
@@ -170,12 +178,38 @@ def web_search(
 
     api_key, base_url = _credentials_for(provider_name, resolved)
     base_url = provider_kwargs.get("base_url") or base_url
+
+    from deeptutor.services.security.egress import provider_allowed, provider_id
+
+    def _approved(name: str, url: str | None) -> bool:
+        return provider_allowed(
+            provider_id("search", name), endpoint=url, local_capable=name == "searxng"
+        )
+
+    # Production egress policy: a denied provider is refused, never replaced by
+    # another remote engine (DuckDuckGo via ddgs included).
+    if not _approved(provider_name, base_url):
+        return _disabled_result(
+            query,
+            provider_name,
+            error_code="search_provider_not_approved",
+            answer=(
+                f"Web search provider '{provider_name}' is not approved for this production "
+                "deployment; the query was not sent."
+            ),
+        )
+
     missing = search_missing_credential(provider_name, api_key, base_url)
     if missing:
         spec = search_provider_spec(provider_name)
         if spec is not None and not spec.soft_fallback:
             raise ValueError(
                 f"{provider_name} requires {missing} (profile.{missing} in Settings > Catalog)."
+            )
+        if not _approved(SEARCH_FALLBACK_PROVIDER, None):
+            raise ValueError(
+                f"{provider_name} requires {missing}, and the {SEARCH_FALLBACK_PROVIDER} "
+                "fallback is not an approved provider."
             )
         _logger.warning(
             f"{provider_name} missing {missing}, falling back to {SEARCH_FALLBACK_PROVIDER}."
@@ -194,7 +228,14 @@ def web_search(
     # A rate-limited or unreachable engine costs the query its first choice, not
     # the whole turn: fall through the user's other configured search profiles
     # and finally the credential-free provider, recording what was skipped.
-    attempts: list[str] = [provider_name, *search_fallback_candidates(provider_name)]
+    attempts: list[str] = [
+        provider_name,
+        *(
+            candidate
+            for candidate in search_fallback_candidates(provider_name)
+            if _approved(candidate, _credentials_for(candidate, resolved)[1])
+        ),
+    ]
     failures: list[str] = []
     response: WebSearchResponse | None = None
     supports_answer = False

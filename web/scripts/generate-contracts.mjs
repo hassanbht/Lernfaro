@@ -8,8 +8,18 @@ import { format } from "prettier";
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(scriptDirectory, "..");
 const schemaRoot = path.join(webRoot, "contracts", "schema");
-const generatedRoot = path.join(webRoot, "contracts", "generated");
+// The destination is overridable so the regression suite can run this script
+// against fixture copies without touching the checked-in contracts.
+const generatedRoot = process.env.DEEPTUTOR_CONTRACTS_OUTPUT
+  ? path.resolve(process.env.DEEPTUTOR_CONTRACTS_OUTPUT)
+  : path.join(webRoot, "contracts", "generated");
+const generatedLabel = path.relative(webRoot, generatedRoot) || ".";
 const check = process.argv.includes("--check");
+
+// A Windows checkout with `core.autocrlf` rewrites these files to CRLF while
+// the generator emits LF. Git stores LF, so that difference is not drift. A
+// real change to a key, schema field, or route still differs after this step.
+const normalizeLineEndings = (text) => text.replace(/\r\n/g, "\n");
 const temporaryRoot = mkdtempSync(path.join(tmpdir(), "deeptutor-contracts-"));
 
 const outputs = [
@@ -72,15 +82,22 @@ try {
       if (error.code !== "ENOENT") throw error;
     }
 
-    if (current === generated) continue;
+    if (
+      current !== null &&
+      normalizeLineEndings(current) === normalizeLineEndings(generated)
+    ) {
+      continue;
+    }
     hasDrift = true;
     if (check) {
-      console.error(`Generated contract is stale: contracts/generated/${output.name}`);
+      console.error(
+        `Generated contract is stale: ${path.join(generatedLabel, output.name)}`,
+      );
       continue;
     }
     mkdirSync(generatedRoot, { recursive: true });
     writeFileSync(target, generated, "utf8");
-    console.log(`Updated contracts/generated/${output.name}`);
+    console.log(`Updated ${path.join(generatedLabel, output.name)}`);
   }
 } finally {
   rmSync(temporaryRoot, { recursive: true, force: true });

@@ -73,6 +73,10 @@ async def synthesize_with_timeout(
     adapter: BaseTTSAdapter, text: str, config: TTSConfig
 ) -> tuple[bytes, str]:
     """One deadline covers synthesis, streams and audio downloads in every entry point."""
+    from deeptutor.services.security.egress import require_model_provider
+
+    # Production egress policy: no text leaves for an unapproved TTS provider.
+    require_model_provider("tts", config.provider_name, config.base_url)
     try:
         async with asyncio.timeout(config.request_timeout):
             return await adapter.synthesize(text, config)

@@ -42,7 +42,7 @@ def _clean_answers(value: Any) -> list[dict[str, Any]] | None:
 
 @router.websocket("/ws")
 async def unified_websocket(ws: WebSocket) -> None:
-    from deeptutor.api.routers.auth import ws_auth_failed, ws_require_auth
+    from deeptutor.api.routers.auth import ws_auth_failed, ws_require_auth, ws_session_valid
     from deeptutor.app.container import get_application_container
     from deeptutor.multi_user.context import reset_current_user
 
@@ -179,6 +179,12 @@ async def unified_websocket(ws: WebSocket) -> None:
     try:
         while not closed:
             raw = await ws.receive_text()
+            if not ws_session_valid(ws):
+                # Deleted, disabled or expired since the handshake: stop acting
+                # on stale authority and end the session.
+                closed = True
+                await ws.close(code=4001)
+                break
             try:
                 decoded = json.loads(raw)
             except json.JSONDecodeError:

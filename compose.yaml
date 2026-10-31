@@ -33,7 +33,7 @@
 #     Files you create on the host are visible as your own user inside.
 #   * Host-side port bindings are LOOPBACK ONLY (127.0.0.1:). Drop the
 #     `127.0.0.1:` prefix to expose on all interfaces.
-#   * Two services: `deeptutor` (backend+frontend in one GHCR image, run
+#   * Two services: `deeptutor` (backend+frontend in one locally built image, run
 #     under supervisord) and `pocketbase` (optional auth/storage sidecar).
 #     The sandbox-runner sidecar from docker-compose.yml is intentionally
 #     NOT included: the main app falls back to bwrap (Linux, if installed
@@ -135,9 +135,15 @@ services:
   # the supervisord children's environment, so changing ports/auth/providers
   # means editing JSONs + `podman compose restart`.
   deeptutor:
-    image: ghcr.io/hkuds/deeptutor:latest
+    # Built from this checkout (same Dockerfile `production` target that the
+    # upstream image was built from). Never pull `ghcr.io/hkuds/deeptutor`: that
+    # is the upstream project's image, not this product. Re-run with
+    # `podman compose -f compose.yaml up -d --build` after changing source.
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
     container_name: deeptutor
-    pull_policy: always
     restart: unless-stopped
     userns_mode: keep-id
     read_only: true
@@ -180,6 +186,16 @@ services:
       - TZ=${TZ:-UTC}
       - DEEPTUTOR_WORKSPACE_ROOT=/workspace
       - DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS=/workspace
+      # The product serves adults only. The production image refuses to start
+      # without this declaration (audience_undeclared); see
+      # docs-for-user/PRODUCTION_SECURITY_AND_EGRESS.md.
+      - DEEPTUTOR_PRODUCT_AUDIENCE=adults_only
+      # Optional Archil disk persistence for sandbox workspaces (see .env.example).
+      # Empty values leave workspaces run-local.
+      - ARCHIL_API_KEY=${ARCHIL_API_KEY:-}
+      - ARCHIL_REGION=${ARCHIL_REGION:-}
+      - ARCHIL_DISK_ID=${ARCHIL_DISK_ID:-}
+      - ARCHIL_DISK_NAME=${ARCHIL_DISK_NAME:-}
       # Local LLM (LM Studio / Ollama / vLLM) base URLs in
       # data/user/settings/model_catalog.json should use
       # `http://host.containers.internal:PORT` (podman) — NOT localhost,

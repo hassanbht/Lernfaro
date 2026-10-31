@@ -21,6 +21,10 @@ def _sdk_types():
 @lru_cache(maxsize=1)
 def _cloud_sdk_client(api_key: str):
     """Reuse the SDK's MCP bridge until the global Cloud key changes."""
+    from deeptutor.services.security.egress import require_provider
+
+    # PageIndex Cloud receives whole documents: refused unless approved.
+    require_provider("rag:pageindex_cloud")
     cloud_type, _ = _sdk_types()
     return cloud_type(api_key)
 

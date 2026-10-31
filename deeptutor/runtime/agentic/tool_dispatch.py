@@ -46,6 +46,7 @@ from deeptutor.runtime.agentic.tool_arg_guard import (
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.utils.json_parser import parse_json_response
+from deeptutor.utils.public_error import public_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +118,11 @@ class DispatchOutcome:
     tool_messages: list[dict[str, Any]] = field(default_factory=list)
     model_messages: list[dict[str, Any]] = field(default_factory=list, repr=False)
     tool_metadata_by_id: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: ``tool_call_id -> success`` for every call that actually reached the tool.
+    #: A *requested* mutation is not an executed one: a rejected or failed call
+    #: leaves state untouched, so anything that reasons about side effects has to
+    #: read this rather than the model's tool-call list.
+    succeeded_by_id: dict[str, bool] = field(default_factory=dict)
     terminate: bool = False
     terminate_payload: dict[str, Any] | None = None
     pause: bool = False
@@ -810,6 +816,10 @@ async def execute_tool_call(
         # every failure mode — raise, missing tool — closes the sub-trace with a
         # terminal state instead of leaving a row that reads as completed.
         logger.error("Tool %s failed", tool_name, exc_info=True)
+        # Every string below is rendered or fed back to the model. A tool that
+        # failed on a document names the file it opened, and that can be an
+        # absolute path on this machine; the traceback above keeps it server-side.
+        safe_error = public_error_message(exc, fallback=f"{tool_name} failed")
         if status_meta is not None:
             # A raising tool closes its sub-trace with a terminal *progress*
             # event, not a stream ERROR. The frontend keys terminality off
@@ -822,9 +832,9 @@ async def execute_tool_call(
             emit = stream.error if retrieve_meta is not None else stream.progress
             await emit(
                 (
-                    f"Retrieve failed: {exc}"
+                    f"Retrieve failed: {safe_error}"
                     if retrieve_meta is not None
-                    else f"{tool_name} failed: {exc}"
+                    else f"{tool_name} failed: {safe_error}"
                 ),
                 source=source,
                 stage=stage,
@@ -832,10 +842,10 @@ async def execute_tool_call(
                     status_meta,
                     trace_kind="call_status",
                     call_state="error",
-                    error=str(exc),
+                    error=safe_error,
                 ),
             )
-        cause = str(exc) or exc.__class__.__name__
+        cause = safe_error
         failure_msg = (
             tool_error_message_factory(tool_name, cause)
             if tool_error_message_factory is not None
@@ -845,7 +855,7 @@ async def execute_tool_call(
             "result_text": failure_msg,
             "success": False,
             "sources": [],
-            "metadata": {"error": str(exc)},
+            "metadata": {"error": safe_error},
             "terminate_turn": False,
             "pause_for_user": None,
         }
@@ -873,6 +883,7 @@ async def _collect_outcome(
     model_messages: list[dict[str, Any]] = []
     model_image_count = 0
     tool_metadata_by_id: dict[str, dict[str, Any]] = {}
+    succeeded_by_id: dict[str, bool] = {}
     terminate = False
     terminate_payload: dict[str, Any] | None = None
     pause = False
@@ -926,6 +937,7 @@ async def _collect_outcome(
                     model_image_count += image_count
         if isinstance(tool_extra_meta, dict) and tool_extra_meta:
             tool_metadata_by_id[tool_call_id] = dict(tool_extra_meta)
+        succeeded_by_id[tool_call_id] = bool(result.get("success"))
         if result.get("terminate_turn") and not terminate:
             terminate = True
             terminate_payload = {
@@ -947,6 +959,7 @@ async def _collect_outcome(
         tool_messages=tool_messages,
         model_messages=model_messages,
         tool_metadata_by_id=tool_metadata_by_id,
+        succeeded_by_id=succeeded_by_id,
         terminate=terminate,
         terminate_payload=terminate_payload,
         pause=pause,

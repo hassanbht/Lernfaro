@@ -89,6 +89,9 @@ async def download_media(
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> ImaMediaContent:
     """Stream a COS media URL into memory, bounded by :data:`MAX_MEDIA_BYTES`."""
+    from deeptutor.services.security.egress import require_provider
+
+    require_provider("rag:tencent_ima")
     validate_media_url(url)
     async with httpx.AsyncClient(
         timeout=timeout,

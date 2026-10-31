@@ -71,6 +71,10 @@ def get_pb_client():
         raise RuntimeError(
             "PocketBase is not configured. Set integrations.pocketbase_url to enable it."
         )
+    from deeptutor.services.security.egress import require_provider
+
+    # Sessions, accounts and KB metadata go here: loopback, or approved.
+    require_provider("storage:pocketbase", endpoint=pocketbase_url, local_capable=True)
 
     cache_key = f"{pocketbase_url}|{admin_email}"
     if _client_initialised and _client_key == cache_key:
@@ -157,8 +161,16 @@ def validate_pb_token(token: str) -> dict[str, Any] | None:
         return payload
 
     except Exception as exc:
-        logger.debug(f"PocketBase token validation failed: {exc}")
-        return None
+        # A rejected token (deleted/disabled record, bad signature) answers with
+        # an HTTP status; anything else means PocketBase could not be asked, which
+        # is not evidence that the token is valid *or* invalid -- fail closed.
+        if getattr(exc, "status", None) in (400, 401, 403, 404):
+            logger.debug("PocketBase rejected the token (%s)", type(exc).__name__)
+            return None
+        from deeptutor.services.auth import AuthBackendUnavailable
+
+        logger.warning("PocketBase token validation unavailable (%s)", type(exc).__name__)
+        raise AuthBackendUnavailable("PocketBase could not validate the token.") from exc
 
 
 async def ping_pocketbase() -> bool:

@@ -398,6 +398,11 @@ async def partner_group_ws(ws: WebSocket, group_id: str):
                 raw = await ws.receive_text()
             except WebSocketDisconnect:
                 break
+            from deeptutor.api.routers.auth import ws_session_valid
+
+            if not ws_session_valid(ws):
+                await ws.close(code=4001)
+                break
             try:
                 data = json.loads(raw)
             except Exception:

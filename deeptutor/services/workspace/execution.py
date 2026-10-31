@@ -21,7 +21,9 @@ def logicalize_workspace_text(value: str, workspace_root: str | Path | None) -> 
         text = text.replace(prefix + "/", "")
         text = text.replace(prefix + "\\", "")
         text = text.replace(prefix, ".")
-    return text
+    # Model-facing workspace paths are portable even when a Windows subprocess
+    # reports the physical path with backslashes.
+    return text.replace("\\", "/")
 
 
 def logical_workspace_path(path: str | Path, workspace_root: str | Path | None) -> str:

@@ -1,14 +1,15 @@
 # ============================================
-# DeepTutor Docker Compose — Pre-built GHCR Image
+# DeepTutor Docker Compose — Source build, no sandbox/PocketBase sidecars
 # ============================================
-# Run DeepTutor using the official pre-built image from GitHub Container Registry.
-# No local build required — the image is pulled automatically.
+# Historical name: this manifest used to pull the upstream pre-built GHCR image.
+# It now builds the production image from this checkout so a product deployment
+# can never silently run upstream code. No registry pull happens for deeptutor.
 #
 # Usage:
 #   python scripts/docker_compose.py -f docker-compose.ghcr.yml up -d
 #
-# To pin a specific version:
-#   Edit the image tag below, e.g. ghcr.io/hkuds/deeptutor:1.0.0
+# To use a private pre-built image later:
+#   Replace the `build:` block below with `image: <your-registry>/<image>:<tag>`.
 #
 # Prerequisites:
 #   1. Configure providers in data/user/settings/model_catalog.json or the UI
@@ -57,8 +58,14 @@ services:
       - deeptutor-network
 
   deeptutor:
-    image: ghcr.io/hkuds/deeptutor:latest
-    pull_policy: always
+    # Built from this checkout. The upstream `ghcr.io/hkuds/deeptutor` image is
+    # intentionally NOT referenced: it is a different project's build. Once the
+    # product owner provisions a private registry, replace `build:` with that
+    # image reference (do not guess a namespace).
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
     container_name: deeptutor
     restart: unless-stopped
     ports:
@@ -79,6 +86,10 @@ services:
     environment:
       - DEEPTUTOR_WORKSPACE_ROOT=/workspace
       - DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS=/workspace
+      # The product serves adults only. The production image refuses to start
+      # without this declaration (audience_undeclared); see
+      # docs-for-user/PRODUCTION_SECURITY_AND_EGRESS.md.
+      - DEEPTUTOR_PRODUCT_AUDIENCE=adults_only
 
     # Optional dependencies, re-applied on every start (#762). This image
     # ships the base install; anything added with `docker exec … pip install`

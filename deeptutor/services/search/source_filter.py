@@ -239,6 +239,9 @@ def _moderation_rejections(
 
 
 def _request_openai_moderation(texts: list[str], *, api_key: str) -> list[bool]:
+    from deeptutor.services.security.egress import require_provider
+
+    require_provider("moderation:openai")
     body = json.dumps({"input": texts}).encode("utf-8")
     request = urllib.request.Request(
         _MODERATION_URL,
@@ -260,6 +263,9 @@ def _request_openai_moderation(texts: list[str], *, api_key: str) -> list[bool]:
 
 def _request_web_risk(url: str, *, api_key: str) -> bool:
     """Return True when the Web Risk Lookup API flags ``url`` as a threat."""
+    from deeptutor.services.security.egress import require_provider
+
+    require_provider("moderation:google_web_risk")
     parts = [f"threatTypes={threat}" for threat in _WEB_RISK_THREAT_TYPES]
     parts.append(f"uri={quote(url, safe='')}")
     parts.append(f"key={quote(api_key, safe='')}")

@@ -33,11 +33,26 @@ from deeptutor.services.config import load_auth_settings
 # 127.0.0.1 and the backend via localhost (different origins on the same machine).
 # Browsers require Secure=True for SameSite=None, but that needs HTTPS — so in
 # local dev we fall back to SameSite=Lax and tell users to use localhost:// URLs.
+from deeptutor.services.security.production import production_mode, production_origins
+
+
+def _cookie_samesite(secure: bool, *, production: bool) -> str:
+    """SameSite for the session cookie.
+
+    Production never sends the cookie cross-site: there is no CSRF token, so
+    SameSite=Lax (with Secure, required at startup) is the CSRF boundary.
+    """
+    if production:
+        return "lax"
+    return "none" if secure else "lax"
+
+
 _SECURE = bool(load_auth_settings()["cookie_secure"])
-_SAMESITE = "none" if _SECURE else "lax"
+_SAMESITE = _cookie_samesite(_SECURE, production=production_mode())
 
 from deeptutor.multi_user.audit import log_admin_action, log_usage
 from deeptutor.multi_user.context import (
+    identity_required,
     reset_current_user,
     set_current_user,
     user_from_token_payload,
@@ -70,6 +85,7 @@ from deeptutor.services.auth import (
     AUTH_ENABLED,
     POCKETBASE_ENABLED,
     TOKEN_EXPIRE_HOURS,
+    AuthBackendUnavailable,
     TokenPayload,
     add_user,
     authenticate,
@@ -82,6 +98,7 @@ from deeptutor.services.auth import (
     is_first_user,
     list_users,
     register_pb,
+    revalidate_payload,
     set_avatar,
     set_learner_profile,
     set_role,
@@ -316,6 +333,9 @@ class AuthStatusResponse(BaseModel):
     avatar: str = ""
     preset: AccountPreset | None = None
     learning_policy: dict | None = None
+    #: The deployment's declared audience plus this account's standing under it.
+    #: Present on every answer so the shell can ask before it renders a page.
+    audience: dict | None = None
 
 
 class UserInfo(BaseModel):
@@ -413,7 +433,18 @@ def _install_current_user(payload: TokenPayload | None) -> _CtxToken:
     handler runs. Skipping it leaves ``get_current_path_service()`` falling
     back to the admin workspace — the silent-routing root cause of #481.
     """
-    user = local_admin_user() if payload is None else user_from_token_payload(payload)
+    if payload is None:
+        # Only the single-user local mode (auth disabled, not production) may
+        # install the local admin; a missing/failed identity is never a reason to.
+        if identity_required():
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not authenticated",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        user = local_admin_user()
+    else:
+        user = user_from_token_payload(payload)
     return set_current_user(user)
 
 
@@ -445,6 +476,12 @@ async def require_auth(
     of #481.
     """
     if not AUTH_ENABLED:
+        # A single-user install has no account, but it still has an audience. The
+        # same gate applies through the install's own acknowledgement, so running
+        # without accounts is not a way around the declaration it configured.
+        refusal = _local_audience_refusal(_request_path(request))
+        if refusal is not None:
+            raise _audience_http_exception(refusal)
         _install_current_user(None)
         _install_request_workspace(request)
         return None
@@ -457,17 +494,219 @@ async def require_auth(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    payload = decode_token(token)
+    try:
+        payload = decode_token(token)
+    except AuthBackendUnavailable:
+        # The account state cannot be read: neither authorized nor unauthorized.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service unavailable",
+            headers={"Retry-After": "5"},
+        ) from None
     if not payload:
+        # Bad signature, expired, deleted account, disabled account: one answer.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    # Authority check before identity installation: an account that has not met
+    # the declared audience requirement gets no user context and no workspace, so
+    # a refused request cannot run part of the application on the way to the 403.
+    refusal = _audience_refusal(payload, _request_path(request))
+    if refusal is not None:
+        raise _audience_http_exception(refusal)
+
     _install_current_user(payload)
     _install_request_workspace(request)
     return payload
+
+
+async def optional_auth(request: Request) -> "TokenPayload | None":
+    """Install the caller's identity **when** the request carries a usable session.
+
+    For the handful of reads that must stay reachable with no session at all —
+    the app shell and the statically prerendered auth pages bootstrap the
+    interface language from ``GET /api/settings/ui`` before anyone has signed in
+    — but should still answer with the caller's *own* preferences once there is
+    one. Gating that route is not an option (the sign-in page has no cookie) and
+    resolving it as a stranger is wrong (it says "your language"), so the
+    identity is installed when it exists and absent otherwise.
+
+    Reads the header and cookie off ``Request`` rather than declaring them as
+    ``Header``/``Cookie`` parameters: a dependency's parameters are published as
+    OpenAPI operation parameters, and this endpoint deliberately advertises no
+    credentials because none are required of it.
+
+    Everything that is not a usable session resolves to *no identity* instead of
+    an error — an expired cookie, an unreadable account store, or an account that
+    has not accepted the audience declaration (this read is not one of the four
+    paths the gate leaves open) must not turn a bootstrap into a 500.
+    """
+
+    if not AUTH_ENABLED:
+        _install_current_user(None)
+        return None
+
+    token = _extract_token(request.headers.get("authorization"), request.cookies.get(_COOKIE_NAME))
+    if not token:
+        return None
+    try:
+        payload = decode_token(token)
+    except AuthBackendUnavailable:
+        return None
+    if not payload:
+        return None
+    if _audience_refusal(payload, _request_path(request)) is not None:
+        return None
+    _install_current_user(payload)
+    return payload
+
+
+#: The complete set of paths an account may use before it has accepted the age
+#: declaration: read why it is blocked, accept it, or sign out. Everything else
+#: is refused, which is what makes the declaration a gate rather than a prompt.
+_AUDIENCE_EXEMPT_PATHS = frozenset(
+    {
+        "/api/auth/status",
+        "/api/auth/logout",
+        "/api/audience",
+        "/api/audience/acknowledge",
+    }
+)
+
+
+def _audience_http_exception(refusal: dict) -> HTTPException:
+    """The 403 an unacknowledged request receives, in one place.
+
+    ``reason_key`` is a stable code so the interface picks the sentence and the
+    language; the English ``message`` is a diagnostic for logs and curl, not the
+    copy a person reads.
+    """
+
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "reason_key": str(refusal.get("reason_key") or "audienceAgeDeclarationRequired"),
+            "message": str(refusal.get("detail") or "Age declaration required"),
+            "audience_mode": str(refusal.get("audience_mode") or ""),
+            "scope": str(refusal.get("scope") or "account"),
+            "min_age": refusal.get("min_age"),
+            "policy_version": str(refusal.get("policy_version") or ""),
+        },
+    )
+
+
+def _audience_status(payload: "TokenPayload | None") -> dict:
+    """The declared audience, with the caller's standing under it when known.
+
+    Kept to a single shape so the shell can decide to gate on one field
+    (``account.satisfied``) while an operator can see all of the reasons it might
+    be false. A request that cannot read the store reports an unavailable record
+    rather than throwing: the status endpoint must still answer, and the refusal
+    itself is what keeps the account out.
+    """
+
+    from deeptutor.multi_user import audience_acceptance
+    from deeptutor.multi_user.audience import resolve
+
+    policy = resolve()
+    # The same two-key shape ``GET /api/audience`` returns, so a client reads one
+    # contract rather than two spellings of the same facts.
+    block: dict = {"policy": policy.as_dict(), "account": None}
+    if payload is None:
+        if not AUTH_ENABLED:
+            # Accounts are off, so the install itself is the only identity there
+            # is: report its standing rather than pretending nobody is affected.
+            try:
+                block["account"] = audience_acceptance.local_eligibility(policy=policy)
+            except Exception as exc:  # pragma: no cover - eligibility fails closed
+                block["account"] = {
+                    "required": policy.adults_only,
+                    "satisfied": not policy.adults_only,
+                    "scope": "local_install",
+                    "reason_key": "audienceRecordUnavailable",
+                    "detail": (
+                        f"The age-declaration record could not be read ({type(exc).__name__})."
+                    ),
+                }
+        return block
+    try:
+        block["account"] = audience_acceptance.eligibility(
+            payload.user_id,
+            policy=policy,
+            username=payload.username,
+        )
+    except Exception as exc:  # pragma: no cover - eligibility already fails closed
+        block["account"] = {
+            "required": policy.adults_only,
+            "satisfied": not policy.adults_only,
+            "reason_key": "audienceRecordUnavailable",
+            "detail": f"The age-declaration record could not be read ({type(exc).__name__}).",
+        }
+    return block
+
+
+def _audience_refusal(payload: "TokenPayload", path: str) -> dict | None:
+    """Why this account may not use *path* under the declared audience, if it may not.
+
+    Three independent facts decide this, and a caller must not conflate them:
+
+    * the deployment's declared audience (absent or unknown is *not* adult-only),
+    * whether that declaration requires an acceptance from accounts at all,
+    * whether *this* account has accepted the current version of it.
+
+    Reads the acceptance store on every call, so withdrawing the record or changing
+    the declaration version takes effect on the next request rather than on the
+    next sign-in. Returns ``None`` when the request may proceed.
+    """
+
+    if path in _AUDIENCE_EXEMPT_PATHS:
+        return None
+    from deeptutor.multi_user import audience_acceptance
+    from deeptutor.multi_user.audience import resolve
+
+    policy = resolve()
+    if not policy.adults_only:
+        return None
+    state = audience_acceptance.eligibility(
+        payload.user_id,
+        policy=policy,
+        username=payload.username,
+    )
+    return None if state.get("satisfied") else state
+
+
+def _local_audience_refusal(path: str) -> dict | None:
+    """Why this install may not serve *path* until it accepts the declaration.
+
+    Only consulted when the deployment runs without accounts. An unresolved or
+    non-adult-only audience requires nothing, exactly as for accounts.
+    """
+
+    if path in _AUDIENCE_EXEMPT_PATHS:
+        return None
+    from deeptutor.multi_user import audience_acceptance
+    from deeptutor.multi_user.audience import resolve
+
+    policy = resolve()
+    if not policy.adults_only:
+        return None
+    state = audience_acceptance.local_eligibility(policy=policy)
+    return None if state.get("satisfied") else state
+
+
+def _request_path(request) -> str:
+    """The request's own path, or "" when there is no request to read.
+
+    An empty path matches no exemption, so a call site that cannot supply a request
+    is gated rather than waved through.
+    """
+
+    url = getattr(request, "url", None)
+    path = getattr(url, "path", "")
+    return path if isinstance(path, str) else ""
 
 
 def _install_request_workspace(request) -> None:
@@ -560,12 +799,34 @@ async def ws_require_auth(ws: WebSocket) -> _CtxToken | _WsAuthFailed:
             reset_current_user(user_token)
     """
     payload = None
+    if production_mode():
+        # Browsers always send Origin on a WebSocket handshake; a foreign page
+        # must not ride the user's cookie into a socket (CSWSH).
+        origin = (ws.headers.get("origin") or "").rstrip("/")
+        if origin and origin not in production_origins():
+            await ws.close(code=4003)
+            return ws_auth_failed
     if AUTH_ENABLED:
         token = ws.query_params.get("token") or ws.cookies.get(_COOKIE_NAME)
-        payload = decode_token(token) if token else None
+        try:
+            payload = decode_token(token) if token else None
+        except AuthBackendUnavailable:
+            await ws.close(code=1013)  # try again later: state cannot be verified
+            return ws_auth_failed
         if not payload:
             await ws.close(code=4001)
             return ws_auth_failed
+        # A socket carries the same application authority as a request. Closing
+        # with a distinct code lets the client show the age declaration instead
+        # of a generic "disconnected" state.
+        if _audience_refusal(payload, _request_path(ws)) is not None:
+            await ws.close(code=4007)
+            return ws_auth_failed
+    elif _local_audience_refusal(_request_path(ws)) is not None:
+        # No accounts: the install's own acknowledgement gates the socket, so a
+        # local deployment cannot open a stream it has not declared an audience for.
+        await ws.close(code=4007)
+        return ws_auth_failed
     user_token = _install_current_user(payload)
     try:
         _install_request_workspace(ws)
@@ -574,6 +835,32 @@ async def ws_require_auth(ws: WebSocket) -> _CtxToken | _WsAuthFailed:
         await ws.close(code=4004)
         return ws_auth_failed
     return user_token
+
+
+def ws_session_valid(ws: WebSocket) -> bool:
+    """Whether the socket's account may still use the application.
+
+    A WebSocket outlives the handshake that authenticated it, so message loops
+    call this before acting on each inbound message: a deleted, disabled or
+    expired account (or an unreadable account store) ends the session instead
+    of continuing on stale authority. Always true when auth is disabled.
+
+    The audience gate is re-checked here for the same reason: an account whose
+    age-declaration record is withdrawn mid-session stops being authorized on
+    its next message rather than keeping a socket it opened while it was.
+    """
+    if not AUTH_ENABLED:
+        # Re-checked per message for the same reason as the account path: the
+        # install's acknowledgement can be withdrawn while a socket is open.
+        return _local_audience_refusal(_request_path(ws)) is None
+    token = ws.query_params.get("token") or ws.cookies.get(_COOKIE_NAME)
+    try:
+        payload = decode_token(token) if token else None
+    except AuthBackendUnavailable:
+        return False
+    if payload is None:
+        return False
+    return _audience_refusal(payload, _request_path(ws)) is None
 
 
 async def require_admin(
@@ -790,6 +1077,11 @@ async def auth_status(
     dt_token: str | None = Cookie(default=None, alias=_COOKIE_NAME),
 ) -> AuthStatusResponse:
     """Return whether auth is enabled and whether the current request is authenticated."""
+    # Reported on every answer, authenticated or not: an unauthenticated client
+    # still needs to know that this deployment serves adults only before it shows
+    # a sign-in form, and the shell needs the fact even when it cannot yet ask
+    # about an account.
+    audience = _audience_status(None)
     if not AUTH_ENABLED:
         return AuthStatusResponse(
             enabled=False,
@@ -799,14 +1091,23 @@ async def auth_status(
             role="admin",
             is_admin=True,
             preset="standard",
+            audience=audience,
         )
 
     token = _extract_token(authorization, dt_token)
-    payload = decode_token(token) if token else None
+    try:
+        payload = decode_token(token) if token else None
+    except AuthBackendUnavailable:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service unavailable",
+            headers={"Retry-After": "5"},
+        ) from None
     avatar = ""
     preset: AccountPreset | None = None
     learning_policy = None
     if payload is not None:
+        audience = _audience_status(payload)
         info = get_user_info(payload.username)
         if info:
             avatar = str(info.get("avatar") or "")
@@ -836,6 +1137,7 @@ async def auth_status(
         avatar=avatar,
         preset=preset,
         learning_policy=learning_policy,
+        audience=audience,
     )
 
 
@@ -1080,6 +1382,15 @@ async def complete_session_handoff(
             if not token or decode_token(token) is None:
                 raise HandoffRejected("Invalid handoff ticket")
         elif mode == "builtin":
+            # The ticket's claims are a snapshot; the account must still exist
+            # and be enabled when the cookie is issued.
+            claimed = TokenPayload(
+                username=str(claims.get("username") or ""),
+                role=str(claims.get("role") or "user"),
+                user_id=str(claims.get("user_id") or ""),
+            )
+            if revalidate_payload(claimed) is None:
+                raise HandoffRejected("Invalid handoff ticket")
             token = create_token(
                 str(claims.get("username") or ""),
                 str(claims.get("role") or "user"),
@@ -1099,6 +1410,12 @@ async def complete_session_handoff(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Handoff ticket is invalid, expired, or already used",
         )
+    except AuthBackendUnavailable:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service unavailable",
+            headers={"Retry-After": "5"},
+        ) from None
 
     response.set_cookie(value=token, max_age=_COOKIE_MAX_AGE, **_cookie_attrs())
     logger.info("Completed session handoff for host=%s", host)
@@ -1138,12 +1455,27 @@ async def device_heartbeat(
 
 
 @router.post("/logout")
-async def logout(response: Response) -> dict:
+async def logout(
+    request: Request,
+    response: Response,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    dt_token: str | None = Cookie(default=None, alias=_COOKIE_NAME),
+) -> dict:
     """Clear the JWT cookie.
 
     Deletion attributes mirror ``login`` structurally via ``_cookie_attrs()``
     (see the rationale there and #623).
     """
+    token = _extract_token(authorization, dt_token)
+    if token:
+        try:
+            from deeptutor.services import auth as auth_service
+
+            payload = auth_service._verify_token(token)
+            if payload is not None:
+                auth_service.bump_token_version(username=payload.username, user_id=payload.user_id)
+        except Exception:  # pragma: no cover
+            logger.exception("Token revocation during logout failed")
     response.delete_cookie(**_cookie_attrs())
     return {"ok": True}
 
@@ -1593,6 +1925,45 @@ async def put_learner_profile(
     return {"learner_profile": updated}
 
 
+#: Account presets that exist to place an adult in charge of a *child's* account:
+#: a restricted learning preset whose policy, device credentials and progress
+#: reports are addressed to a guardian. ``custom`` is not one of them — it is an
+#: ordinary account with a narrower surface.
+CHILD_ORIENTED_PRESETS = frozenset({"learner"})
+
+
+def _refuse_child_oriented_preset(preset: str) -> None:
+    """Refuse to provision a child-oriented account in an adult-only deployment.
+
+    Provisioning is the one moment the product decides who an account is for. An
+    adult-only release that still mints child accounts has an audience boundary
+    in its policy and not in its behaviour, so the refusal lives here rather than
+    only in the admin interface.
+
+    Existing accounts are untouched: this refuses *creation*, and the age gate
+    covers every account's continued access.
+    """
+
+    from deeptutor.multi_user.audience import resolve
+
+    if str(preset or "standard") not in CHILD_ORIENTED_PRESETS:
+        return
+    policy = resolve()
+    if not policy.adults_only:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "reason_key": "childAccountUnavailable",
+            "message": (
+                "This deployment serves adults only, so child-oriented learning "
+                "accounts cannot be created. Create a standard or custom account "
+                "instead."
+            ),
+        },
+    )
+
+
 def _validation_message(exc: ValidationError) -> str:
     parts = []
     for error in exc.errors():
@@ -1632,6 +2003,8 @@ def _create_admin_user(
 
     if any(item.get("username") == body.username for item in list_users()):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already taken")
+
+    _refuse_child_oriented_preset(body.preset)
 
     add_user(body.username, body.password, preset=body.preset)
     created = next(

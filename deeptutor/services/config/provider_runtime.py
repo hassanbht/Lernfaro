@@ -555,6 +555,15 @@ VIDEOGEN_PROVIDERS: dict[str, GenerationProviderSpec] = {
         adapter="async_task",
         default_model="doubao-seedance-1-0-pro-250528",
     ),
+    # OpenRouter exposes its own async video API (``/videos``); a chat endpoint
+    # is never a substitute for it. The model id is validated against
+    # ``GET /videos/models`` before a job may spend money.
+    "openrouter": GenerationProviderSpec(
+        label="OpenRouter",
+        default_api_base="https://openrouter.ai/api/v1",
+        adapter="openrouter_video",
+        default_model="",
+    ),
     "custom": GenerationProviderSpec(
         label="Async Task (Custom)",
         default_api_base="",

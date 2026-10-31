@@ -73,6 +73,16 @@ def validate_tool_consistency():
 
 def _build_cors_settings() -> dict[str, object]:
     """Build CORS settings for both localhost and remote Docker deployments."""
+    from deeptutor.services.security.production import production_mode, production_origins
+
+    if production_mode():
+        # Production: only the configured origins, never localhost defaults or a
+        # regex. Startup refuses an empty or wildcard list (production.py).
+        return {
+            "allow_origins": production_origins(),
+            "allow_origin_regex": None,
+            "mode": "production",
+        }
     system_settings = load_system_settings()
     auth_settings = load_auth_settings()
     frontend_port = str(system_settings["frontend_port"])
@@ -104,6 +114,22 @@ def _build_cors_settings() -> dict[str, object]:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """Run the application lifecycle under the named ``api-lifespan`` system actor.
+
+    Start-up, background supervisors and migrations have no human actor. They
+    run as an explicit, logged system identity (never as an implicit local
+    admin); request and WebSocket handlers do not inherit it -- they install
+    their own authenticated account or fail closed.
+    """
+    from deeptutor.multi_user.context import system_actor
+
+    with system_actor("api-lifespan"):
+        async with _lifespan(app):
+            yield
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
     """
     Application lifecycle management
     Gracefully handle startup and shutdown events, avoid CancelledError
@@ -111,6 +137,11 @@ async def lifespan(app: FastAPI):
     # Execute on startup
     logger.info("Application startup")
     app.state.ready = False
+
+    # Production fails closed before anything else is initialised or served.
+    from deeptutor.services.security.production import enforce_production_security
+
+    enforce_production_security()
 
     # Validate configuration consistency
     validate_tool_consistency()
@@ -339,10 +370,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"v1 memory migration failed: {e}")
 
+    from deeptutor.multi_user.context import mark_serving
+
     app.state.ready = True
+    mark_serving(True)
     yield
 
     # Execute on shutdown
+    mark_serving(False)
     app.state.ready = False
     logger.info("Application shutdown")
 
@@ -399,13 +434,39 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Failed to stop EventBus: {e}")
 
+    # Release pooled PostgreSQL connections (readiness probes / account store).
+    try:
+        from deeptutor.services.persistence import postgres as postgres_service
+
+        postgres_service.dispose_cached_engine()
+    except Exception as e:
+        logger.warning(f"Failed to close PostgreSQL engine pool: {e}")
+
 
 from deeptutor.services.workspace.activity import WorkspaceActivityMiddleware
+
+def _api_docs_settings() -> dict[str, str | None]:
+    """URLs of the interactive API documentation and the public OpenAPI schema.
+
+    Both are unauthenticated development aids that enumerate every route. Under
+    the production policy they are not mounted at all (the browser contracts are
+    exported offline by ``scripts/export_frontend_contracts.py``, which reads the
+    schema from the app object instead of over HTTP). Development keeps the
+    FastAPI defaults. The policy is read when the app is constructed, so it
+    follows the ``ENVIRONMENT`` the process was started with.
+    """
+    from deeptutor.services.security.production import production_mode
+
+    if production_mode():
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {"docs_url": "/docs", "redoc_url": "/redoc", "openapi_url": "/openapi.json"}
+
 
 app = FastAPI(
     title="DeepTutor API",
     version="1.0.0",
     lifespan=lifespan,
+    **_api_docs_settings(),
     # Disable automatic trailing slash redirects to prevent protocol downgrade issues
     # when deployed behind HTTPS reverse proxies (e.g., nginx).
     # Without this, FastAPI's 307 redirects may change HTTPS to HTTP.
@@ -609,6 +670,7 @@ app.include_router(
     tags=["multi-user"],
     dependencies=_auth,
 )
+
 app.include_router(question.router, prefix="/api/question", tags=["question"], dependencies=_auth)
 app.include_router(knowledge.router, prefix="/api", tags=["knowledge-bases"], dependencies=_auth)
 app.include_router(
@@ -824,6 +886,37 @@ async def health_ready(request: Request):
             status_code=503,
             content={"status": "not_ready", "reason": "coordination_unavailable"},
         )
+    # Required-database readiness: a configured-but-unavailable PostgreSQL
+    # service must not be masked by a false-positive readiness response.
+    # Values are stable codes only — never URLs or credentials.
+    from deeptutor.services.persistence import postgres as postgres_service
+
+    if postgres_service.postgres_enabled():
+        try:
+            probe = await asyncio.wait_for(
+                asyncio.to_thread(postgres_service.probe_readiness), timeout=10
+            )
+        except asyncio.TimeoutError:
+            probe = {
+                "configured": True,
+                "required": True,
+                "available": False,
+                "schema_ready": False,
+                "error": "probe_timeout",
+            }
+        if probe.get("required"):
+            if not probe.get("available") or not probe.get("schema_ready"):
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "status": "not_ready",
+                        "reason": f"database_{probe.get('error') or 'unavailable'}",
+                    },
+                )
+        elif not probe.get("available") or not probe.get("schema_ready"):
+            # Optional database: do not mark the app unhealthy, but do not hide
+            # the degraded dependency either.
+            return {"status": "ready", "dependencies": {"database": str(probe.get("error"))}}
     return {"status": "ready"}
 
 

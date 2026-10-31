@@ -54,10 +54,14 @@ class SandboxSettings:
             except ValueError:
                 return default
 
+        from deeptutor.services.security.production import production_mode
+
         return cls(
             runner_url=os.environ.get(RUNNER_URL_ENV, "").strip(),
-            allow_subprocess=os.environ.get(ALLOW_SUBPROCESS_ENV, "").strip()
-            in {"1", "true", "yes"},
+            # Host-side execution is never an option in production, whatever
+            # ``sandbox_allow_subprocess`` says (it defaults to true).
+            allow_subprocess=not production_mode()
+            and os.environ.get(ALLOW_SUBPROCESS_ENV, "").strip() in {"1", "true", "yes"},
             max_concurrent_per_user=_int(MAX_CONCURRENT_ENV, 2),
             max_runs_per_minute_per_user=_int(MAX_PER_MINUTE_ENV, 20),
         )
@@ -72,8 +76,15 @@ def build_backend(settings: SandboxSettings) -> SandboxBackend | None:
     """
     import sys
 
+    from deeptutor.services.security.production import production_mode
+
     if settings.runner_url:
         return RunnerSidecarBackend(settings.runner_url)
+    if production_mode():
+        # Production executes only in an explicitly configured runner sidecar.
+        # bwrap is auto-detected on the application host and the subprocess
+        # backend has no OS isolation, so neither is selected here.
+        return None
     if sys.platform.startswith("linux"):
         import shutil
 

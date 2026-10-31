@@ -1866,6 +1866,12 @@ async def partner_chat_ws(ws: WebSocket, partner_id: str):
             except WebSocketDisconnect:
                 disconnected.set()
                 break
+            from deeptutor.api.routers.auth import ws_session_valid
+
+            if not ws_session_valid(ws):
+                disconnected.set()
+                await ws.close(code=4001)
+                break
             try:
                 data = json.loads(raw)
             except json.JSONDecodeError:

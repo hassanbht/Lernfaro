@@ -42,6 +42,14 @@ services:
       - ./data/memory:/app/data/memory
       - ./data/knowledge_bases:/app/data/knowledge_bases
 
+    environment:
+      # Development mirrors the adult-only product: every account is asked for
+      # the age declaration once. The development stage sets
+      # ENVIRONMENT=development, so the production preflight does not run here;
+      # this line, not the preflight, is what keeps the gate on. Restated rather
+      # than inherited from docker-compose.yml so the choice is visible.
+      - DEEPTUTOR_PRODUCT_AUDIENCE=adults_only
+
     # In development, we might want to see logs directly
     # Uncomment the following to disable log files and see everything in console
     # logging:

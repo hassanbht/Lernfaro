@@ -115,6 +115,16 @@ class EmbeddingClient:
             f"(model: {self.config.model}, dimensions: {self.config.dim})"
         )
 
+    def require_approved(self) -> None:
+        """Refuse an embedding provider production has not approved (no data sent)."""
+        from deeptutor.services.security.egress import require_model_provider
+
+        require_model_provider(
+            "embedding",
+            self.config.provider_name or self.config.binding,
+            self.config.effective_url or self.config.base_url,
+        )
+
     async def embed(
         self,
         texts: List[str],
@@ -125,6 +135,7 @@ class EmbeddingClient:
         """Embed text batches, optionally identifying their retrieval role."""
         if not texts:
             return []
+        self.require_approved()
 
         # Only adapters that opted in receive the role. Forwarding it to every
         # backend would change the request Jina has always sent (no `task`) and
@@ -242,6 +253,7 @@ class EmbeddingClient:
         """
         if not contents:
             return []
+        self.require_approved()
         if not self.supports_multimodal_contents():
             raise ValueError(
                 "Configured embedding provider/model does not support multimodal contents."

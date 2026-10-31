@@ -63,6 +63,7 @@ def _canonical_record(
             "created_at": utc_now(),
             "disabled": False,
             "avatar": "",
+            "token_version": 0,
         }
     if not isinstance(value, dict):
         return None
@@ -81,6 +82,7 @@ def _canonical_record(
         "disabled": bool(value.get("disabled", False)),
         "avatar": str(value.get("avatar") or ""),
         "preset": preset,
+        "token_version": int(value.get("token_version") or 0),
     }
     if "book_permission" in value:
         record["book_permission"] = canonical_book_permission(value.get("book_permission"))
@@ -255,6 +257,7 @@ def save_user(
             "preset": effective_preset,
             "book_permission": canonical_book_permission(existing.get("book_permission")),
             "learner_profile": normalize_profile(existing.get("learner_profile")),
+            "token_version": int(existing.get("token_version") or 0),
         }
         users[username] = record
         _write_users(users)
@@ -396,8 +399,48 @@ def set_password(username: str, hashed_password: str) -> dict[str, Any] | None:
         if record is None:
             return None
         record["hash"] = hashed_password
+        record["token_version"] = int(record.get("token_version") or 0) + 1
         _write_users(users)
         return deepcopy(record)
+
+
+def set_disabled(username: str, disabled: bool) -> bool:
+    """Toggle an account's disabled flag.
+
+    Changing the flag bumps the account's token version so that any previously
+    issued token stops working; re-enabling the account does not restore an old
+    token. Returns False when the account does not exist.
+    """
+    if not USERS_FILE.exists():
+        return False
+    with _USERS_WRITE_LOCK:
+        users = load_users()
+        record = users.get(username)
+        if record is None:
+            return False
+        changed = bool(record.get("disabled", False)) != bool(disabled)
+        record["disabled"] = bool(disabled)
+        if changed:
+            record["token_version"] = int(record.get("token_version") or 0) + 1
+        _write_users(users)
+    return True
+
+
+def bump_token_version(username: str) -> bool:
+    """Invalidate every outstanding token for *username*.
+
+    Returns False when the account does not exist.
+    """
+    if not USERS_FILE.exists():
+        return False
+    with _USERS_WRITE_LOCK:
+        users = load_users()
+        record = users.get(username)
+        if record is None:
+            return False
+        record["token_version"] = int(record.get("token_version") or 0) + 1
+        _write_users(users)
+    return True
 
 
 def set_avatar(username: str, avatar: str) -> bool:

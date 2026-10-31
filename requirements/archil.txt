@@ -1,0 +1,4 @@
+# Mirrors pyproject.toml `[project.optional-dependencies].archil`.
+# Optional disk persistence for sandbox workspaces; off unless ARCHIL_API_KEY
+# is set in the process environment.
+archil>=0.18.0,<0.19.0

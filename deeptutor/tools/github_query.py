@@ -88,6 +88,12 @@ async def run_github_query(
         return GithubOutcome(ok=False, error="query_type is required.")
     if not t:
         return GithubOutcome(ok=False, query_type=q, error="target is required.")
+    from deeptutor.services.security.egress import ExternalProviderDenied, require_provider
+
+    try:
+        require_provider("research:github")
+    except ExternalProviderDenied as exc:
+        return GithubOutcome(ok=False, query_type=q, target=t, error=str(exc))
 
     is_available = gh_available or _default_gh_available
     if not is_available():

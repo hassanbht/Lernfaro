@@ -125,6 +125,11 @@ class BaseChannel(ABC):
         """Transcribe an audio file via Groq Whisper. Returns empty string on failure."""
         if not self.transcription_api_key:
             return ""
+        from deeptutor.services.security.egress import provider_allowed
+
+        if not provider_allowed("stt:groq"):
+            _logger().warning("{}: Groq transcription is not an approved provider", self.name)
+            return ""
         try:
             from deeptutor.partners.transcription import GroqTranscriptionProvider
 

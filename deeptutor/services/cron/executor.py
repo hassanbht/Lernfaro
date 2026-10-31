@@ -140,6 +140,15 @@ async def _execute_chat_job(job: CronJob) -> tuple[str, str | None]:
             scope=scope_for_user(job.owner.user_id, is_admin=False),
         )
 
+    from deeptutor.multi_user.context import AccountUnavailableError, revalidated_actor
+
+    try:
+        # The job outlives the request that created it: its owner may have been
+        # deleted, disabled or demoted since. Never run on stale authority.
+        user = revalidated_actor(user)
+    except AccountUnavailableError:
+        return "error", "the job owner's account is no longer available"
+
     prompt = _reminder_prompt(job)
     with user_context(user):
         store = get_sqlite_session_store()

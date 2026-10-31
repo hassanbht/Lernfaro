@@ -11,6 +11,7 @@ from typing import Any
 from uuid import uuid4
 
 from deeptutor.services.path_service import get_path_service
+from deeptutor.multi_user.paths import deployment_path_service
 from deeptutor.services.provider_registry import (
     api_format_for_provider,
     api_format_from_legacy,
@@ -27,7 +28,7 @@ from .embedding_endpoint import (
 # Fallback only — frozen at admin scope at import time. Production code should
 # enter through ``get_model_catalog_service()`` so the path is resolved from the
 # current user's PathService on every call.
-CATALOG_PATH = get_path_service().get_settings_file("model_catalog")
+CATALOG_PATH = deployment_path_service().get_settings_file("model_catalog")
 
 # A fixed placeholder is returned to settings clients instead of provider
 # credentials. It is also accepted on write as "keep the stored value", so a

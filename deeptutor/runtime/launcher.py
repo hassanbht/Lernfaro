@@ -140,6 +140,13 @@ def _log(message: str) -> None:
     print(message, flush=True)
 
 
+def _backend_bind_host() -> str:
+    """``BACKEND_HOST`` or the development default (production requires it set)."""
+    from deeptutor.services.security.production import bind_host
+
+    return bind_host()
+
+
 def _reset_runtime_singletons() -> None:
     """Compatibility entry point for runtime-home selection."""
     from deeptutor.runtime.cache_reset import reset_runtime_singletons
@@ -1336,10 +1343,12 @@ def _handoff_pending_update(
 
     from deeptutor.services.app_update import (
         SYSTEMD_UPDATE_REASON,
+        UPSTREAM_UPDATES_DISABLED_REASON,
         UpdateJobStore,
         launch_update_worker,
         running_under_systemd_service,
         update_store_root,
+        product_self_update_allowed,
     )
 
     store = UpdateJobStore(update_store_root(runtime_home))
@@ -1348,6 +1357,14 @@ def _handoff_pending_update(
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
         return False
     if job.status != "pending":
+        return False
+    # Product gate: a pending job persisted by an older backend must not hand
+    # off to a worker that installs the public upstream package.
+    if not product_self_update_allowed():
+        try:
+            store.mark_failed(job.id, UPSTREAM_UPDATES_DISABLED_REASON)
+        except Exception as exc:
+            _log(f"Could not record rejected upstream update: {exc}")
         return False
     # A pending job from an older backend can reach this launcher despite the
     # API guard. Keep the service alive: setsid does not leave its cgroup.
@@ -1568,7 +1585,7 @@ def start(
         "uvicorn",
         "deeptutor.api.main:app",
         "--host",
-        "0.0.0.0",
+        _backend_bind_host(),
         "--port",
         str(backend_port),
         "--log-level",

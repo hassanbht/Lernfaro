@@ -110,6 +110,8 @@ if (isEntry) {
         stdio: "inherit",
         env: {
           ...process.env,
+          // Production builds never send Next.js usage telemetry.
+          NEXT_TELEMETRY_DISABLED: "1",
           ...(buildTsconfigPath
             ? { DEEPTUTOR_NEXT_TSCONFIG: path.basename(buildTsconfigPath) }
             : {}),

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from deeptutor.services.path_service import get_path_service
+from deeptutor.multi_user.paths import deployment_path_service
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
     KNOWN_PROVIDERS,
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 # Legacy fallback only — frozen at admin scope at import time. Production code
 # must enter through ``get_kb_config_service()`` (not used directly here, see
 # ``deeptutor/services/config/__init__.py``) which resolves the path lazily.
-DEFAULT_CONFIG_PATH = get_path_service().get_knowledge_bases_root() / "kb_config.json"
+DEFAULT_CONFIG_PATH = deployment_path_service().get_knowledge_bases_root() / "kb_config.json"
 
 
 def _default_payload() -> dict[str, Any]:

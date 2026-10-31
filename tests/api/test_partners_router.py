@@ -327,7 +327,7 @@ class TestChannelOnboarding:
         cancelled = client.delete(f"/api/partners/ada/channel-onboarding/{started['session_id']}")
         assert cancelled.json()["status"] == "cancelled"
 
-    def test_onboarding_routes_carry_the_partner_manage_gate(self, monkeypatch):
+    def test_onboarding_routes_carry_the_partner_manage_gate(self, monkeypatch, tmp_path):
         """The real app must gate the onboarding routes on *manage*, not just auth.
 
         These routes write a channel bot token into the partner's config, so
@@ -377,7 +377,19 @@ class TestChannelOnboarding:
         # route from a merely authenticated one.
         monkeypatch.setattr(auth_service, "AUTH_SECRET", "test-secret")
         monkeypatch.setattr(auth_service, "POCKETBASE_ENABLED", False)
-        token = auth_service.create_token("not-an-admin", role="user", user_id="u-1")
+        # A token is honoured only for an account that still exists: create a real
+        # (isolated) non-admin account rather than inventing an id.
+        from deeptutor.multi_user import identity
+
+        auth_root = tmp_path / "auth"
+        monkeypatch.setattr(identity, "AUTH_DIR", auth_root)
+        monkeypatch.setattr(identity, "USERS_FILE", auth_root / "users.json")
+        monkeypatch.setattr(identity, "SECRET_FILE", auth_root / "auth_secret")
+        identity.save_user("root", auth_service.hash_password("root-password"), role="admin")
+        account = identity.save_user(
+            "not-an-admin", auth_service.hash_password("user-password"), role="user"
+        )
+        token = auth_service.create_token("not-an-admin", role="user", user_id=account["id"])
         # No context manager: this must not run the app's lifespan.
         client = TestClient(api_main.app)
         response = client.post(

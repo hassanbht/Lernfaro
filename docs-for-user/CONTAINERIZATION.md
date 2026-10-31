@@ -8,6 +8,13 @@ sidecar, and the security notes that motivate the default posture.
 For PyPI / source installs, see the main [README.md](../README.md). This
 file is only about running the published image.
 
+> **Private product note:** `ghcr.io/hkuds/deeptutor` is the **upstream**
+> published image and is shown here for reference only. The private product is
+> not published to that namespace and must be built from this checkout, e.g.
+> with `docker build --target production -t smarttutor:local .` or the Compose
+> manifests in this repository (`compose.yaml`, `docker-compose.yml`). Do not
+> run the upstream image for the private product.
+
 ---
 
 ## Overview
@@ -63,7 +70,7 @@ one port mapping.
 docker run --rm --name deeptutor \
   -p 127.0.0.1:3782:3782 \
   -v deeptutor-data:/app/data \
-  ghcr.io/hkuds/deeptutor:latest
+  smarttutor:local
 ```
 
 Open <http://127.0.0.1:3782>. The container creates
@@ -84,7 +91,7 @@ docker run --rm --name deeptutor \
   -e PUID=99 -e PGID=100 \
   -p 127.0.0.1:3782:3782 \
   -v /mnt/user/appdata/deeptutor:/app/data \
-  ghcr.io/hkuds/deeptutor:latest
+  smarttutor:local
 ```
 
 If the runtime user still cannot write `/app/data`, the entrypoint
@@ -108,7 +115,7 @@ docker run --rm --name deeptutor \
   -v "$PWD/deeptutor-workspace:/workspace" \
   -e DEEPTUTOR_WORKSPACE_ROOT=/workspace \
   -e DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS=/workspace \
-  ghcr.io/hkuds/deeptutor:latest
+  smarttutor:local
 ```
 
 For the supplied Compose files:
@@ -168,7 +175,7 @@ docker run --rm --name deeptutor \
   -p 127.0.0.1:1455:3782 \
   -p 127.0.0.1:1457:3782 \
   -v deeptutor-data:/app/data \
-  ghcr.io/hkuds/deeptutor:latest
+  smarttutor:local
 ```
 
 For Compose, add the same temporary overlay to the base file you normally use:
@@ -280,7 +287,7 @@ docker run --rm --name deeptutor \
   -p 127.0.0.1:3782:3782 -p 127.0.0.1:8001:8001 \
   --add-host=host.docker.internal:host-gateway \
   -v deeptutor-data:/app/data \
-  ghcr.io/hkuds/deeptutor:latest
+  smarttutor:local
 ```
 
 Then in **Settings → Models**, point the provider Base URL at
@@ -375,7 +382,7 @@ podman run --rm -d --name deeptutor \
   --tmpfs /root:size=16m,mode=0700 \
   --tmpfs /home:size=16m,mode=0755 \
   --userns=keep-id \
-  ghcr.io/hkuds/deeptutor:latest
+  smarttutor:local
 ```
 
 After the container is up, the backend and frontend always run as the

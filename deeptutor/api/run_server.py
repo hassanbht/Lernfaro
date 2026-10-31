@@ -77,9 +77,13 @@ def main() -> None:
             "Development reload and backend_workers > 1 are mutually exclusive. "
             "Set backend_workers=1 or disable DEEPTUTOR_DEV_RELOAD."
         )
+    from deeptutor.services.security.production import bind_host
+
     uvicorn.run(
         "deeptutor.api.main:app",
-        host="0.0.0.0",
+        # BACKEND_HOST, as in the container start script; production refuses to
+        # start without it (services/security/production.py).
+        host=bind_host(),
         port=backend_port,
         reload=dev_reload,
         workers=backend_workers,

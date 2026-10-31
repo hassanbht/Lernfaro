@@ -135,8 +135,20 @@ def _build_runtime_provider(
     return provider
 
 
+def require_llm_provider_approved(config: LLMConfig) -> None:
+    """Refuse an LLM provider that production has not approved (before any call)."""
+    from deeptutor.services.security.egress import require_model_provider
+
+    require_model_provider(
+        "llm",
+        config.provider_name or config.binding,
+        config.effective_url or config.base_url,
+    )
+
+
 def build_isolated_provider(config: LLMConfig) -> LLMProvider:
     """Build an unpooled provider without mutating process-global provider env."""
+    require_llm_provider_approved(config)
     return _build_runtime_provider(config, configure_env=False)
 
 
@@ -156,6 +168,8 @@ def get_runtime_provider(config: LLMConfig | None = None) -> LLMProvider:
     Calls made outside an event loop remain uncached for cross-loop safety.
     """
     llm_config = config or get_llm_config()
+    # Checked on every lookup, pooled or not: a cached provider is no exception.
+    require_llm_provider_approved(llm_config)
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:

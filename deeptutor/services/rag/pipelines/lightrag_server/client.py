@@ -42,6 +42,10 @@ class LightRagServerClient:
         timeout: float = 60.0,
         transport: Optional[httpx.AsyncBaseTransport] = None,
     ) -> None:
+        from deeptutor.services.security.egress import require_provider
+
+        # A loopback LightRAG server is local; any other host must be approved.
+        require_provider("rag:lightrag_server", endpoint=config.base_url, local_capable=True)
         self._config = config
         self._timeout = timeout
         self._transport = transport

@@ -78,6 +78,7 @@ async def transcribe_audio(
     config = resolve_stt_runtime_config(catalog=catalog)
     if language:
         config.language = language
+    _require_stt_approved(config)
     adapter = get_stt_adapter(config.adapter)
     return await adapter.transcribe(audio, config, filename=filename, content_type=content_type)
 
@@ -100,10 +101,18 @@ async def transcribe_audio_cues(
     config = resolve_stt_runtime_config(catalog=catalog)
     if language:
         config.language = language
+    _require_stt_approved(config)
     adapter = get_stt_adapter(config.adapter)
     return await adapter.transcribe_cues(
         audio, config, filename=filename, content_type=content_type
     )
+
+
+def _require_stt_approved(config: STTConfig) -> None:
+    """Production egress policy: no audio leaves for an unapproved STT provider."""
+    from deeptutor.services.security.egress import require_model_provider
+
+    require_model_provider("stt", config.provider_name, config.base_url)
 
 
 __all__ = [

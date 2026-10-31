@@ -107,6 +107,10 @@ services:
       - DEEPTUTOR_SANDBOX_RUNNER_URL=http://sandbox-runner:8900
       - DEEPTUTOR_WORKSPACE_ROOT=/workspace
       - DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS=/workspace
+      # The product serves adults only. The production image refuses to start
+      # without this declaration (audience_undeclared); see
+      # docs-for-user/PRODUCTION_SECURITY_AND_EGRESS.md.
+      - DEEPTUTOR_PRODUCT_AUDIENCE=adults_only
 
       # Optional dependencies, re-applied on every start (#762). Installing
       # these with `docker exec` does not survive `compose down`, so declare

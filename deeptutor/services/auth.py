@@ -75,6 +75,7 @@ class TokenPayload:
     user_id: str = ""
     device_credential_id: str = ""
     device_session_nonce: str = ""
+    token_version: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -263,13 +264,18 @@ def create_token(
     user_id: str | None = None,
     device_credential_id: str = "",
     device_session_nonce: str = "",
+    token_version: int | None = None,
 ) -> str:
     """Create a signed JWT for the given username and role."""
     from jose import jwt
 
-    if not user_id:
+    record = {}
+    if not user_id or token_version is None:
         record = _load_users().get(username) or {}
+    if not user_id:
         user_id = str(record.get("id") or "")
+    if token_version is None:
+        token_version = int(record.get("token_version") or 0)
 
     payload = {
         "sub": username,
@@ -277,15 +283,21 @@ def create_token(
         "uid": user_id,
         "dcid": device_credential_id,
         "dcs": device_session_nonce,
+        "tv": token_version,
+        "token_version": token_version,
         "exp": datetime.now(timezone.utc) + timedelta(hours=TOKEN_EXPIRE_HOURS),
         "iat": datetime.now(timezone.utc),
     }
     return jwt.encode(payload, AUTH_SECRET, algorithm=_ALGORITHM)
 
 
-def decode_token(token: str) -> TokenPayload | None:
+def _verify_token(token: str) -> TokenPayload | None:
     """
-    Validate a token and return a TokenPayload, or None if invalid.
+    Verify a token's signature/expiry and return its *claims*, or None if invalid.
+
+    The claims are only what the token said when it was issued. Never authorize
+    from this directly: :func:`decode_token` resolves them to the account's
+    current state.
 
     - PocketBase mode: calls PocketBase's auth-refresh endpoint (cached in
       memory for 60 s, so only the first request per token per minute makes
@@ -325,6 +337,11 @@ def decode_token(token: str) -> TokenPayload | None:
             user_id = str(record.get("id") or "")
         device_credential_id = str(payload.get("dcid") or "")
         device_session_nonce = str(payload.get("dcs") or "")
+        token_version_raw = payload.get("tv", payload.get("token_version", 0))
+        try:
+            token_version = int(token_version_raw or 0)
+        except (TypeError, ValueError):
+            token_version = 0
         if device_credential_id:
             from deeptutor.multi_user.device_credentials import validate_device_token
 
@@ -340,9 +357,125 @@ def decode_token(token: str) -> TokenPayload | None:
             user_id=user_id,
             device_credential_id=device_credential_id,
             device_session_nonce=device_session_nonce,
+            token_version=token_version,
         )
     except JWTError:
         return None
+
+
+# ---------------------------------------------------------------------------
+# Current-account revalidation
+# ---------------------------------------------------------------------------
+
+
+class AuthBackendUnavailable(RuntimeError):
+    """The authoritative account state could not be read.
+
+    Callers must fail closed (HTTP 503 / WebSocket 1013): an unreadable account
+    store is neither proof that an account is valid nor proof that it was deleted.
+    """
+
+
+def current_account(user_id: str, username: str = "") -> dict[str, Any] | None:
+    """Return the *current* stored account, or ``None`` if it may not act.
+
+    ``None`` means the account was deleted, is disabled, or the stored id no
+    longer matches (a username that was deleted and re-created is a different
+    account). Raises :class:`AuthBackendUnavailable` when the store itself
+    cannot be read. The returned dict has no password hash.
+    """
+    try:
+        users = _load_users()
+    except Exception as exc:
+        logger.error("Account store unavailable during revalidation (%s)", type(exc).__name__)
+        raise AuthBackendUnavailable("The account store is unavailable.") from exc
+
+    record: dict[str, Any] | None = None
+    if username:
+        candidate = users.get(username)
+        if isinstance(candidate, dict):
+            record = candidate
+    else:
+        for candidate in users.values():
+            if isinstance(candidate, dict) and str(candidate.get("id") or "") == user_id:
+                record = candidate
+                break
+    if record is None or not user_id or str(record.get("id") or "") != user_id:
+        return None
+    if bool(record.get("disabled", False)):
+        return None
+    from deeptutor.multi_user.models import normalize_role
+
+    return {
+        "id": user_id,
+        "role": normalize_role(str(record.get("role") or "user")),
+        "preset": str(record.get("preset") or "standard"),
+        "token_version": int(record.get("token_version") or 0),
+    }
+
+
+def revalidate_payload(payload: TokenPayload) -> TokenPayload | None:
+    """Replace a token's claims by the account's current state.
+
+    The signed token proves only that this service once issued it. Role and
+    enablement come from the account store on every protected operation, so a
+    deleted, disabled or demoted account loses access on its very next call.
+    Raises :class:`AuthBackendUnavailable` when the state cannot be read.
+    """
+    if POCKETBASE_ENABLED:
+        # PocketBase validated the token against its own record in decode_token
+        # (bounded by the validation cache TTL); there is no local account here.
+        return payload
+    account = current_account(payload.user_id, payload.username)
+    if account is None:
+        return None
+    if int(account.get("token_version") or 0) != int(payload.token_version or 0):
+        return None
+    return TokenPayload(
+        username=payload.username,
+        role=str(account["role"]),
+        user_id=payload.user_id,
+        device_credential_id=payload.device_credential_id,
+        device_session_nonce=payload.device_session_nonce,
+        token_version=int(account.get("token_version") or 0),
+    )
+
+
+def bump_token_version(username: str = "", user_id: str = "") -> bool:
+    """Invalidate all outstanding tokens for the given account."""
+    from deeptutor.multi_user import identity
+
+    if username:
+        return bool(identity.bump_token_version(username))
+    if user_id:
+        found = identity.get_user_by_id(user_id)
+        if found is None:
+            return False
+        username = found[0]
+        return bool(identity.bump_token_version(username))
+    return False
+
+
+# Backwards/alternative spellings used by callers and tests.
+revoke_tokens = bump_token_version
+invalidate_tokens = bump_token_version
+revoke_all_sessions = bump_token_version
+
+
+def decode_token(token: str) -> TokenPayload | None:
+    """Verify a token and resolve it to the account's *current* identity.
+
+    The single authentication entry point for HTTP, WebSocket and handoff:
+    signature/expiry (``_verify_token``) followed by current-account state
+    (``revalidate_payload``). Returns ``None`` for any credential that must not
+    be honoured -- bad signature, expired, deleted or disabled account; raises
+    :class:`AuthBackendUnavailable` when the authoritative state cannot be
+    determined. Tokens and account fields are never logged.
+    """
+    payload = _verify_token(token or "")
+    if payload is None:
+        return None
+    return revalidate_payload(payload)
 
 
 # ---------------------------------------------------------------------------
@@ -437,10 +570,14 @@ def authenticate(username: str, password: str) -> TokenPayload | None:
     hashed = record.get("hash", "") if isinstance(record, dict) else record
     if not verify_password(password, hashed):
         return None
+    if isinstance(record, dict) and bool(record.get("disabled", False)):
+        # Same response as a wrong password: do not reveal that the account exists.
+        return None
 
     role = record.get("role", "user") if isinstance(record, dict) else "user"
     user_id = str(record.get("id") or "") if isinstance(record, dict) else ""
-    return TokenPayload(username=username, role=role, user_id=user_id)
+    token_version = int(record.get("token_version") or 0) if isinstance(record, dict) else 0
+    return TokenPayload(username=username, role=role, user_id=user_id, token_version=token_version)
 
 
 def authenticate_device(pairing_code: str, pin: str) -> TokenPayload | None:
@@ -454,10 +591,13 @@ def authenticate_device(pairing_code: str, pin: str) -> TokenPayload | None:
     if session is None:
         return None
     _view, username, role, user_id, session_nonce = session
+    record = _load_users().get(username) or {}
+    token_version = int(record.get("token_version") or 0)
     return TokenPayload(
         username=username,
         role=role,
         user_id=user_id,
         device_credential_id=str(_view["id"]),
         device_session_nonce=session_nonce,
+        token_version=token_version,
     )

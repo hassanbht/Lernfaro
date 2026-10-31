@@ -30,6 +30,10 @@ class WeKnoraClient:
         timeout: float = 60.0,
         transport: Optional[httpx.AsyncBaseTransport] = None,
     ) -> None:
+        from deeptutor.services.security.egress import require_provider
+
+        # A loopback WeKnora is local; any other host must be approved.
+        require_provider("rag:weknora", endpoint=config.base_url, local_capable=True)
         self._config = config
         self._timeout = timeout
         self._transport = transport

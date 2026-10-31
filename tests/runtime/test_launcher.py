@@ -18,7 +18,13 @@ import pytest
 from deeptutor.runtime import launcher
 from deeptutor.runtime import process as runtime_process
 from deeptutor.runtime.home import validate_runtime_home
-from deeptutor.services.app_update import UpdateJob, UpdateJobStore, update_store_root
+from deeptutor.services.app_update import (
+    ALLOW_UPSTREAM_UPDATES_ENV,
+    UPSTREAM_UPDATES_DISABLED_REASON,
+    UpdateJob,
+    UpdateJobStore,
+    update_store_root,
+)
 
 
 class _FakeTty:
@@ -148,11 +154,45 @@ def test_start_does_not_create_nested_data_tree(monkeypatch, tmp_path: Path) -> 
     assert not bad_home.exists()
 
 
+@pytest.mark.parametrize("opt_in", [None, "1"])
+def test_launcher_refuses_stale_pending_update_when_upstream_updates_blocked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, opt_in: str | None
+) -> None:
+    from deeptutor.services import app_update
+
+    # The diagnostic opt-in must not re-enable a product self-update.
+    if opt_in is None:
+        monkeypatch.delenv(ALLOW_UPSTREAM_UPDATES_ENV, raising=False)
+    else:
+        monkeypatch.setenv(ALLOW_UPSTREAM_UPDATES_ENV, opt_in)
+    monkeypatch.setattr(app_update, "running_under_systemd_service", lambda: False)
+    store = UpdateJobStore(update_store_root(tmp_path))
+    store.create(current_version="1.6.1", target_version="1.7.0")
+    launched: list[Path] = []
+
+    assert (
+        launcher._handoff_pending_update(
+            tmp_path,
+            restart_argv=["start", "--home", str(tmp_path.resolve())],
+            worker_launcher=launched.append,
+        )
+        is False
+    )
+    assert launched == []
+    job = store.load()
+    assert job.status == "failed"
+    assert job.error == UPSTREAM_UPDATES_DISABLED_REASON
+    assert not store.active_path.exists()
+
+
 def test_launcher_hands_pending_update_to_worker(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from deeptutor.services import app_update
 
+    monkeypatch.setenv(ALLOW_UPSTREAM_UPDATES_ENV, "1")
+    # ``_handoff_pending_update`` imports the gate from app_update at call time.
+    monkeypatch.setattr(app_update, "product_self_update_allowed", lambda: True)
     monkeypatch.setattr(app_update, "running_under_systemd_service", lambda: False)
     store = UpdateJobStore(update_store_root(tmp_path))
     pending = store.create(current_version="1.6.1", target_version="1.7.0")
@@ -177,6 +217,9 @@ def test_launcher_keeps_systemd_service_running_for_pending_update(
 ) -> None:
     from deeptutor.services import app_update
 
+    monkeypatch.setenv(ALLOW_UPSTREAM_UPDATES_ENV, "1")
+    # ``_handoff_pending_update`` imports the gate from app_update at call time.
+    monkeypatch.setattr(app_update, "product_self_update_allowed", lambda: True)
     store = UpdateJobStore(update_store_root(tmp_path))
     store.create(current_version="1.6.1", target_version="1.7.0")
     monkeypatch.setattr(app_update, "running_under_systemd_service", lambda: True)
@@ -202,6 +245,9 @@ def test_launcher_handoff_failure_still_logged_when_marking_fails(
 
     from deeptutor.services import app_update
 
+    monkeypatch.setenv(ALLOW_UPSTREAM_UPDATES_ENV, "1")
+    # ``_handoff_pending_update`` imports the gate from app_update at call time.
+    monkeypatch.setattr(app_update, "product_self_update_allowed", lambda: True)
     monkeypatch.setattr(app_update, "running_under_systemd_service", lambda: False)
     store = UpdateJobStore(update_store_root(tmp_path))
     store.create(current_version="1.6.1", target_version="1.7.0")

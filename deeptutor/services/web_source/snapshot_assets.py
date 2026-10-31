@@ -95,6 +95,10 @@ async def fetch_snapshot_image(
     host_validator: Any = None,
 ) -> SnapshotAsset | None:
     """Fetch one public raster image with redirect, MIME, and size guards."""
+    from deeptutor.services.security.egress import provider_allowed
+
+    if not provider_allowed("web:fetch"):
+        return None
     current_url = str(url or "").strip()
     validator = host_validator or _is_disallowed_host
     factory = client_factory or _default_client_factory

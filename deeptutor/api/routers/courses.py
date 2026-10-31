@@ -16,6 +16,7 @@ from deeptutor.services.courses import (
 from deeptutor.services.courses_state import (
     build_course_resource_candidates,
     build_course_state,
+    resolve_resource_reference,
 )
 from deeptutor.services.session import get_session_store
 from deeptutor.services.session.organization import list_all_sessions_snapshot
@@ -164,6 +165,16 @@ async def attach_course_resource(
     course_id: str,
     payload: AttachCourseResourceRequest,
 ) -> dict[str, object]:
+    from deeptutor.multi_user.learning_access import current_learning_policy
+
+    if current_learning_policy() is not None:
+        # A learning account may attach only what its policy lets it use; the
+        # check resolves through the same policy-filtered index as the listing.
+        if await resolve_resource_reference(payload.kind, payload.ref_id) is None:
+            raise HTTPException(
+                status_code=403,
+                detail="This resource is not available to this learning account.",
+            )
     try:
         resource = get_course_service().attach_resource(course_id, **payload.model_dump())
     except CourseNotFoundError as exc:

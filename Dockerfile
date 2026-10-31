@@ -22,6 +22,9 @@
 # so there is no need to cross-compile this stage.
 FROM --platform=$BUILDPLATFORM node:22-slim AS frontend-builder
 
+# No Next.js usage telemetry from image builds (also set by web/scripts/build.mjs).
+ENV NEXT_TELEMETRY_DISABLED=1
+
 WORKDIR /app/web
 
 # Copy package files first for better caching
@@ -114,7 +117,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MALLOC_ARENA_MAX=2 \
     MALLOC_TRIM_THRESHOLD_=131072 \
     NODE_ENV=production \
-    DEEPTUTOR_IGNORE_PROCESS_ENV_OVERRIDES=1
+    DEEPTUTOR_IGNORE_PROCESS_ENV_OVERRIDES=1 \
+    ENVIRONMENT=production
+
+# ENVIRONMENT=production makes the backend fail closed: it refuses to start
+# until auth, https CORS origins, secure cookies and an explicit BACKEND_HOST
+# are configured, runs commands only in the runner sidecar, and denies every
+# external provider not listed in DEEPTUTOR_APPROVED_EXTERNAL_PROVIDERS. See
+# docs-for-user/PRODUCTION_SECURITY_AND_EGRESS.md. The development stage
+# below opts out explicitly.
 
 # Code-execution sandbox: the restricted-subprocess backend (which the office
 # skills — docx/pdf/pptx/xlsx — rely on for `exec`) is
@@ -122,7 +133,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # (system.json, default on), exported to DEEPTUTOR_SANDBOX_ALLOW_SUBPROCESS at
 # startup. No hardcoded ENV here — that would override the setting and block
 # disabling it. docker-compose still routes exec to the hardened runner sidecar
-# (DEEPTUTOR_SANDBOX_RUNNER_URL), which build_backend() prefers.
+# (DEEPTUTOR_SANDBOX_RUNNER_URL), which build_backend() prefers. Under
+# ENVIRONMENT=production the subprocess backend is never selected: exec runs
+# in the runner sidecar or is unavailable.
 
 WORKDIR /app
 
@@ -545,6 +558,10 @@ ENTRYPOINT ["/app/entrypoint.sh"]
 # Stage 4: Development Image (Optional)
 # ============================================
 FROM production AS development
+
+# Development images are not production deployments: explicit opt-out of the
+# fail-closed production policy inherited from the stage above.
+ENV ENVIRONMENT=development
 
 # `next dev` compiles from source, so the development image needs the whole
 # web tree. This used to cherry-pick node_modules, package.json and

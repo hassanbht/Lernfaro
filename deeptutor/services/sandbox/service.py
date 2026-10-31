@@ -9,7 +9,9 @@ capability questions the skill/exec layers ask:
   exist at all? (drives skill ``requires.sandbox`` gating)
 * :meth:`SandboxService.isolation_level` — how strong is it? (drives the
   exec policy gate: SYSTEM for everyone, APPLICATION for admins only)
-* :meth:`SandboxService.run` — execute, subject to quota.
+* :meth:`SandboxService.run` — execute, subject to quota, mirroring the
+  workspace to an Archil disk when one is configured
+  (:mod:`deeptutor.services.sandbox.archil`) so files persist across runs.
 """
 
 from __future__ import annotations
@@ -18,9 +20,11 @@ import asyncio
 import logging
 
 from deeptutor.services.i18n import t
+from deeptutor.services.sandbox.archil import get_archil_workspace_disk
 from deeptutor.services.sandbox.backends import (
     BwrapBackend,
     RestrictedSubprocessBackend,
+    RunnerSidecarBackend,
     SandboxBackend,
 )
 from deeptutor.services.sandbox.config import SandboxSettings, build_backend
@@ -73,7 +77,9 @@ class SandboxService:
         Honours ``sandbox_allow_subprocess``. A down runner sidecar is left
         failed — the main process must not start executing untrusted shell.
         """
-        if not self._settings.allow_subprocess:
+        from deeptutor.services.security.production import production_mode
+
+        if production_mode() or not self._settings.allow_subprocess:
             return
         if not isinstance(self._backend, BwrapBackend):
             return
@@ -111,22 +117,65 @@ class SandboxService:
         :attr:`ExecResult.error`."""
         if not await self._ensure_healthy() or self._backend is None:
             return ExecResult(error=self._health_detail or t("sandbox.no_backend"))
+        refusal = production_exec_refusal(self._backend)
+        if refusal:
+            return ExecResult(error=refusal)
         # Backstop for the per-user exec grant: pipelines hide the exec tool
         # when the grant denies it, but any path that reaches the sandbox
-        # directly still answers to the same policy.
+        # directly still answers to the same policy. A failed check denies.
         try:
             from deeptutor.multi_user.tool_access import exec_override
 
             if exec_override() is False:
                 return ExecResult(error=t("sandbox.disabled_for_account"))
         except Exception:
-            logger.warning("per-user exec policy check failed; continuing", exc_info=True)
+            logger.warning("per-user exec policy check failed; refusing", exc_info=True)
+            return ExecResult(error=t("sandbox.disabled_for_account"))
         try:
             lease = await self._quota.acquire(user_id)
         except QuotaExceeded as exc:
             return ExecResult(error=str(exc))
         async with lease:
-            return await self._backend.exec(request)
+            workspace_disk = get_archil_workspace_disk()
+            if workspace_disk is not None and request.workdir:
+                # Durable files first (existing local files win), then the run,
+                # then the mirror. Both halves swallow their own failures: a
+                # disk that is down must never turn a working exec into an error.
+                await workspace_disk.restore(request.workdir, user_id=user_id)
+            result = await self._backend.exec(request)
+            if workspace_disk is not None and request.workdir:
+                await workspace_disk.save(request.workdir, user_id=user_id)
+            return result
+
+
+PRODUCTION_EXEC_UNAVAILABLE = (
+    "Command execution is unavailable: production runs commands only in an "
+    "isolated runner (DEEPTUTOR_SANDBOX_RUNNER_URL) for an authenticated user."
+)
+
+
+def production_exec_refusal(backend: SandboxBackend | None) -> str:
+    """Why production must not run *backend* now ("" when it may).
+
+    Production accepts only the explicitly configured runner sidecar (SYSTEM
+    isolation) and only inside an authenticated request: a missing user
+    context never stands in for an administrator here.
+    """
+    from deeptutor.services.security.production import production_mode
+
+    if not production_mode():
+        return ""
+    if not isinstance(backend, RunnerSidecarBackend) or backend.level is not IsolationLevel.SYSTEM:
+        return PRODUCTION_EXEC_UNAVAILABLE
+    try:
+        from deeptutor.multi_user.context import get_current_user_or_none
+
+        if get_current_user_or_none() is None:
+            return PRODUCTION_EXEC_UNAVAILABLE
+    except Exception:
+        logger.warning("user context lookup failed; refusing execution", exc_info=True)
+        return PRODUCTION_EXEC_UNAVAILABLE
+    return ""
 
 
 _service: SandboxService | None = None
@@ -155,7 +204,12 @@ def exec_capability_available(kind: str = "shell") -> bool:
     """
     if kind not in ("", "shell"):
         return False
-    return get_sandbox_service()._backend is not None
+    backend = get_sandbox_service()._backend
+    if backend is None:
+        return False
+    from deeptutor.services.security.production import production_mode
+
+    return not production_mode() or isinstance(backend, RunnerSidecarBackend)
 
 
 __all__ = [

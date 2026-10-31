@@ -776,6 +776,18 @@ class MCPConnectionManager:
         cfg = MCPConnectionManager._materialize(cfg, owner)
 
         transport = cfg.resolved_type()
+        from deeptutor.services.security.egress import provider_id, require_provider
+        from deeptutor.services.security.production import production_mode
+
+        if production_mode():
+            # stdio launches a process on the application host; remote servers
+            # receive model-chosen tool arguments. Neither is implicit here.
+            if transport == "stdio":
+                raise ValueError(
+                    "stdio MCP servers are unavailable in production: they run "
+                    "commands on the application host without an isolated runner."
+                )
+            require_provider(provider_id("mcp", server_name or "unnamed"))
         if transport == "stdio":
             if self_service:
                 raise ValueError("stdio MCP servers are administrator-only")

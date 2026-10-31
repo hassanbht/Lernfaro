@@ -299,7 +299,18 @@ class ClawHubProvider:
         idx = self._base_url.find(marker)
         return self._base_url[:idx] if idx != -1 else self._base_url
 
+    def _require_approved(self) -> None:
+        """Production egress policy: hub queries and uploads need approval."""
+        from deeptutor.services.security.egress import provider_allowed
+
+        if not provider_allowed("hub:skills"):
+            raise HubError(
+                f"{self.name}: the skill hub (hub:skills) is not an approved external "
+                "provider for this production deployment."
+            )
+
     def _get(self, path: str, **params: Any) -> httpx.Response:
+        self._require_approved()
         url = f"{self._base_url}{path}"
         try:
             response = self._client.get(
@@ -515,6 +526,7 @@ class ClawHubProvider:
         Read-only ClawHub mirrors will reject this; eduhub (same /api/v1 shape)
         accepts it. Surfaces the API's JSON ``error`` message on failure.
         """
+        self._require_approved()
         url = f"{self._base_url}/skills"
         try:
             response = self._client.post(
@@ -544,6 +556,7 @@ class ClawHubProvider:
         ``versions`` list (for rollback) and the current classification (for
         pre-filling an upgrade's tagging) — see ``buildMySkills`` on the hub.
         """
+        self._require_approved()
         url = f"{self._base_url}/skills"
         try:
             response = self._client.get(
@@ -573,6 +586,7 @@ class ClawHubProvider:
         tag: str = "latest",
     ) -> dict[str, Any]:
         """Move a dist-tag (default ``latest``) to an existing version (rollback)."""
+        self._require_approved()
         url = f"{self._base_url}/skills/{slug}/dist-tags"
         try:
             response = self._client.post(
@@ -618,6 +632,12 @@ class CommandProvider:
         return HubVerdict(status="unknown", detail="command hubs have no verdict API")
 
     def fetch(self, slug: str, *, version: str | None = None) -> FetchedSkill:
+        from deeptutor.services.security.production import production_mode
+
+        if production_mode():
+            # An operator-configured command on the application host is host
+            # execution; production has no isolated runner for it.
+            raise HubError(f"{self.name}: command-based skill hubs are unavailable in production.")
         tmp = Path(tempfile.mkdtemp(prefix="deeptutor-skill-"))
         dest = tmp / "fetched"
         dest.mkdir()

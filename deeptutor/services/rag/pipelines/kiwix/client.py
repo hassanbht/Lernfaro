@@ -220,6 +220,10 @@ class KiwixClient:
         self, base_url: str, zim_name: str, *, transport: httpx.AsyncBaseTransport | None = None
     ) -> None:
         self.base_url = normalize_base_url(base_url)
+        from deeptutor.services.security.egress import require_provider
+
+        # Search queries go to the Kiwix server: local on loopback, else approval.
+        require_provider("rag:kiwix", endpoint=self.base_url, local_capable=True)
         self.zim_name = validate_zim_name(zim_name)
         self.transport = transport
 

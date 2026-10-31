@@ -248,6 +248,19 @@ class ChannelManager:
                     "message": reason or "Channel implementation is not installed.",
                 }
                 continue
+            from deeptutor.services.security.egress import provider_allowed, provider_id
+
+            # A chat-app channel relays user and knowledge-base content to the
+            # platform; production constructs it only when approved.
+            if not provider_allowed(provider_id("partner", name)):
+                self._configured_status[name]["setup"] = {
+                    "status": "unavailable",
+                    "message": (
+                        f"Channel '{name}' is not an approved external provider for this "
+                        "production deployment."
+                    ),
+                }
+                continue
             try:
                 with constructing_for(self._partner_id):
                     channel = cls(section, self.bus)

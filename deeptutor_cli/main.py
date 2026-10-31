@@ -205,23 +205,34 @@ def serve(
 
     # ws_max_size tracks the configured chat-attachment total so base64
     # uploads fit in one WS frame (uvicorn defaults to 16MB).
-    uvicorn.run(
-        "deeptutor.api.main:app",
-        host=host,
-        port=port,
-        reload=reload,
-        workers=backend_workers,
-        reload_excludes=["web/*", "data/*"] if reload else None,
-        # Keep request.client tied to the actual peer; XFF is client-controlled
-        # unless the deployment explicitly provides a trusted proxy.
-        proxy_headers=False,
-        ws_max_size=get_ws_max_size(),
-        timeout_keep_alive=HTTP_KEEP_ALIVE_TIMEOUT,
-    )
+    # The server must not inherit the CLI's system identity: every request task
+    # is spawned from this context, and requests carry their own account.
+    from deeptutor.multi_user.context import detached_identity
+
+    with detached_identity():
+        uvicorn.run(
+            "deeptutor.api.main:app",
+            host=host,
+            port=port,
+            reload=reload,
+            workers=backend_workers,
+            reload_excludes=["web/*", "data/*"] if reload else None,
+            # Keep request.client tied to the actual peer; XFF is client-controlled
+            # unless the deployment explicitly provides a trusted proxy.
+            proxy_headers=False,
+            ws_max_size=get_ws_max_size(),
+            timeout_keep_alive=HTTP_KEEP_ALIVE_TIMEOUT,
+        )
 
 
 def main() -> None:
-    app()
+    # The CLI runs on the operator's host with direct access to the data
+    # directory, so it acts as the named ``cli`` system actor. This is explicit:
+    # the multi-user identity layer no longer falls back to an implicit admin.
+    from deeptutor.multi_user.context import system_actor
+
+    with system_actor("cli"):
+        app()
 
 
 if __name__ == "__main__":

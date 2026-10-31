@@ -73,6 +73,13 @@ class TexDownloader:
 
         if not arxiv_id:
             return TexDownloadResult(success=False, error="Unable to extract ArXiv ID")
+        from deeptutor.services.security.egress import provider_allowed
+
+        if not provider_allowed("research:arxiv"):
+            return TexDownloadResult(
+                success=False,
+                error="arXiv (research:arxiv) is not an approved provider for this deployment.",
+            )
 
         try:
             # Build source download URL

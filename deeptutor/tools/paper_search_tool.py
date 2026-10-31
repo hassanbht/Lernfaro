@@ -61,6 +61,10 @@ class ArxivSearchTool:
         query = (query or "").strip()
         if not query:
             return []
+        from deeptutor.services.security.egress import require_provider
+
+        # The query (often user text) goes to arXiv: approval required in production.
+        require_provider("research:arxiv")
 
         max_results = max(1, min(int(max_results), 20))
 

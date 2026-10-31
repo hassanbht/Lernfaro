@@ -80,6 +80,9 @@ class GitHubClient:
         self._client_factory = client_factory
 
     async def _request_json(self, method: str, url: str, **kw: Any) -> Any:
+        from deeptutor.services.security.egress import require_provider
+
+        require_provider("research:github")
         factory = self._client_factory or (lambda: httpx.AsyncClient(timeout=self._timeout_s))
         async with factory() as client:
             resp = await client.request(method, url, headers=_headers(), **kw)
@@ -93,6 +96,9 @@ class GitHubClient:
         return resp.json()
 
     async def _request_bytes(self, url: str, **kw: Any) -> bytes:
+        from deeptutor.services.security.egress import require_provider
+
+        require_provider("research:github")
         factory = self._client_factory or (lambda: httpx.AsyncClient(timeout=self._timeout_s))
         async with factory() as client:
             resp = await client.get(url, headers=_headers(), **kw)
