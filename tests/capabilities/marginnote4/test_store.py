@@ -66,7 +66,7 @@ def _seed_objects(device_id: str = "dev1") -> list[MarginNoteObject]:
 
 def test_pair_device_returns_token(tmp_path: Path) -> None:
     store = MarginNoteStore(tmp_path / "test.db")
-    device, token = store.pair_device(device_name="MacBook", device_kind="macos")
+    device, token = store.pair_device(device_name="MacBook", device_kind="macos", owner_id="u_owner")
     assert device.device_id
     assert len(token) > 20
     assert device.device_name == "MacBook"
@@ -75,7 +75,7 @@ def test_pair_device_returns_token(tmp_path: Path) -> None:
 
 def test_verify_token_roundtrip(tmp_path: Path) -> None:
     store = MarginNoteStore(tmp_path / "test.db")
-    device, token = store.pair_device(device_name="iPad")
+    device, token = store.pair_device(device_name="iPad", owner_id="u_owner")
     assert store.verify_token(device.device_id, token) is True
     assert store.verify_token(device.device_id, "wrong") is False
     assert store.verify_token("nonexistent", token) is False
@@ -83,7 +83,7 @@ def test_verify_token_roundtrip(tmp_path: Path) -> None:
 
 def test_revoke_device_blocks_token(tmp_path: Path) -> None:
     store = MarginNoteStore(tmp_path / "test.db")
-    device, token = store.pair_device()
+    device, token = store.pair_device(owner_id="u_owner")
     assert store.verify_token(device.device_id, token) is True
     assert store.revoke_device(device.device_id) is True
     assert store.verify_token(device.device_id, token) is False
@@ -309,7 +309,7 @@ def test_every_connection_is_closed_after_use(
     monkeypatch.setattr(sqlite3, "connect", _tracked_connect)
 
     store = MarginNoteStore(tmp_path / "test.db")
-    device, token = store.pair_device(device_name="iPad")
+    device, token = store.pair_device(device_name="iPad", owner_id="u_owner")
     store.ingest(SyncBatch(device_id=device.device_id, objects=_seed_objects(device.device_id)))
     assert store.verify_token(device.device_id, token) is True
     assert store.search("photosynthesis")

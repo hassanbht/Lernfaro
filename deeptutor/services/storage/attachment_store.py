@@ -293,6 +293,20 @@ def get_attachment_store() -> AttachmentStore:
     return _stores[key]
 
 
+def attachment_root_is_shared() -> bool:
+    """True when one configured directory serves every account's attachments.
+
+    Only an explicit ``chat_attachment_dir`` does this. The default root lives
+    inside the account's own workspace, so an attachment URL can only resolve
+    files that account owns; a shared root is keyed by session id alone, so the
+    caller's ownership of that session must be checked separately.
+    """
+    from deeptutor.services.workspace.context import current_workspace_id
+
+    override = str(load_system_settings().get("chat_attachment_dir") or "").strip()
+    return bool(override and not current_workspace_id())
+
+
 def _attachment_root() -> Path:
     from deeptutor.services.workspace.context import current_workspace_id, get_workspace_scope
 

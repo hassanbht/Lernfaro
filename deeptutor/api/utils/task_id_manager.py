@@ -30,20 +30,24 @@ class TaskIDManager:
                     cls._instance = cls()
         return cls._instance
 
-    def generate_task_id(self, task_type: str, task_key: str) -> str:
+    def generate_task_id(self, task_type: str, task_key: str, owner_id: str = "") -> str:
         """
         Generate unique ID for task
 
         Args:
             task_type: Task type (e.g., 'kb_init', 'kb_upload', 'question_gen', 'solve', 'research')
             task_key: Task unique identifier (e.g., knowledge base name, question ID, etc.)
+            owner_id: Account that owns the task. The ID is bound to it, and two
+                owners never share a task ID even for an identical ``task_key``.
 
         Returns:
             Task ID (format: {task_type}_{timestamp}_{uuid})
         """
         self.cleanup_old_tasks()
+        owner_id = str(owner_id or "")
         with self._lock:
-            # If task already exists, return existing ID
+            # If task already exists for this owner, return existing ID
+            task_key = f"{owner_id}{task_key}" if owner_id else task_key
             if task_key in self._task_ids:
                 return self._task_ids[task_key]
 
@@ -57,6 +61,7 @@ class TaskIDManager:
             self._task_metadata[task_id] = {
                 "task_type": task_type,
                 "task_key": task_key,
+                "owner_id": owner_id,
                 "created_at": datetime.now().isoformat(),
                 "status": "running",
             }
@@ -76,6 +81,11 @@ class TaskIDManager:
                 self._task_metadata[task_id].update(kwargs)
                 if status in ["completed", "error", "cancelled"]:
                     self._task_metadata[task_id]["finished_at"] = datetime.now().isoformat()
+
+    def task_owner(self, task_id: str) -> str:
+        """Owner account of ``task_id``; ``""`` when unknown or ownerless."""
+        with self._lock:
+            return str(self._task_metadata.get(task_id, {}).get("owner_id") or "")
 
     def get_task_metadata(self, task_id: str) -> dict | None:
         """Get task metadata"""

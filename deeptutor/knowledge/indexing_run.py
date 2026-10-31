@@ -26,6 +26,7 @@ except ImportError:  # CLI-only installs need no process-monitor dependency.
     psutil = None
 
 from deeptutor.services.file_io import atomic_write_json, read_text
+from deeptutor.utils.public_error import redact_paths
 
 _CURRENT: ContextVar[IndexingRun | None] = ContextVar("indexing_run", default=None)
 _TERMINAL = {"completed", "partial", "failed", "cancelled", "interrupted"}
@@ -48,7 +49,15 @@ def current_run() -> IndexingRun | None:
 
 
 def _redact(detail: str) -> str:
-    text = re.sub(r"(?i)(bearer\s+)[^\s]+", r"\1[redacted]", str(detail))
+    """A journal entry that may be shown to an operator or a learner.
+
+    Two kinds of detail are removed: credentials, and this deployment's file
+    paths. An indexing failure is usually a parser's sentence about the file it
+    could not open, and that sentence used to name a temp directory or a KB's
+    absolute location in the UI.
+    """
+    text = redact_paths(str(detail))
+    text = re.sub(r"(?i)(bearer\s+)[^\s]+", r"\1[redacted]", text)
     text = re.sub(
         r"(?i)((?:api[_-]?key|token|secret|password|signature|authorization)\s*[=:]\s*)[^\s&]+",
         r"\1[redacted]",

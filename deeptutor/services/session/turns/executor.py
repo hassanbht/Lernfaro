@@ -22,6 +22,7 @@ from deeptutor.services.session.workspace_preferences import (
     WORKSPACE_MODE_READING,
 )
 from deeptutor.services.workspace.activity import workspace_writer
+from deeptutor.utils.public_error import public_error_message
 
 from .._turn_runtime_shared import (
     _assemble_persisted_answer,
@@ -1370,7 +1371,12 @@ class TurnExecutor:
                     await self._transition_execution(
                         execution,
                         "failed",
-                        str(exc),
+                        # Persisted status text is read by the learner, and a
+                        # failure can come from a reader or extractor that named
+                        # a file on this machine.
+                        public_error_message(
+                            exc, fallback="This turn could not be completed."
+                        ),
                         failure_code=resolved_failure_code,
                         retryable=resolved_retryable,
                     )
@@ -1381,7 +1387,9 @@ class TurnExecutor:
                     StreamEvent(
                         type=StreamEventType.ERROR,
                         source=capability_name,
-                        content=str(exc),
+                        content=public_error_message(
+                            exc, fallback="This turn could not be completed."
+                        ),
                         metadata={
                             "turn_terminal": True,
                             "status": "failed",

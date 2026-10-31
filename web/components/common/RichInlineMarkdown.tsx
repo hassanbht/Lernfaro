@@ -5,10 +5,12 @@ import React, { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { processLatexContent } from "@/lib/latex";
+import rehypeKatexMath from "@/lib/rehype-katex-math";
 
 type Plugins = {
   remarkMath?: unknown;
   rehypeKatex?: unknown;
+  rehypeKatexMath?: unknown;
 };
 
 /**
@@ -59,6 +61,10 @@ export default function RichInlineMarkdown({ content }: { content: string }) {
         setPlugins({
           remarkMath: remarkMath.default,
           rehypeKatex: rehypeKatex.default,
+          // The pinned pair parses nothing on this pipeline; see
+          // `lib/rehype-katex-math.ts`. Question stems are the surface where a
+          // raw `$…$` reaches the learner most often.
+          rehypeKatexMath,
         });
       }
     })();
@@ -70,6 +76,7 @@ export default function RichInlineMarkdown({ content }: { content: string }) {
   const remarkPlugins: any[] = [remarkGfm];
   if (plugins.remarkMath) remarkPlugins.push(plugins.remarkMath);
   const rehypePlugins: any[] = plugins.rehypeKatex ? [plugins.rehypeKatex] : [];
+  if (plugins.rehypeKatexMath) rehypePlugins.push(plugins.rehypeKatexMath);
 
   return (
     <ReactMarkdown

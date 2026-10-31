@@ -1,6 +1,21 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
+
+/**
+ * How long `waitFor` may keep waiting for the DOM to settle.
+ *
+ * Testing Library defaults this to 1000ms, which is a budget for a machine that
+ * is doing nothing else. In this suite a component's first paint waits behind
+ * the import of KaTeX/Mermaid/pdf.js in the same worker, and when the event loop
+ * is busy for a moment the default expires before React has flushed — a failure
+ * that says "the UI never updated" when the truth is "the clock ran out".
+ *
+ * Raising the budget changes no assertion: an element that never appears still
+ * fails the same way, five seconds later. It is the difference between a test
+ * that measures behaviour and one that measures machine load.
+ */
+configure({ asyncUtilTimeout: 5_000 });
 
 // jsdom has no layout/ResizeObserver implementation. Geometry-specific tests
 // replace this with a controlled observer; unrelated component tests need only

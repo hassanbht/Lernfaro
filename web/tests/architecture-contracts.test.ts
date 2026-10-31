@@ -32,9 +32,17 @@ function sourceFiles(relativeRoot: string): string[] {
 
 const allSources = sourceRoots.flatMap(sourceFiles);
 
+// Inline scripts that set document attributes before React hydrates, which is
+// the one moment the shared storage boundary cannot be used: they run before
+// any module of the app is loaded. Anything else goes through shared/storage.
+const PRE_HYDRATION_SCRIPTS = new Set([
+  "components/ThemeScript.tsx",
+  "components/LanguageScript.tsx",
+]);
+
 test("browser storage methods stay behind the shared boundary", () => {
   const violations = allSources
-    .filter((file) => !portablePath(file).endsWith("components/ThemeScript.tsx"))
+    .filter((file) => !PRE_HYDRATION_SCRIPTS.has(portablePath(path.relative(root, file))))
     .filter((file) => !portablePath(file).includes("shared/storage/"))
     .filter((file) =>
       /(?:window\.)?(?:localStorage|sessionStorage)\.(?:getItem|setItem|removeItem)/.test(

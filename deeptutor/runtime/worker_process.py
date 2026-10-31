@@ -33,6 +33,9 @@ def _execute(request: dict[str, Any]) -> dict[str, Any]:
         filename = getattr(exc, "filename", None)
         if filename is not None:
             attrs["filename"] = str(filename)
+        reason = getattr(exc, "reason", None)
+        if isinstance(reason, str) and reason:
+            attrs["reason"] = reason
         return {
             "ok": False,
             "message": str(exc),

@@ -25,7 +25,15 @@ def _fake_skill_service() -> SimpleNamespace:
 
 @pytest.fixture(autouse=True)
 def _isolate_runtime_services(monkeypatch, tmp_path):
+    from deeptutor.services.path_service import PathService
+    from deeptutor.services.workspace import service as workspace_service_module
     from deeptutor.services.task_board import TaskBoardStore
+
+    paths = PathService(workspace_root=tmp_path / "runtime")
+    paths.ensure_all_directories()
+    monkeypatch.setattr(workspace_service_module, "get_path_service", lambda: paths)
+    monkeypatch.delenv("DEEPTUTOR_WORKSPACE_ROOT", raising=False)
+    monkeypatch.delenv("DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS", raising=False)
 
     board = TaskBoardStore(tmp_path / "tasks.sqlite")
     monkeypatch.setattr(

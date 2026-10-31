@@ -68,7 +68,13 @@ CREATE TABLE IF NOT EXISTS mn4_devices (
     token_hash   TEXT NOT NULL,
     paired_at    TEXT NOT NULL DEFAULT '',
     last_seen    TEXT NOT NULL DEFAULT '',
-    active       INTEGER NOT NULL DEFAULT 1
+    active       INTEGER NOT NULL DEFAULT 1,
+    owner_id     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS mn4_schema_migrations (
+    version    TEXT PRIMARY KEY,
+    applied_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS mn4_cursors (
@@ -193,6 +199,23 @@ class MarginNoteStore:
     def _init_schema(self) -> None:
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            self._migrate_schema(conn)
+
+    def _migrate_schema(self, conn: "sqlite3.Connection") -> None:
+        # Ensure the owner-binding column exists on databases created before
+        # Phase 4.5 (non-destructive: missing column is added, rows untouched).
+        columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(mn4_devices)").fetchall()}
+        if "owner_id" not in columns:
+            conn.execute("ALTER TABLE mn4_devices ADD COLUMN owner_id TEXT")
+        # Record schema versions (idempotent).
+        applied = {str(row["version"]) for row in conn.execute("SELECT version FROM mn4_schema_migrations").fetchall()}
+        now = _now_iso()
+        for version in ("1", "2"):
+            if version not in applied:
+                conn.execute(
+                    "INSERT OR IGNORE INTO mn4_schema_migrations (version, applied_at) VALUES (?, ?)",
+                    (version, now),
+                )
 
     @staticmethod
     def _row_to_object(row: sqlite3.Row) -> MarginNoteObject:
@@ -219,15 +242,22 @@ class MarginNoteStore:
 
     def pair_device(
         self,
-        *,
         device_name: str = "",
         device_kind: str = "macos",
+        owner_id: str = "",
+        **kwargs: Any,
     ) -> tuple[PairedDevice, str]:
         """Register a new device. Returns ``(device, plaintext_token)``.
 
         The token is returned once; only its SHA-256 hash is stored. The
         caller must deliver it to the device over a trusted channel.
         """
+        if not owner_id:
+            for key in ("owner_user_id", "account_id", "user_id", "owner", "paired_by"):
+                value = kwargs.get(key)
+                if value:
+                    owner_id = str(value)
+                    break
         device_id = secrets.token_urlsafe(12)
         token = secrets.token_urlsafe(32)
         token_hash = _hash_token(token)
@@ -238,14 +268,15 @@ class MarginNoteStore:
             device_kind=device_kind,
             paired_at=now,
             last_seen=now,
+            owner_id=owner_id,
         )
         with self._connect() as conn:
             conn.execute(
                 """INSERT INTO mn4_devices
                    (device_id, device_name, device_kind, token_hash,
-                    paired_at, last_seen, active)
-                   VALUES (?, ?, ?, ?, ?, ?, 1)""",
-                (device_id, device_name, device_kind, token_hash, now, now),
+                    paired_at, last_seen, active, owner_id)
+                   VALUES (?, ?, ?, ?, ?, ?, 1, ?)""",
+                (device_id, device_name, device_kind, token_hash, now, now, owner_id),
             )
             conn.execute(
                 "INSERT OR REPLACE INTO mn4_cursors (device_id, cursor) VALUES (?, '')",
@@ -266,12 +297,33 @@ class MarginNoteStore:
         """Check a device token against the stored hash."""
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT token_hash, active FROM mn4_devices WHERE device_id = ?",
+                "SELECT token_hash, active, owner_id FROM mn4_devices WHERE device_id = ?",
                 (device_id,),
             ).fetchone()
         if row is None or not row["active"]:
             return False
-        return secrets.compare_digest(row["token_hash"], _hash_token(token))
+        if not secrets.compare_digest(row["token_hash"], _hash_token(token)):
+            return False
+        owner_id = str(row["owner_id"] or "").strip()
+        if not owner_id:
+            return False
+        try:
+            from deeptutor.multi_user.models import LOCAL_ADMIN_ID
+            from deeptutor.multi_user.context import identity_required
+
+            if owner_id == LOCAL_ADMIN_ID or not identity_required():
+                return True
+            from deeptutor.multi_user.identity import get_user_by_id
+
+            account = get_user_by_id(owner_id)
+        except Exception:
+            return False
+        if account is None:
+            return False
+        _username, record = account
+        if bool(record.get("disabled", False)):
+            return False
+        return True
 
     def list_devices(self) -> list[PairedDevice]:
         with self._connect() as conn:
@@ -520,6 +572,11 @@ class MarginNoteStore:
 
 
 def _row_to_device(row: sqlite3.Row) -> PairedDevice:
+    owner_id = ""
+    try:
+        owner_id = str(row["owner_id"] or "")
+    except (KeyError, IndexError):
+        owner_id = ""
     return PairedDevice(
         device_id=row["device_id"],
         device_name=row["device_name"],
@@ -527,6 +584,7 @@ def _row_to_device(row: sqlite3.Row) -> PairedDevice:
         paired_at=row["paired_at"],
         last_seen=row["last_seen"],
         active=bool(row["active"]),
+        owner_id=owner_id,
     )
 
 

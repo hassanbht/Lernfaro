@@ -24,14 +24,18 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from deeptutor.api.routers.auth import require_auth
+from deeptutor.api.routers.auth import require_learning_surface
 from deeptutor.capabilities.marginnote4.models import MarginNoteObject, SyncBatch
 from deeptutor.capabilities.marginnote4.store import MarginNoteStore, resolve_db_path
 from deeptutor.services.path_service import PathService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
-_auth = [Depends(require_auth)]
+# ``main.py`` mounts this router without the app-wide learning-surface guard
+# (the device routes must stay reachable without a session), so the session
+# routes carry it themselves: it authenticates the account (``require_auth``)
+# and keeps a restricted learning account off a surface it was never granted.
+_auth = [Depends(require_learning_surface)]
 
 # Upper bound on objects (and tombstones) accepted from one sync request.
 MAX_SYNC_BATCH = 2000
@@ -141,6 +145,7 @@ class DeviceInfo(BaseModel):
     paired_at: str
     last_seen: str
     active: bool
+    owner_id: str = ""
 
 
 # -- session-authenticated endpoints (DeepTutor user) -----------------------
@@ -163,8 +168,16 @@ async def pair_device(body: PairRequest, request: Request) -> PairResponse:
             "MN4 device sync is not available for this account yet: pairing and "
             "sync would resolve different workspaces.",
         )
+    from deeptutor.multi_user.context import get_current_user
+
     store = _store_for(request)
-    device, token = store.pair_device(device_name=body.device_name, device_kind=body.device_kind)
+    try:
+        owner_id = str(get_current_user().id or "")
+    except Exception:
+        owner_id = ""
+    device, token = store.pair_device(
+        device_name=body.device_name, device_kind=body.device_kind, owner_id=owner_id
+    )
     logger.info("Paired MN4 device %s (%s)", device.device_id, device.device_name)
     return PairResponse(
         device_id=device.device_id,
@@ -186,6 +199,7 @@ async def list_devices(request: Request) -> list[DeviceInfo]:
             paired_at=d.paired_at,
             last_seen=d.last_seen,
             active=d.active,
+            owner_id=d.owner_id,
         )
         for d in store.list_devices()
     ]

@@ -14,7 +14,7 @@ def test_cancelled_delete_preserves_marginnote_store(
 ) -> None:
     database = tmp_path / "library.db"
     store = MarginNoteStore(database)
-    device, _token = store.pair_device(device_name="iPad")
+    device, _token = store.pair_device(device_name="iPad", owner_id="u_owner")
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     manager.register_marginnote4_kb("Library", db_path=str(database))
     original_config = manager.config_file.read_bytes()

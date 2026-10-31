@@ -95,11 +95,16 @@ class ProgressTracker:
 
         if is_server():
             try:
-                from deeptutor.knowledge.progress_events import broadcast_progress
+                from deeptutor.knowledge.progress_events import (
+                    broadcast_progress,
+                    progress_channel,
+                )
 
                 try:
                     loop = asyncio.get_running_loop()
-                    loop.create_task(broadcast_progress(self.kb_name, progress))
+                    loop.create_task(
+                        broadcast_progress(progress_channel(self.base_dir, self.kb_name), progress)
+                    )
                 except RuntimeError:
                     pass
             except (ImportError, Exception):

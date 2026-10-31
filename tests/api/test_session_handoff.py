@@ -14,6 +14,9 @@ from deeptutor.multi_user import session_handoff
 from deeptutor.services import auth as auth_service
 
 
+_ALICE: dict[str, str] = {}
+
+
 def _loopback_proxy(app):
     async def forwarded(scope, receive, send):
         if scope["type"] == "http":
@@ -51,7 +54,18 @@ def _handoff_client(
         )
         bearer = "pb-bearer-token-that-must-not-persist"
     else:
-        bearer = auth_service.create_token("alice", "user", "u-alice")
+        # A token is honoured only for an account that still exists, so the
+        # fixture creates a real (isolated) one instead of inventing an id.
+        from deeptutor.multi_user import identity
+
+        auth_root = state_root / "auth"
+        monkeypatch.setattr(identity, "AUTH_DIR", auth_root)
+        monkeypatch.setattr(identity, "USERS_FILE", auth_root / "users.json")
+        monkeypatch.setattr(identity, "SECRET_FILE", auth_root / "auth_secret")
+        identity.save_user("root", auth_service.hash_password("root-password"), role="admin")
+        alice = identity.save_user("alice", auth_service.hash_password("alice-password"))
+        _ALICE["id"] = alice["id"]
+        bearer = auth_service.create_token("alice", "user", alice["id"])
 
     app = FastAPI()
     app.include_router(auth_router.router, prefix="/api/auth")
@@ -99,7 +113,7 @@ def test_private_create_public_exchange_and_complete(tmp_path, monkeypatch) -> N
         completed.cookies.get("dt_token", ""),
     )
     assert session is not None
-    assert (session.username, session.role, session.user_id) == ("alice", "user", "u-alice")
+    assert (session.username, session.role, session.user_id) == ("alice", "user", _ALICE["id"])
 
     replayed = client.post(
         "/api/auth/session-handoff/complete",

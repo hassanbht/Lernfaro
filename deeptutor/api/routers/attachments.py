@@ -28,6 +28,7 @@ from deeptutor.services.storage import (
     LocalDiskAttachmentStore,
     get_attachment_store,
 )
+from deeptutor.services.storage.attachment_store import attachment_root_is_shared
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,14 @@ async def get_attachment(
     the browser still falls back to download, which is fine for the
     drawer's "Download" button path.
     """
+    if attachment_root_is_shared():
+        # One directory serves every account here, keyed only by session id.
+        # The session must be one the caller owns (their own session database).
+        from deeptutor.services.session import get_sqlite_session_store
+
+        if await get_sqlite_session_store().get_session(session_id) is None:
+            raise HTTPException(status_code=404, detail="Attachment not found")
+
     store = get_attachment_store()
     if not isinstance(store, LocalDiskAttachmentStore):
         # Future remote backends should issue a redirect to the signed URL

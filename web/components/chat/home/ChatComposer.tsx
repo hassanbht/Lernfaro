@@ -131,7 +131,7 @@ function CapMenuItem({
     <button
       type="button"
       onClick={() => onSelect(cap.value)}
-      className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors active:bg-[var(--muted)]/70 ${
+      className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-start transition-colors active:bg-[var(--muted)]/70 ${
         selected ? "bg-[var(--primary)]/[0.06]" : "hover:bg-[var(--muted)]/45"
       }`}
     >
@@ -793,7 +793,23 @@ export default memo(function ChatComposer({
   };
   // One selection summary for files, references, and conversation resources.
   const contextTreeItems: ContextTreeItem[] = [
-    ...attachments.map((file, index): ContextTreeItem => ({key:`file-${index}`, icon:Paperclip, kind:t("Attach files"),label:file.filename,thumbnailUrl:file.type === "image" ? file.previewUrl : undefined,onClick:()=>onPreviewAttachment?.(index),onRemove:()=>onRemoveAttachment(index)})),
+    ...attachments.map((file, index): ContextTreeItem => ({
+      key: `file-${index}`,
+      icon: Paperclip,
+      kind: t("Attach files"),
+      label: file.filename,
+      thumbnailUrl: file.type === "image" ? file.previewUrl : undefined,
+      onClick: () => onPreviewAttachment?.(index),
+      onRemove: () => onRemoveAttachment(index),
+      // The chip carries the bytes so the "Learn from this file" action can
+      // hand the reader the exact document, without a second upload UI.
+      promotion: {
+        filename: file.filename,
+        mimeType: file.mimeType,
+        base64: file.base64,
+        size: file.size,
+      },
+    })),
     ...selectedKnowledgeBases.map((id): ContextTreeItem => ({key:`kb-${id}`,icon:Database,kind:t("Knowledge"),label:knowledgeBases.find(kb=>knowledgeBaseRef(kb)===id)?.name || id,onRemove:()=>onToggleKB(id)})),
     ...(personaSelection ? [{key:"persona-scope",icon:UserRound,kind:t("Response style"),label:personaSelection,onRemove:()=>onPersonaSelectionChange?.("")}] : []),
     ...(selectedPartner ? [{ key: "partner-current", icon: UserRound, kind: t("Ask partner"), label: partnerName!, onRemove: () => onSelectPartner?.(null) }] : []),
@@ -1255,7 +1271,7 @@ export default memo(function ChatComposer({
                                 aria-haspopup="menu"
                                 aria-expanded={moreCapsOpen}
                                 onClick={() => setMoreCapsOpen((open) => !open)}
-                                className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors ${
+                                className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-start transition-colors ${
                                   moreCapsOpen
                                     ? "bg-[var(--muted)]/45"
                                     : "group-hover/more:bg-[var(--muted)]/45"

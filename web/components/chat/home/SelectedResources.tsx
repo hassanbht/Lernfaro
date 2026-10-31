@@ -5,6 +5,7 @@ import { AnimatePresence, m as motion, useReducedMotion } from "framer-motion";
 import { Pin, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useResourceReuse, ResourceReuseControl } from "./ResourceReuse";
+import AttachmentLibraryActions from "./AttachmentLibraryActions";
 import type { ContextTreeItem } from "./ContextReferenceTree";
 import type { ResourceKind } from "@/lib/resource-reuse";
 import Tooltip from "@/shared/ui/Tooltip";
@@ -58,7 +59,7 @@ export default function SelectedResources({
                   disabled={!item.onClick}
                   onClick={item.onClick}
                   aria-label={`${item.kind} · ${item.label}`}
-                  className="flex min-w-0 items-center gap-1.5 text-left disabled:cursor-default"
+                  className="flex min-w-0 items-center gap-1.5 text-start disabled:cursor-default"
                 >
                   {item.thumbnailUrl ? (
                     <img
@@ -127,6 +128,13 @@ export default function SelectedResources({
           <ResourceReuseControl kind="attachments" />
         </div>
       )}
+      {/* Promotion lives outside the "Attachment options" fold: keeping a file
+          is a first-class decision, not a setting about how often it repeats. */}
+      <AttachmentLibraryActions
+        items={items
+          .filter((item) => item.promotion)
+          .map((item) => ({ key: item.key, attachment: item.promotion! }))}
+      />
     </div>
   );
 }

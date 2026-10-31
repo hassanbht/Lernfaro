@@ -11,6 +11,7 @@ import { docIconFor, formatBytes } from "@/lib/doc-attachments";
 import { apiUrl } from "@/lib/api";
 import { apiFetch } from "@/lib/api";
 import { uploadMaterial } from "@/lib/reading-api";
+import { uploadErrorMessage } from "@/lib/reading-upload-errors";
 import { createReadingWorkspace } from "@/lib/reading-workspace-api";
 import Tooltip from "@/shared/ui/Tooltip";
 import {
@@ -190,9 +191,12 @@ export default function FilePreviewDrawer({
       onClose();
       router.push(readingCollectionRoute(workspace.workspace_id));
     } catch (caught) {
+      // Same ingestion endpoint as the composer's promotion action, so the same
+      // wording applies: the server's code is translated, its English prose
+      // (and anything an extractor wrote into it) stays out of the interface.
       setReaderError(
         caught instanceof Error
-          ? caught.message
+          ? uploadErrorMessage(caught, t)
           : t("The attachment could not be opened in Immersive Reading."),
       );
     } finally {
@@ -215,7 +219,7 @@ export default function FilePreviewDrawer({
       // Full-screen sheet below the drawer breakpoint, matching
       // SessionViewerPanel — a 92vw overlay on a phone is an awkward
       // near-miss rather than a usable second column.
-      className={`fixed right-0 top-0 z-[30] flex h-dvh w-full flex-col border-l border-[var(--border)] bg-[var(--card)] md:w-[min(560px,92vw)] ${
+      className={`fixed right-0 top-0 z-[30] flex h-dvh w-full flex-col border-s border-[var(--border)] bg-[var(--card)] md:w-[min(560px,92vw)] ${
         // shadow-2xl only while visible — parked off-screen at translate-x-full,
         // the blurred shadow still bleeds ~38px back onto the viewport's right
         // edge. Dropping it off-screen kills that stray sliver.

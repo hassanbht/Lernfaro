@@ -12,6 +12,7 @@ from deeptutor.services.config.runtime_settings import get_chat_attachment_limit
 from deeptutor.services.parsing import get_parse_service
 from deeptutor.services.storage import AttachmentStore
 from deeptutor.utils.document_images import find_markers
+from deeptutor.utils.public_error import public_error_message
 
 logger = logging.getLogger(__name__)
 _PDF_PAGE_HEADER = re.compile(r"--- Page (\d+) ---")
@@ -72,7 +73,13 @@ async def parse_chat_pdf_attachments(
                     error = "configured parser produced no content"
             except Exception as exc:
                 logger.info("Configured parser failed for chat PDF %s: %s", filename, exc)
-                error = str(exc)
+                # The parser names the file it opened on this machine. That text
+                # becomes a streamed progress line and the model's context note,
+                # so it is scrubbed where it is captured rather than at each
+                # place it is later published.
+                error = public_error_message(
+                    exc, fallback="the configured parser failed to read this document"
+                )
         if text:
             cap = min(limits.max_chars_per_doc, limits.max_chars_total - total_chars)
             image_locations = _pdf_image_locations(fallback_text, text)

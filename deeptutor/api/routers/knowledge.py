@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field
 
 from deeptutor.api.routers.auth import require_admin
 from deeptutor.api.utils.progress_broadcaster import ProgressBroadcaster
+from deeptutor.knowledge.progress_events import progress_channel
 from deeptutor.api.utils.task_id_manager import TaskIDManager
 from deeptutor.api.utils.task_log_stream import capture_task_logs, get_task_stream_manager
 from deeptutor.knowledge.add_documents import (
@@ -80,6 +81,7 @@ from deeptutor.services.rag.factory import (
     provider_uses_embedding_versions,
 )
 from deeptutor.services.rag.file_routing import FileTypeRouter
+from deeptutor.utils.public_error import public_error_message, redact_paths
 from deeptutor.services.rag.linked_kb import (
     LINKABLE_PROVIDERS,
     assert_path_allowed,
@@ -260,7 +262,40 @@ IMAGE_ACCEPT_MIME_TYPES = {
 def _build_unique_task_id(task_type: str, task_key_prefix: str) -> str:
     task_manager = TaskIDManager.get_instance()
     task_key = f"{task_key_prefix}_{datetime.now().isoformat()}_{uuid4().hex[:8]}"
-    return task_manager.generate_task_id(task_type, task_key)
+    # Bind the task (and so its log stream) to the creating account.
+    return task_manager.generate_task_id(task_type, task_key, owner_id=get_current_user().id)
+
+
+def _task_owned_by_current_user(task_id: str) -> bool:
+    """A task's logs and events belong to the account that created it.
+
+    Administrators get no implicit access: task logs name private documents.
+    An unknown or ownerless task is treated as not visible.
+    """
+    owner = TaskIDManager.get_instance().task_owner(task_id)
+    return bool(owner) and owner == get_current_user().id
+
+
+def _revalidated_task_owner(owner, task_id: str):
+    """Re-resolve the account that queued a background task, at run time.
+
+    The request that created the task is long gone: its account may have been
+    deleted, disabled or demoted since. Returns the account with its *current*
+    role/scope, or ``None`` after failing the task so it never runs on stale
+    authority.
+    """
+    from deeptutor.multi_user.context import AccountUnavailableError, revalidated_actor
+
+    try:
+        return revalidated_actor(owner)
+    except AccountUnavailableError:
+        message = "The account that started this task is no longer available."
+        TaskIDManager.get_instance().update_task_status(task_id, "error", error=message)
+        get_task_stream_manager().emit_failed(
+            task_id, message, error_code="account_unavailable", retryable=False
+        )
+        logger.warning("Refused background task %s: its owner account is unavailable", task_id)
+        return None
 
 
 def _mark_kb_queued_for_processing(
@@ -305,7 +340,7 @@ def _mark_kb_queued_for_processing(
                 },
             )
     except IndexingPolicyError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=_safe_detail(exc)) from exc
 
 
 def _save_zip_archive(
@@ -351,7 +386,7 @@ def _save_zip_archive(
         except ArchiveTooLargeError as exc:
             raise HTTPException(
                 status_code=400,
-                detail=f"Rejected archive '{sanitized_filename}': {exc}",
+                detail=f"Rejected archive '{sanitized_filename}': {_safe_detail(exc)}",
             ) from exc
         except zipfile.BadZipFile as exc:
             raise HTTPException(
@@ -374,6 +409,21 @@ def _save_zip_archive(
 # subdirectories under ``raw/`` (no manifest, no retrieval effect). These
 # helpers keep user-supplied relative paths safe before they touch the FS.
 _BAD_PATH_CHARS = re.compile(r'[\\:*?"<>|\x00-\x1f]')
+
+
+def _safe_detail(
+    exc: object, *, fallback: str = "The knowledge base could not complete that request."
+) -> str:
+    """An exception's text with this deployment's locations removed.
+
+    Most of these details are our own validation prose, which is exactly what a
+    learner needs. The ones that are not come from a parser, an ``OSError`` or a
+    worker process, and those name the file they opened — a temporary directory,
+    a KB's absolute path, or a UNC share. Scrubbing here, once, means no endpoint
+    has to remember which of its exceptions are the dangerous kind.
+    """
+
+    return public_error_message(exc, fallback=fallback)
 
 
 def _sanitize_path_segment(segment: str) -> str:
@@ -731,7 +781,7 @@ def _freeze_append_indexing(
             image_analysis,
         )
     except (ValueError, PermissionError, IndexingPolicyError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=_safe_detail(exc)) from exc
 
 
 def _freeze_default_indexing_llm() -> "IndexingPolicySnapshot":
@@ -745,7 +795,7 @@ def _freeze_default_indexing_llm() -> "IndexingPolicySnapshot":
     try:
         return with_embedding(freeze_default_snapshot())
     except (ValueError, PermissionError, IndexingPolicyError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=_safe_detail(exc)) from exc
 
 
 def _assert_provider_ready(provider: str) -> None:
@@ -777,7 +827,9 @@ def _assert_provider_ready(provider: str) -> None:
         ]
         if failed_checks:
             details = "; ".join(
-                str(check.get("detail") or check.get("label") or "Requirement not met")
+                redact_paths(
+                    str(check.get("detail") or check.get("label") or "Requirement not met")
+                )
                 for check in failed_checks
             )
             raise HTTPException(
@@ -807,7 +859,9 @@ def _assert_provider_ready(provider: str) -> None:
         ]
         if failed_checks:
             failure_details = "; ".join(
-                str(check.get("detail") or check.get("label") or "Requirement not met")
+                redact_paths(
+                    str(check.get("detail") or check.get("label") or "Requirement not met")
+                )
                 for check in failed_checks
             )
             raise HTTPException(
@@ -856,7 +910,7 @@ def _resolve_embedding_form(value, provider: str, entry: dict | None = None):
         selection = {k: selection[k] for k in ("profile_id", "model_id")}
         return selection, get_embedding_config(selection)
     except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=_safe_detail(exc)) from exc
 
 
 def _enforce_provider_formats(provider: str, files: list[UploadFile]) -> None:
@@ -980,6 +1034,10 @@ async def run_initialization_task(
     """Background task for knowledge base initialization"""
     owner = getattr(initializer, "owner", None)
     if owner is not None and get_current_user_or_none() != owner:
+        owner = _revalidated_task_owner(owner, task_id)
+        if owner is None:
+            return None
+        initializer.owner = owner
         token = set_current_user(owner)
         try:
             return await run_initialization_task(
@@ -1142,6 +1200,9 @@ async def run_upload_processing_task(
             instead of flattening to the bare filename.
     """
     if owner is not None and get_current_user_or_none() != owner:
+        owner = _revalidated_task_owner(owner, task_id)
+        if owner is None:
+            return None
         token = set_current_user(owner)
         try:
             return await run_upload_processing_task(
@@ -1704,7 +1765,7 @@ def _validate_lightrag_llm_selection(profile_id: str, model_id: str) -> None:
         selection = LLMSelection.from_payload({"profile_id": profile_id, "model_id": model_id})
         apply_llm_selection_to_catalog(get_model_catalog_service().load(), selection)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+        raise HTTPException(status_code=422, detail=_safe_detail(exc)) from None
 
 
 @router.get("/knowledge-bases/rag-pipelines/lightrag/config")
@@ -1764,7 +1825,7 @@ async def update_lightrag_pipeline_config(payload: LightRagConfigUpdate):
             )
         return service.save_lightrag(candidate)
     except (ValueError, PermissionError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=_safe_detail(exc)) from exc
     except HTTPException:
         raise
     except Exception as e:
@@ -2605,7 +2666,7 @@ async def list_kiwix_catalog(
     try:
         archives = await KiwixClient.list_archives(server_url, q)
     except KiwixError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=_safe_detail(exc)) from exc
     return {
         "archives": [{"zim_name": archive.zim_name, "title": archive.title} for archive in archives]
     }
@@ -2620,7 +2681,7 @@ async def probe_kiwix_route(payload: KiwixConnectionRequest) -> dict[str, Any]:
         client = KiwixClient(payload.server_url, payload.zim_name)
         title = await client.probe()
     except KiwixError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=_safe_detail(exc)) from exc
     return {"ok": True, "zim_name": client.zim_name, "title": title}
 
 
@@ -2640,7 +2701,7 @@ async def connect_kiwix_route(payload: ConnectKiwixRequest) -> dict[str, Any]:
             zim_title=title,
         )
     except (KiwixError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=_safe_detail(exc)) from exc
     return {
         "status": "connected",
         "name": payload.name,
@@ -2978,7 +3039,10 @@ def _list_knowledge_bases():
     except Exception as e:
         error_msg = f"Error listing knowledge bases: {e}"
         logger.error(f"{error_msg}\n{traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail=f"Failed to list knowledge bases: {e!s}")
+        raise HTTPException(
+            status_code=500,
+            detail=_safe_detail(e, fallback="Failed to list knowledge bases"),
+        )
 
 
 @router.get(
@@ -3200,7 +3264,7 @@ async def serve_kb_raw_file_text_preview(kb_name: str, filename: str):
             # Preserve the router's long-standing monkeypatch/integration seam.
             text = await asyncio.to_thread(extract_text_from_path, target, **extraction_kwargs)
     except DocumentExtractionError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=_safe_detail(exc)) from exc
     except OSError as exc:
         raise HTTPException(status_code=404, detail="File not found") from exc
 
@@ -3287,7 +3351,7 @@ async def kb_source_page(
             page_image, raw_dir.parent, source_path, page, expected_hash=source_hash, region=crop
         )
     except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=_safe_detail(exc)) from exc
     return Response(
         content=image,
         media_type=record["mime_type"],
@@ -3386,6 +3450,9 @@ async def delete_knowledge_base(kb_name: str):
 @router.get("/knowledge-bases/tasks/{task_id}/stream")
 async def stream_task_logs(task_id: str):
     """Stream task-specific logs for knowledge-base operations."""
+    if not _task_owned_by_current_user(task_id):
+        # Same answer for "no such task" and "someone else's task".
+        raise HTTPException(status_code=404, detail="Task not found")
     manager = get_task_stream_manager()
     manager.ensure_task(task_id)
     return StreamingResponse(
@@ -3543,7 +3610,7 @@ async def create_knowledge_base(
     try:
         valid_name = validate_knowledge_base_name(name)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=_safe_detail(exc)) from exc
     try:
         scope_manager = (
             workspace_context(storage_workspace_id)
@@ -3585,9 +3652,9 @@ async def create_knowledge_base(
                 if token is not None:
                     library_request.reset(token)
     except IndexingPolicyError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=_safe_detail(exc)) from exc
     except WorkspaceError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=_safe_detail(exc)) from exc
 
 
 async def _create_knowledge_base_owned(
@@ -3606,7 +3673,7 @@ async def _create_knowledge_base_owned(
         try:
             name = validate_knowledge_base_name(name)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=_safe_detail(exc)) from exc
 
         manager = get_kb_manager()
         kb_base_dir = _current_kb_base_dir()
@@ -3820,6 +3887,9 @@ async def run_reindex_task(
     and index versions intact.
     """
     if owner is not None and get_current_user_or_none() != owner:
+        owner = _revalidated_task_owner(owner, task_id)
+        if owner is None:
+            return None
         token = set_current_user(owner)
         try:
             return await run_reindex_task(
@@ -4453,16 +4523,26 @@ async def websocket_progress(websocket: WebSocket, kb_name: str):
         if parse_kb_id(kb_name) is not None:
             resource = resolve_kb(kb_name)
             base_dir, kb_name = resource.base_dir, resource.name
-            # Qualified catalogs use the durable polling path below, avoiding
-            # the legacy broadcaster's unqualified name channel.
-            subscription_key = f"{base_dir}/{kb_name}"
         else:
             base_dir = _current_kb_base_dir()
+        # Channel = this account's catalog + KB name, never the bare name: two
+        # accounts may both own a KB called "notes".
+        subscription_key = progress_channel(base_dir, kb_name)
+        task_manager = TaskIDManager.get_instance()
+        expected_task_id = websocket.query_params.get("task_id")
+        if expected_task_id:
+            task_owner = str(
+                (task_manager.get_task_metadata(expected_task_id) or {}).get("owner_id") or ""
+            )
+            if task_owner and task_owner != get_current_user().id:
+                # Another account's task: refuse without revealing its state.
+                await websocket.send_json(
+                    {"type": "error", "data": {"message": "Task not found"}}
+                )
+                return
         await broadcaster.connect(subscription_key, websocket)
         progress_tracker = ProgressTracker(kb_name, base_dir)
         initial_progress = progress_tracker.get_progress()
-        expected_task_id = websocket.query_params.get("task_id")
-        task_manager = TaskIDManager.get_instance()
 
         try:
             kb_info = KnowledgeBaseManager(base_dir=str(base_dir)).get_info(kb_name)

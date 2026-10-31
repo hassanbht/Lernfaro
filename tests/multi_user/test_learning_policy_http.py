@@ -134,7 +134,8 @@ def test_reading_upload_material_and_listing_follow_the_policy(learner_client, a
         files={"file": ("new.txt", b"new material", "text/plain")},
     )
     assert denied_upload.status_code == 403
-    assert "cannot upload" in denied_upload.json()["detail"]
+    assert denied_upload.json()["detail"]["code"] == "not_permitted"
+    assert "cannot upload" in denied_upload.json()["detail"]["message"]
 
     rows = client.get("/api/reading/materials").json()
     assert [row["material_id"] for row in rows] == [allowed.material_id]

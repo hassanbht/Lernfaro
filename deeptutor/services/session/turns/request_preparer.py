@@ -22,6 +22,7 @@ from deeptutor.services.session.workspace_preferences import (
     WORKSPACE_MODE_READING,
 )
 from deeptutor.services.workspace.activity import workspace_writer
+from deeptutor.utils.public_error import public_error_message
 
 from .._turn_runtime_shared import (
     _apply_course_defaults,
@@ -843,7 +844,10 @@ class TurnRequestPreparer:
                     await self.store.transition_turn(
                         turn["id"],
                         "failed",
-                        error=str(exc),
+                        # A turn's stored error is read back by the interface.
+                        error=public_error_message(
+                            exc, fallback="This turn could not be started."
+                        ),
                         failure_code="rejected",
                     )
                 raise

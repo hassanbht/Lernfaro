@@ -13,12 +13,15 @@ import Link from "next/link";
 import {
   AtSign,
   BookOpen,
+  BookPlus,
+  Check,
   Brain,
   ChevronRight,
   ClipboardList,
   Database,
   ExternalLink,
   History,
+  Loader2,
   NotebookPen,
   Paperclip,
   Sparkles,
@@ -34,6 +37,16 @@ import { listNotebooks, type NotebookSummary } from "@/lib/notebook-api";
 import { bookApi } from "@/lib/book-api";
 import type { Book } from "@/lib/book-types";
 import Tooltip from "@/shared/ui/Tooltip";
+import {
+  AttachmentSourceUnavailableError,
+  canPromoteStoredAttachment,
+  loadSupportedFormats,
+  promoteStoredAttachment,
+} from "@/lib/attachment-promotion";
+import type { MaterialDetail, SupportedFormats } from "@/lib/reading-api";
+import { READING_MATERIALS } from "@/lib/learning-routes";
+import { uploadErrorMessage } from "@/lib/reading-upload-errors";
+import { scopedUrl } from "@/lib/workspace-scope";
 
 import {
   artifactDiskPath,
@@ -401,6 +414,7 @@ export function ActivityBody({
                   key={`${attachment.id ?? attachment.filename ?? i}-${messageIndex}`}
                   attachment={attachment}
                   onOpen={() => onOpenAttachment(attachment)}
+                  promotable
                 />
               ))}
             </ul>
@@ -487,7 +501,7 @@ function SpaceSubsection({
           className="shrink-0 text-[var(--muted-foreground)] opacity-0 transition-opacity group-hover:opacity-100"
         />
       </Link>
-      <ul className="ml-[21px] border-l border-[color-mix(in_srgb,var(--border)_70%,transparent)] pl-2">{children}</ul>
+      <ul className="ml-[21px] border-s border-[color-mix(in_srgb,var(--border)_70%,transparent)] pl-2">{children}</ul>
     </div>
   );
 }
@@ -513,59 +527,201 @@ function SpaceItemRow({
   );
 }
 
+type PromotionPhase = "idle" | "busy" | "done" | "error";
+
+/**
+ * The persisted-attachment row's explicit promotion action.
+ *
+ * A stored attachment is a conversation artifact; the library only learns
+ * from what the learner deliberately keeps. So the row offers the action
+ * instead of performing it, and the row's older behaviours - preview and
+ * download - are untouched. Bytes are fetched through the server's own
+ * attachment route and uploaded through the same ingestion endpoint the
+ * composer uses, so there is one promotion path, one ownership check, and
+ * one content-addressed store.
+ */
+function useAttachmentPromotion(attachment: MessageAttachment) {
+  const { t } = useTranslation();
+  const [formats, setFormats] = useState<SupportedFormats | null>(null);
+  const [phase, setPhase] = useState<PromotionPhase>("idle");
+  const [message, setMessage] = useState("");
+  const [material, setMaterial] = useState<MaterialDetail | null>(null);
+
+  // One request per page load: the composer's action reads the same cache,
+  // so opening the activity panel costs nothing when the list is known.
+  useEffect(() => {
+    let alive = true;
+    void loadSupportedFormats().then((value) => {
+      if (alive) setFormats(value);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Only the reader's own format list decides. A file the library would
+  // refuse never shows the action, so the row cannot promise something it
+  // cannot do.
+  const eligible =
+    !attachment.generated &&
+    canPromoteStoredAttachment(
+      {
+        url: attachment.url,
+        filename: attachment.filename || "",
+        size: attachment.size_bytes,
+      },
+      formats,
+    );
+
+  const promote = async () => {
+    // A second click while the first upload is in flight must not start a
+    // second one; the server also collapses identical bytes onto one
+    // material.
+    if (phase === "busy") return;
+    setPhase("busy");
+    setMessage("");
+    try {
+      const created = await promoteStoredAttachment({
+        url: attachment.url,
+        filename: attachment.filename || "attachment",
+        mimeType: attachment.mime_type,
+      });
+      setMaterial(created);
+      setPhase("done");
+    } catch (error) {
+      setMessage(
+        error instanceof AttachmentSourceUnavailableError
+          ? t("The attachment could not be downloaded.")
+          : uploadErrorMessage(error, t),
+      );
+      setPhase("error");
+    }
+  };
+
+  return { eligible, phase, message, material, promote };
+}
+
 function AttachmentRow({
   attachment,
   onOpen,
+  promotable = false,
 }: {
   attachment: MessageAttachment;
   onOpen: () => void;
+  /** Uploaded files can be kept in the library; generated ones already live there. */
+  promotable?: boolean;
 }) {
+  const { t } = useTranslation();
   const filename = attachment.filename || "untitled";
   const spec = docIconFor(filename);
   const Icon = spec.Icon;
   const isImage = attachment.type === "image" || isSvgFilename(filename);
   // Generated files carry a size; showing it distinguishes a real deliverable
   // from an empty stub without opening it. The hover title answers "where did
-  // this land on disk?" — the question the transcript cannot.
+  // this land on disk?" - the question the transcript cannot.
   const size = attachment.generated
     ? formatBytes(attachment.size_bytes ?? -1)
     : "";
-  const detail = [spec.label, size].filter(Boolean).join(" · ");
+  const detail = [spec.label, size].filter(Boolean).join(" \u00b7 ");
   const diskPath = attachment.generated
     ? artifactDiskPath(attachment.url)
     : null;
+  const promotion = useAttachmentPromotion(attachment);
+  const showPromotion = promotable && promotion.eligible;
 
   return (
-    <li className="[&>span]:w-full">
-      <Tooltip label={filename} description={diskPath ?? undefined} side="left">
-        <button
-          type="button"
-          onClick={onOpen}
-          className={`group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${ACTIVITY_ROW_HOVER} focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ring)]`}
+    <li>
+      <div className="flex items-center gap-1">
+        <Tooltip
+          label={filename}
+          description={diskPath ?? undefined}
+          side="left"
+          className="min-w-0 flex-1"
         >
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--card)]">
-          <Icon
-            size={13}
-            strokeWidth={1.6}
-            className={isImage ? "text-[var(--muted-foreground)]" : spec.tint}
-          />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[12px] font-medium text-[var(--foreground)]">
-            {filename}
+          <button
+            type="button"
+            onClick={onOpen}
+            className={`group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-start transition-colors ${ACTIVITY_ROW_HOVER} focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ring)]`}
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--card)]">
+              <Icon
+                size={13}
+                strokeWidth={1.6}
+                className={isImage ? "text-[var(--muted-foreground)]" : spec.tint}
+              />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[12px] font-medium text-[var(--foreground)]">
+                {filename}
+              </span>
+              <span className="block truncate text-[10.5px] text-[var(--muted-foreground)]">
+                {detail}
+              </span>
+            </span>
+            <ChevronRight
+              size={14}
+              strokeWidth={1.7}
+              aria-hidden="true"
+              className="shrink-0 text-[var(--muted-foreground)]/65 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+            />
+          </button>
+        </Tooltip>
+        {showPromotion ? (
+          <Tooltip
+            label={t("Learn from this file")}
+            description={t(
+              "Stores this file as a private learning material and starts document processing. Your chat attachment stays as it is.",
+            )}
+            side="left"
+          >
+            <button
+              type="button"
+              onClick={() => void promotion.promote()}
+              disabled={promotion.phase === "busy"}
+              aria-label={t('Add "{{file}}" to the learning library', {
+                file: filename,
+              })}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--primary)] disabled:cursor-progress disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            >
+              {promotion.phase === "busy" ? (
+                <Loader2 size={14} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <BookPlus size={14} strokeWidth={1.7} aria-hidden="true" />
+              )}
+            </button>
+          </Tooltip>
+        ) : null}
+      </div>
+      {showPromotion && promotion.phase === "done" ? (
+        <p
+          role="status"
+          className="flex flex-wrap items-center gap-1.5 px-2.5 pb-1 text-[10.5px] text-[var(--muted-foreground)]"
+        >
+          <Check size={11} className="shrink-0 text-[var(--primary)]" aria-hidden="true" />
+          <span className="min-w-0 truncate">
+            {t("Added to the library: {{file}}", { file: filename })}
           </span>
-          <span className="block truncate text-[10.5px] text-[var(--muted-foreground)]">
-            {detail}
+          <span className="shrink-0">
+            {(promotion.material?.unit_count ?? 0) > 0
+              ? t("Ready to read.")
+              : t("Processing \u2014 it will be readable shortly.")}
           </span>
-        </span>
-        <ChevronRight
-          size={14}
-          strokeWidth={1.7}
-          aria-hidden="true"
-          className="shrink-0 text-[var(--muted-foreground)]/65 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
-        />
-        </button>
-      </Tooltip>
+          <Link
+            href={scopedUrl(READING_MATERIALS, "")}
+            className="shrink-0 rounded text-[var(--primary)] underline underline-offset-2 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          >
+            {t("Open library")}
+          </Link>
+        </p>
+      ) : null}
+      {showPromotion && promotion.phase === "error" ? (
+        <p
+          role="alert"
+          className="px-2.5 pb-1 text-[10.5px] text-[var(--destructive)]"
+        >
+          {t("Could not add to library.")} {promotion.message}
+        </p>
+      ) : null}
     </li>
   );
 }

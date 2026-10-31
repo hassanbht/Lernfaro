@@ -3,6 +3,31 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
+
+
+def inspect_pdf_images(source_path: str) -> dict[str, Any]:
+    """Image evidence for one PDF, from the call ``_extract_pdf`` itself makes.
+
+    ``lines`` are the generated lines that call adds to the page text for these
+    images (one marker per extracted image, plus the "images left out" note when
+    there is one); ``images`` counts the images found, extracted or skipped by a
+    budget.  Primitives only, so the result crosses the worker boundary as is.
+    """
+    from deeptutor.utils.document_images import build_marker, extract_pdf_images
+
+    collection = extract_pdf_images(Path(source_path).read_bytes()).collection
+    lines = [build_marker(image) for image in collection.images]
+    note = collection.summary_note()
+    if collection.images and note:
+        lines.append(note)
+    skipped = (
+        collection.skipped_vector
+        + collection.skipped_other
+        + collection.skipped_budget
+        + collection.skipped_page_budget
+    )
+    return {"lines": lines, "images": len(collection.images) + skipped}
 
 
 def extract_document_text(
@@ -53,4 +78,4 @@ def test_allocate_bytes(size: int) -> int:
     return len(payload)
 
 
-__all__ = ["extract_document_text", "extract_document_to_markdown"]
+__all__ = ["extract_document_text", "extract_document_to_markdown", "inspect_pdf_images"]

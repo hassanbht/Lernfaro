@@ -2,6 +2,7 @@
 
 import { memo, useState } from "react";
 import { ChevronDown, X, type LucideIcon } from "lucide-react";
+import type { PromotableAttachment } from "@/lib/attachment-promotion";
 import { useTranslation } from "react-i18next";
 
 /**
@@ -24,6 +25,12 @@ export interface ContextTreeItem {
   onClick?: () => void;
   /** Optional remove action (composer only). */
   onRemove?: () => void;
+  /**
+   * Composer-only: the pending bytes behind an attachment chip. Present only
+   * for files that could become a library material; a reference that is not a
+   * file has nothing to promote.
+   */
+  promotion?: PromotableAttachment;
 }
 
 /**
@@ -163,7 +170,7 @@ export default memo(function ContextReferenceTree({
               <button
                 type="button"
                 onClick={item.onClick}
-                className={`flex min-w-0 items-center gap-1.5 rounded-md text-left transition-colors hover:text-[var(--foreground)] [&>span]:hover:text-[var(--foreground)] ${rowDirClass}`}
+                className={`flex min-w-0 items-center gap-1.5 rounded-md text-start transition-colors hover:text-[var(--foreground)] [&>span]:hover:text-[var(--foreground)] ${rowDirClass}`}
               >
                 {Inner}
               </button>

@@ -390,7 +390,12 @@ async def websocket_question_generate(websocket: WebSocket):
 
         # Generate task ID
         task_key = f"question_{kb_name}_{hash(str(requirement))}"
-        task_id = task_manager.generate_task_id("question_gen", task_key)
+        from deeptutor.multi_user.context import get_current_user_or_none
+
+        _task_user = get_current_user_or_none()
+        task_id = task_manager.generate_task_id(
+            "question_gen", task_key, owner_id=_task_user.id if _task_user else ""
+        )
 
         # Send task ID to frontend
         try:

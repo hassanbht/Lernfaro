@@ -12,6 +12,7 @@ import {
   processMarkdownContent,
 } from "@/lib/latex";
 import { findCitationAnchor } from "@/lib/markdown-anchors";
+import rehypeKatexMath from "@/lib/rehype-katex-math";
 import {
   citationAnchorIdFor,
   escapeUnknownHtmlTagsForDisplay,
@@ -62,6 +63,7 @@ const GeogebraOpenCTA = dynamic(
 type PluginBundle = {
   remarkMath?: unknown;
   rehypeKatex?: unknown;
+  rehypeKatexMath?: unknown;
   rehypeRaw?: unknown;
 };
 
@@ -150,6 +152,11 @@ export default function RichMarkdownRenderer({
         ]);
         nextPlugins.remarkMath = remarkMathModule.default;
         nextPlugins.rehypeKatex = rehypeKatexModule.default;
+        // The pinned remark-math/rehype-katex pair predates this Markdown
+        // pipeline and parses nothing (see `lib/rehype-katex-math.ts`). This
+        // local pass renders the `$…$` spans the parser leaves as text, and is
+        // a no-op on content that already produced math nodes.
+        nextPlugins.rehypeKatexMath = rehypeKatexMath;
       }
 
       if (allowHtml) {
@@ -711,8 +718,10 @@ export default function RichMarkdownRenderer({
     const p: Array<any> = [];
     if (allowHtml && plugins.rehypeRaw) p.push(plugins.rehypeRaw as never);
     if (enableMath && plugins.rehypeKatex) p.push(plugins.rehypeKatex as never);
+    // After rehype-raw, so the local pass sees the same tree the reader does.
+    if (enableMath && plugins.rehypeKatexMath) p.push(plugins.rehypeKatexMath as never);
     return p;
-  }, [allowHtml, enableMath, plugins.rehypeRaw, plugins.rehypeKatex]);
+  }, [allowHtml, enableMath, plugins.rehypeRaw, plugins.rehypeKatex, plugins.rehypeKatexMath]);
 
   return (
     <div className={`${rootClasses} ${className}`}>

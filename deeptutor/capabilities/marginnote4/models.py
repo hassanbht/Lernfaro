@@ -131,6 +131,7 @@ class PairedDevice:
     paired_at: str = ""
     last_seen: str = ""
     active: bool = True
+    owner_id: str = ""
 
 
 @dataclass(slots=True)

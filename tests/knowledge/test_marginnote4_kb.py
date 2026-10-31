@@ -128,7 +128,7 @@ def test_deleting_the_kb_removes_its_synced_store(tmp_path: Path, monkeypatch) -
         manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
         manager.register_marginnote4_kb("Lib")
         db_path = resolve_db_path("Lib", metadata={})
-        MarginNoteStore(db_path).pair_device(device_name="iPad")
+        MarginNoteStore(db_path).pair_device(device_name="iPad", owner_id="u_owner")
         assert db_path.is_file()
 
         assert manager.delete_knowledge_base("Lib", confirm=True) is True

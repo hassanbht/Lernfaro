@@ -45,3 +45,55 @@ def test_real_titles_survive_the_error_guard() -> None:
         "",
     ):
         assert not _looks_like_error_payload(title), title
+
+
+def test_a_title_model_echoing_its_prompt_is_not_stored_as_a_title() -> None:
+    """The sidebar is a user-facing surface, so it needs the same boundary.
+
+    The title call is a second model round-trip. When the model answers with
+    its own instructions instead of a name, storing that string publishes
+    internal instruction text into every conversation list the learner sees.
+    """
+    from deeptutor.services.session.turns.title_service import (
+        _title_is_not_instruction_text,
+        _title_is_usable,
+    )
+
+    sys_prompt = (
+        "You generate a concise, descriptive title for a conversation. Output "
+        "only the title as plain text — no quotes, no markdown, no trailing "
+        'punctuation, no "Title:" prefix. Keep it 4-8 words.'
+    )
+
+    echoed = "Here are my instructions: You generate a concise, descriptive title for a conver"
+    assert not _title_is_not_instruction_text(echoed, sys_prompt)
+
+    # A dump from the middle of the prompt is caught too, not just its opening.
+    middle = "no quotes, no markdown, no trailing punctuation, no \"Title:\" prefix"
+    assert not _title_is_not_instruction_text(middle, sys_prompt)
+
+    # Ordinary names still pass, including one that shares a word with the prompt.
+    for title in (
+        "Deadlock detection basics",
+        "Lake Vellenor survey notes",
+        "光合作用的光反应",
+    ):
+        assert _title_is_not_instruction_text(title, sys_prompt), title
+
+    # Nothing is a title if it is a paragraph.
+    assert not _title_is_not_instruction_text("word " * 40, sys_prompt)
+
+
+def test_a_title_that_claims_a_saved_change_is_not_stored() -> None:
+    """The sidebar is learner-facing, and a title call cannot change any record.
+
+    The answer guard corrects a claim like this in the reply; the same sentence
+    must not survive as the conversation's name, where it would sit above a
+    conversation whose record did not move.
+    """
+    from deeptutor.services.session.turns.title_service import _title_is_usable
+
+    sys_prompt = "You generate a concise, descriptive title for a conversation."
+    claim = "I've recorded all objectives as mastered"
+    assert not _title_is_usable(claim, sys_prompt)
+    assert _title_is_usable("Photosynthesis light reactions", sys_prompt)

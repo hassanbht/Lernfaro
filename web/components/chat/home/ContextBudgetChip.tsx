@@ -8,10 +8,24 @@ export type ContextBudgetSegment = { key: string; tokens: number };
 export type ContextBudget = {
   window: number;
   window_estimated?: boolean;
+  /** "configured" | "model_name" | "heuristic" — where `window` came from. */
+  window_source?: string;
+  /** What a local model server is configured to serve, when that is known. */
+  window_served?: number | null;
+  /** min(window, window_served) — the window the request could actually use. */
+  window_effective?: number;
+  /**
+   * True when the provider is a local server whose real window is not
+   * readable from here, so `window` is a catalog figure rather than a served
+   * one. Ollama's VRAM-derived `num_ctx` is the case this exists for.
+   */
+  window_served_unknown?: boolean;
   used_tokens: number;
   free_tokens: number;
   model?: string;
   counter?: string;
+  /** True when the token counts came from the chars/4 fallback, not a tokenizer. */
+  tokens_estimated?: boolean;
   deferred_tool_count?: number;
   segments: ContextBudgetSegment[];
 };
@@ -152,7 +166,7 @@ function SegmentRow({
       <span className="shrink-0 text-[11.5px] tabular-nums text-[var(--muted-foreground)]">
         {formatTokens(tokens)}
       </span>
-      <span className="w-9 shrink-0 text-right text-[11px] tabular-nums text-[var(--muted-foreground)]/70">
+      <span className="w-9 shrink-0 text-end text-[11px] tabular-nums text-[var(--muted-foreground)]/70">
         {formatPercent(share)}
       </span>
     </div>
@@ -200,10 +214,29 @@ export default function ContextBudgetChip({
     : 0;
   // A zero/absent window would make every share NaN; fall back to what we
   // measured so the popover still says something true.
+  //
+  // Prefer the *effective* window: a catalog size the model server will not
+  // accept is not a window. Phase 4.14.2 reported "32768, 68% free" for a
+  // request that the local server had already capped at 4096.
+  const effectiveWindow =
+    Number.isFinite(budget.window_effective) && Number(budget.window_effective) > 0
+      ? Number(budget.window_effective)
+      : budget.window;
   const total =
-    Number.isFinite(budget.window) && budget.window > 0
-      ? budget.window
+    Number.isFinite(effectiveWindow) && effectiveWindow > 0
+      ? effectiveWindow
       : Math.max(used, 1);
+  const servedWindow =
+    Number.isFinite(budget.window_served) && Number(budget.window_served) > 0
+      ? Number(budget.window_served)
+      : null;
+  // Only worth saying when it changes the number on screen.
+  const servedCapsWindow =
+    servedWindow !== null && servedWindow < budget.window;
+  // A local server whose window we cannot read: say so rather than let the
+  // catalog figure pass for the served one.
+  const unknownServedWindow =
+    budget.window_served_unknown === true && !servedCapsWindow;
   const free = Number.isFinite(budget.free_tokens)
     ? Math.max(0, budget.free_tokens)
     : Math.max(0, total - used);
@@ -222,9 +255,14 @@ export default function ContextBudgetChip({
   );
 
   const estimatedWindow = budget.window_estimated === true;
-  const heuristicCounter = budget.counter === "heuristic";
+  const heuristicCounter = budget.counter === "heuristic" || budget.tokens_estimated === true;
   const deferredCount = budget.deferred_tool_count ?? 0;
-  const hasNotes = estimatedWindow || heuristicCounter || deferredCount > 0;
+  const hasNotes =
+    estimatedWindow ||
+    heuristicCounter ||
+    deferredCount > 0 ||
+    servedCapsWindow ||
+    unknownServedWindow;
   const nearFull = usedShare >= 90;
 
   return (
@@ -317,6 +355,17 @@ export default function ContextBudgetChip({
             <div className="space-y-1 border-t border-[var(--border)]/60 px-3 py-2 text-[10.5px] leading-[1.5] text-[var(--muted-foreground)]/80">
               {estimatedWindow && (
                 <p>{t("contextBudget.note.estimatedWindow")}</p>
+              )}
+              {servedCapsWindow && (
+                <p>
+                  {t("contextBudget.note.servedWindow", {
+                    served: formatTokens(servedWindow as number),
+                    configured: formatTokens(budget.window),
+                  })}
+                </p>
+              )}
+              {unknownServedWindow && (
+                <p>{t("contextBudget.note.unknownServedWindow")}</p>
               )}
               {heuristicCounter && (
                 <p>{t("contextBudget.note.heuristicCounter")}</p>

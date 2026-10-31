@@ -31,12 +31,46 @@ def _as_text(value: object) -> str:
     return str(enum_value or "")
 
 
+#: The learning surface a learner account must hold for each resource kind. A
+#: kind absent from this table (partners, partner groups) is never offered to a
+#: learning account: the learner policy removes partners from every turn too.
+_LEARNER_SURFACE_BY_KIND: dict[str, str] = {
+    "knowledge_base": "reading",
+    "book": "books",
+    "notebook": "chat",
+    "mastery_path": "chat",
+    "reading_workspace": "reading",
+}
+
+
+def _apply_learning_policy(kind: str, index: ResourceIndex) -> ResourceIndex:
+    """Narrow an index to what the calling learning account may use.
+
+    Accounts without a learning policy are unchanged: their indexes already
+    resolve inside their own scope. For a learning account the kind itself must
+    sit on an allowed surface, so a course cannot be used to reach a subsystem
+    the account has no route to. Raising here is deliberate: ``_safe_index``
+    turns it into an empty index, so an unreadable policy fails closed.
+    """
+    from deeptutor.multi_user.learning_access import (
+        current_learning_policy,
+        learning_surface_allowed,
+    )
+
+    if current_learning_policy() is None:
+        return index
+    surface = _LEARNER_SURFACE_BY_KIND.get(kind)
+    if surface is None or not learning_surface_allowed(surface):
+        return {}
+    return index
+
+
 async def _safe_index(
     kind: str,
     loader: Callable[[], Awaitable[ResourceIndex]],
 ) -> ResourceIndex:
     try:
-        return await loader()
+        return _apply_learning_policy(kind, await loader())
     except Exception:
         logger.warning("Failed to enumerate course resources of kind %s", kind, exc_info=True)
         return {}
@@ -151,10 +185,20 @@ async def _reading_workspace_index() -> ResourceIndex:
             break
         offset += len(page)
 
+    from deeptutor.multi_user.learning_access import learning_material_allowed
+
     result: ResourceIndex = {}
     for row in rows:
         workspace_id = str(getattr(row, "workspace_id", "") or "").strip()
         if not workspace_id:
+            continue
+        # A workspace is a bundle of materials. A learning account sees it only
+        # when every material in it is assigned to that account, so a workspace
+        # cannot carry an unassigned document into a course.
+        if not all(
+            learning_material_allowed(str(getattr(tab.material, "material_id", "") or ""))
+            for tab in (getattr(row, "tabs", ()) or ())
+        ):
             continue
         result[workspace_id] = {
             "workspace_id": workspace_id,
