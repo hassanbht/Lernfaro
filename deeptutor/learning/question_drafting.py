@@ -27,6 +27,7 @@ generator is refused in production.
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from dataclasses import dataclass, field
 import json
 import logging
@@ -34,6 +35,7 @@ import os
 import re
 import time
 from typing import Any, Literal, Protocol
+import unicodedata
 from urllib.parse import parse_qs, unquote, urlparse
 import uuid
 
@@ -57,10 +59,33 @@ MAX_SOURCE_CHARS = 12000
 MAX_FOCUS_CHARS = 1000
 MAX_QUESTIONS = 5
 MAX_RAW_OUTPUT = 60000
+#: Asked of the provider; ``MAX_RAW_OUTPUT`` is still enforced on what returns.
+MAX_OUTPUT_TOKENS = 4000
 GENERATION_TIMEOUT_SECONDS = 90.0
+#: One retry inside the shared LLM factory; the learner's own retry reuses the
+#: request id and is counted against the budget below.
+PROVIDER_MAX_RETRIES = 1
 MAX_OPEN_DRAFTS_PER_PATH = 60
 MAX_BATCHES_KEPT = 50
 DRAFT_MIN_OPTIONS, DRAFT_MAX_OPTIONS = 2, 4
+
+#: Storage bounds. An open draft untouched this long expires (it can no longer
+#: be approved); rejected, stale and expired drafts, and approved drafts whose
+#: practice item was retired, are removed this long after their last change.
+#: Approved drafts of published items are kept: they are the item's provenance.
+#: Pruning runs inside ordinary draft writes; there is no background job.
+DRAFT_REVIEW_DAYS = 30
+CLOSED_DRAFT_RETENTION_DAYS = 30
+MAX_CLOSED_DRAFTS_KEPT = 100
+
+#: Generation budget per account workspace, counted from stored batches (each
+#: retry of a failed request counts) plus attempts this process started that
+#: never stored (cancelled requests). Operators may lower or raise them up to
+#: the ceilings; invalid values fall back to the defaults.
+HOURLY_LIMIT_ENV = "DEEPTUTOR_QUESTION_DRAFTING_HOURLY_LIMIT"
+DAILY_LIMIT_ENV = "DEEPTUTOR_QUESTION_DRAFTING_DAILY_LIMIT"
+DEFAULT_HOURLY_LIMIT, MAX_HOURLY_LIMIT = 10, 30
+DEFAULT_DAILY_LIMIT, MAX_DAILY_LIMIT = 30, 45
 
 PROVIDER_ENV = "DEEPTUTOR_QUESTION_DRAFTING_PROVIDER"
 APPROVED_MODEL_ENV = "DEEPTUTOR_QUESTION_DRAFTING_APPROVED_MODEL"
@@ -89,6 +114,10 @@ class DraftingConflict(DraftingError):
 
 class DraftingUnavailable(DraftingError):
     status = 409
+
+
+class DraftingRateLimited(DraftingError):
+    status = 429
 
 
 class GenerationFailed(DraftingError):
@@ -185,8 +214,36 @@ def resolve_generator() -> tuple[QuestionGenerator | None, str]:
     return None, "provider_unknown"
 
 
+def _env_limit(name: str, default: int, ceiling: int) -> int:
+    try:
+        value = int(os.environ.get(name, "").strip())
+    except ValueError:
+        return default
+    return min(value, ceiling) if value >= 1 else default
+
+
+def generation_limits() -> dict[str, int]:
+    return {
+        "max_questions": MAX_QUESTIONS,
+        "max_pages": MAX_PAGES,
+        "max_source_chars": MAX_SOURCE_CHARS,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
+        "timeout_seconds": int(GENERATION_TIMEOUT_SECONDS),
+        "hourly_requests": _env_limit(HOURLY_LIMIT_ENV, DEFAULT_HOURLY_LIMIT, MAX_HOURLY_LIMIT),
+        "daily_requests": _env_limit(DAILY_LIMIT_ENV, DEFAULT_DAILY_LIMIT, MAX_DAILY_LIMIT),
+        "max_open_drafts": MAX_OPEN_DRAFTS_PER_PATH,
+        "review_days": DRAFT_REVIEW_DAYS,
+    }
+
+
 def drafting_status() -> dict[str, Any]:
     generator, reason = resolve_generator()
+    limits = generation_limits()
+    common = {
+        "max_questions": MAX_QUESTIONS,
+        "max_pages": MAX_PAGES,
+        "limits": limits,
+    }
     if generator is None:
         return {
             "enabled": False,
@@ -195,8 +252,7 @@ def drafting_status() -> dict[str, Any]:
             "model": "",
             "languages": [],
             "test_provider": False,
-            "max_questions": MAX_QUESTIONS,
-            "max_pages": MAX_PAGES,
+            **common,
         }
     info = generator.info
     return {
@@ -206,17 +262,20 @@ def drafting_status() -> dict[str, Any]:
         "model": info.model_id,
         "languages": list(info.languages),
         "test_provider": info.test_only,
-        "max_questions": MAX_QUESTIONS,
-        "max_pages": MAX_PAGES,
+        **common,
     }
 
 
 class ConfiguredLLMGenerator:
     """Adapter onto the shared LLM factory, used only after explicit approval.
 
-    It goes through ``deeptutor.services.llm.complete`` — the same provider
-    registry, egress allowlist and retry policy as every other model call —
-    and asks for JSON only. It is never selected by default.
+    The call goes through ``complete_with_config`` with one configuration
+    snapshot, so the request is sent to exactly the approved model even if the
+    chat model is switched mid-request; the shared factory still applies the
+    provider registry, the egress allowlist and its retry policy. It sends text
+    only (no tools, no images), asks for a JSON object where the provider
+    supports it, and caps the output. It is never selected by default and never
+    falls back to another model or provider.
     """
 
     def __init__(self, *, model_id: str, languages: tuple[str, ...]) -> None:
@@ -228,13 +287,47 @@ class ConfiguredLLMGenerator:
         )
 
     async def generate(self, request: GenerationRequest) -> str:
-        from deeptutor.services.llm import complete
+        from deeptutor.services.llm import get_llm_config
+        from deeptutor.services.llm.factory import complete_with_config
 
-        return await complete(
+        config = get_llm_config()
+        if str(getattr(config, "model", "") or "") != self.info.model_id:
+            raise DraftingUnavailable("approved_model_mismatch", "The approved model changed.")
+        return await complete_with_config(
+            config,
             request.user_prompt,
             system_prompt=request.system_prompt,
-            max_retries=1,
+            max_retries=PROVIDER_MAX_RETRIES,
+            response_format={"type": "json_object"},
+            max_tokens=MAX_OUTPUT_TOKENS,
         )
+
+
+def classify_generation_failure(exc: BaseException) -> str:
+    """A stable, content-free failure code for a generator exception.
+
+    Provider messages can echo the prompt (and so the private source text) or
+    configuration, so only the exception *type* is ever looked at or logged.
+    """
+
+    if isinstance(exc, DraftingError):
+        return exc.code
+    if isinstance(exc, TimeoutError):
+        return "generation_timeout"
+    from deeptutor.services.llm import exceptions as llm_errors
+    from deeptutor.services.security.egress import ExternalProviderDenied
+
+    if isinstance(exc, ExternalProviderDenied):
+        return "provider_not_permitted"
+    if isinstance(exc, llm_errors.LLMTimeoutError):
+        return "generation_timeout"
+    if isinstance(exc, llm_errors.LLMRateLimitError):
+        return "provider_rate_limited"
+    if isinstance(exc, llm_errors.ProviderContextWindowError):
+        return "source_too_long"
+    if isinstance(exc, (llm_errors.LLMAuthenticationError, llm_errors.LLMModelNotFoundError)):
+        return "provider_unavailable"
+    return "generation_error"
 
 
 class DeterministicTestGenerator:
@@ -342,6 +435,27 @@ def resolve_pdf_pages(
         raise DraftingNotFound(
             "source_unavailable", "That PDF is unavailable or you may not read it.", "source"
         )
+    digest, bounded = read_pdf_pages(path, wanted, expected_digest=expected_digest)
+    return ResolvedSource(
+        kind=kind,
+        kb_ref=kb_ref,
+        document_key=document_key,
+        source_digest=digest,
+        pages=bounded,
+        notebook=dict(notebook or {}),
+        focus=re.sub(r"\s+", " ", str(focus or "")).strip()[:MAX_FOCUS_CHARS],
+    )
+
+
+def read_pdf_pages(
+    path, wanted: list[int], *, expected_digest: str = ""
+) -> tuple[str, dict[int, str]]:
+    """Digest and bounded native text of already-authorised PDF pages.
+
+    The one extraction path for drafting; the offline evaluation harness calls
+    it too, so evaluated prompts carry exactly the text production would send.
+    """
+
     source_pages = _source_pages()
     try:
         digest = source_pages.source_digest(path)
@@ -370,15 +484,7 @@ def resolve_pdf_pages(
         text = texts.get(page, "")[: max(0, MAX_SOURCE_CHARS - total)]
         total += len(text)
         bounded[page] = text
-    return ResolvedSource(
-        kind=kind,
-        kb_ref=kb_ref,
-        document_key=document_key,
-        source_digest=digest,
-        pages=bounded,
-        notebook=dict(notebook or {}),
-        focus=re.sub(r"\s+", " ", str(focus or "")).strip()[:MAX_FOCUS_CHARS],
-    )
+    return digest, bounded
 
 
 _KB_FILE_LINK = re.compile(r"/api/knowledge-bases/([^/?#\s)]+)/files/([^?#\s)]+)#page=(\d+)")
@@ -582,6 +688,26 @@ def parse_response(raw: str) -> list[dict[str, Any]]:
         ) from exc
 
 
+_EVIDENCE_MESSAGES = {
+    "evidence_page_invalid": "Evidence must cite a selected page.",
+    "evidence_quote_invalid": "Evidence needs a short exact quote.",
+    "evidence_not_on_page": "The quoted evidence is not on the cited page.",
+}
+
+
+def evidence_problem(pages: dict[int, str], page: int, quote: str) -> str:
+    """Why a quote is not evidence for ``page`` of these pages ("" when it is)."""
+
+    if page not in pages:
+        return "evidence_page_invalid"
+    excerpt = re.sub(r"\s+", " ", quote).strip()
+    if not excerpt or len(excerpt) > authoring.MAX_QUOTE:
+        return "evidence_quote_invalid"
+    if authoring._norm(excerpt) not in authoring._norm(pages[page]):
+        return "evidence_not_on_page"
+    return ""
+
+
 def _verify_evidence(
     source: ResolvedSource, evidence: list[tuple[int, str]]
 ) -> list[dict[str, Any]]:
@@ -589,15 +715,10 @@ def _verify_evidence(
 
     citations = []
     for page, quote in evidence:
-        if page not in source.pages:
-            raise DraftingError("evidence_page_invalid", "Evidence must cite a selected page.")
+        problem = evidence_problem(source.pages, page, quote)
+        if problem:
+            raise DraftingError(problem, _EVIDENCE_MESSAGES[problem])
         excerpt = re.sub(r"\s+", " ", quote).strip()
-        if not excerpt or len(excerpt) > authoring.MAX_QUOTE:
-            raise DraftingError("evidence_quote_invalid", "Evidence needs a short exact quote.")
-        if authoring._norm(excerpt) not in authoring._norm(source.pages[page]):
-            raise DraftingError(
-                "evidence_not_on_page", "The quoted evidence is not on the cited page."
-            )
         try:
             citation = authoring.build_citation(
                 kb_ref=source.kb_ref, document_key=source.document_key, page=page, quote=excerpt
@@ -613,16 +734,55 @@ def _verify_evidence(
     return citations
 
 
+#: The writing system each draft language must mostly use. Counted over
+#: letters only, so numbers, formulas and a borrowed term such as "LRU" in a
+#: Persian or Chinese question do not trip it.
+LANGUAGE_SCRIPT = {
+    "en": "latin",
+    "de": "latin",
+    "de-AT": "latin",
+    "fr": "latin",
+    "pl": "latin",
+    "fa-IR": "arabic",
+    "uk": "cyrillic",
+    "zh": "han",
+}
+
+
+def _script(char: str) -> str:
+    if not char.isalpha():
+        return ""
+    code = ord(char)
+    if 0x0600 <= code <= 0x06FF or 0xFB50 <= code <= 0xFEFF:
+        return "arabic"
+    if 0x0400 <= code <= 0x04FF:
+        return "cyrillic"
+    if 0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF:
+        return "han"
+    return "latin" if "LATIN" in unicodedata.name(char, "") else "other"
+
+
+def dominant_script(text: str) -> str:
+    counts = Counter(script for script in map(_script, text) if script)
+    return counts.most_common(1)[0][0] if counts else ""
+
+
 def _leaks_policy(*texts: str) -> bool:
     lowered = " ".join(texts).lower()
     return _POLICY_CANARY.lower() in lowered or "you draft multiple-choice practice" in lowered
 
 
 def validate_question(
-    raw: _RawQuestion, *, source: ResolvedSource, language: str
+    raw: _RawQuestion, *, source: ResolvedSource, language: str, enforce_script: bool = True
 ) -> tuple[authoring.ValidatedItem, list[dict[str, Any]]]:
     if raw.language.strip() != language:
         raise DraftingError("language_mismatch", "The draft is not in the requested language.")
+    # A model can label English text "fa-IR". Test generators copy source
+    # sentences, so they are exempt; they never run in production.
+    if enforce_script and dominant_script(
+        " ".join([raw.prompt, *(option.text for option in raw.options)])
+    ) != LANGUAGE_SCRIPT.get(language):
+        raise DraftingError("script_mismatch", "The draft is not in the requested language.")
     if not DRAFT_MIN_OPTIONS <= len(raw.options) <= DRAFT_MAX_OPTIONS:
         raise DraftingError("option_count", "A draft needs two to four options.")
     if len([hint for hint in raw.hints if hint.strip()]) != 2:
@@ -648,6 +808,107 @@ def validate_question(
 # --------------------------------------------------------------------------
 
 _inflight: dict[tuple[str, str], asyncio.Lock] = {}
+#: Account workspaces with a generation running in this process. One at a time
+#: per account; a second request is refused rather than queued.
+_active_generations: set[str] = set()
+#: Attempts started in this process that have not been stored as a batch
+#: (cancelled mid-call). Stored batches carry their own attempt counts.
+_unstored_attempts: dict[str, dict[str, float]] = {}
+
+_HOUR, _DAY = 3600.0, 86400.0
+
+
+def _account_scope(service) -> str:
+    return str(getattr(service.store, "event_scope", "") or id(service.store))
+
+
+def _usage(service, scope: str, now: float) -> tuple[int, int]:
+    """Generation attempts by this account in the last hour and day."""
+
+    hour = day = 0
+    store = service.store
+    for path_id in store.list_all():
+        try:
+            progress = store.load(path_id)
+        except Exception:  # an unreadable path must not hide usage elsewhere
+            continue
+        for batch in getattr(progress, "question_draft_batches", None) or []:
+            age = now - batch.created_at
+            if age < _DAY:
+                day += batch.attempts
+                if age < _HOUR:
+                    hour += batch.attempts
+    pending = _unstored_attempts.get(scope, {})
+    for request_key, started in list(pending.items()):
+        age = now - started
+        if age >= _DAY:
+            del pending[request_key]
+            continue
+        day += 1
+        if age < _HOUR:
+            hour += 1
+    return hour, day
+
+
+def _check_budget(service, scope: str, now: float) -> None:
+    limits = generation_limits()
+    hour, day = _usage(service, scope, now)
+    if hour >= limits["hourly_requests"] or day >= limits["daily_requests"]:
+        raise DraftingRateLimited(
+            "rate_limited", "The drafting limit for now is reached. Try again later."
+        )
+
+
+def _draft_age_days(draft: QuestionDraft, now: float) -> float:
+    return (now - draft.updated_at) / _DAY
+
+
+def effective_status(draft: QuestionDraft, now: float | None = None) -> str:
+    """The stored status, with open drafts past the review window shown as expired."""
+
+    now = time.time() if now is None else now
+    if draft.status == "needs_review" and _draft_age_days(draft, now) > DRAFT_REVIEW_DAYS:
+        return "expired"
+    return draft.status
+
+
+def prune_drafts(progress, now: float | None = None) -> int:
+    """Apply the retention policy to one path aggregate in place.
+
+    Runs inside a write transaction. Only draft records and batch records are
+    removed — never a practice item, attempt, evidence or other learning
+    record. Returns how many draft records were removed.
+    """
+
+    now = time.time() if now is None else now
+    published = {item.item_id for item in progress.practice_items if item.status == "published"}
+    kept: list[QuestionDraft] = []
+    for draft in progress.question_drafts:
+        if effective_status(draft, now) == "expired":
+            draft.status = "expired"  # updated_at is kept: retention counts from it
+        prunable = draft.status in ("rejected", "stale_source", "expired") or (
+            draft.status == "approved" and draft.approved_item_id not in published
+        )
+        if prunable and _draft_age_days(draft, now) > CLOSED_DRAFT_RETENTION_DAYS:
+            continue
+        kept.append(draft)
+    closed = [d for d in kept if d.status in ("rejected", "stale_source", "expired")]
+    if len(closed) > MAX_CLOSED_DRAFTS_KEPT:
+        drop = {
+            d.draft_id
+            for d in sorted(closed, key=lambda d: d.updated_at)[
+                : len(closed) - MAX_CLOSED_DRAFTS_KEPT
+            ]
+        }
+        kept = [d for d in kept if d.draft_id not in drop]
+    removed = len(progress.question_drafts) - len(kept)
+    progress.question_drafts = kept
+    progress.question_draft_batches = [
+        b
+        for b in progress.question_draft_batches
+        if (now - b.created_at) / _DAY <= CLOSED_DRAFT_RETENTION_DAYS
+    ][-MAX_BATCHES_KEPT:]
+    return removed
 
 
 MAX_OBJECTIVES_LISTED = 500
@@ -751,7 +1012,9 @@ async def generate_drafts(
         raise DraftingUnavailable("structured_output_unsupported", "Generator cannot draft.")
     count = max(1, min(int(count), MAX_QUESTIONS))
 
+    scope = _account_scope(service)
     lock = _inflight.setdefault((path_id, request_id), asyncio.Lock())
+    owns_generation = False
     try:
         async with lock:
             progress = service.store.load(path_id)
@@ -760,9 +1023,19 @@ async def generate_drafts(
             existing = _existing_batch(progress, request_id)
             if existing is not None and existing.status == "completed":
                 return _batch_result(progress, existing, replayed=True)
-            open_drafts = sum(1 for d in progress.question_drafts if d.status == "needs_review")
+            now = time.time()
+            open_drafts = sum(
+                1 for d in progress.question_drafts if effective_status(d, now) == "needs_review"
+            )
             if open_drafts + count > MAX_OPEN_DRAFTS_PER_PATH:
                 raise DraftingConflict("draft_limit", "Review or reject open drafts first.")
+            if scope in _active_generations:
+                raise DraftingConflict(
+                    "generation_in_progress", "Another drafting request is still running."
+                )
+            _active_generations.add(scope)
+            owns_generation = True
+            await asyncio.to_thread(_check_budget, service, scope, now)
             objective_name = _objective_name(service, path_id, objective_id)
             source: ResolvedSource = await asyncio.to_thread(resolve_source)
             request = build_request(
@@ -771,15 +1044,19 @@ async def generate_drafts(
 
             failure = ""
             raw = ""
+            attempt_key = f"{path_id}:{request_id}:{uuid.uuid4().hex}"
+            _unstored_attempts.setdefault(scope, {})[attempt_key] = time.time()
             try:
                 raw = await asyncio.wait_for(
                     generator.generate(request), timeout=GENERATION_TIMEOUT_SECONDS
                 )
-            except TimeoutError:
-                failure = "generation_timeout"
             except Exception as exc:  # never echo provider text or credentials
-                logger.warning("question drafting generator failed: %s", type(exc).__name__)
-                failure = "generation_error"
+                failure = classify_generation_failure(exc)
+                logger.warning(
+                    "question drafting generator failed: %s (%s)", type(exc).__name__, failure
+                )
+            if not failure and len(str(raw or "")) > MAX_RAW_OUTPUT:
+                failure = "output_too_large"
 
             accepted: list[QuestionDraft] = []
             rejected: list[dict[str, Any]] = []
@@ -798,7 +1075,11 @@ async def generate_drafts(
                         continue
                     try:
                         item, citations = await asyncio.to_thread(
-                            validate_question, question, source=source, language=language
+                            validate_question,
+                            question,
+                            source=source,
+                            language=language,
+                            enforce_script=not generator.info.test_only,
                         )
                     except authoring.AuthoringError as exc:
                         rejected.append({"index": index, "code": exc.code})
@@ -852,6 +1133,10 @@ async def generate_drafts(
                 current = _existing_batch(tx.progress, request_id)
                 if current is not None and current.status == "completed":
                     return current, True
+                if current is not None:
+                    # A retried failure is another provider call: keep counting it.
+                    batch.attempts = current.attempts + 1
+                prune_drafts(tx.progress)
                 tx.progress.question_draft_batches = [
                     b for b in tx.progress.question_draft_batches if b.batch_id != request_id
                 ][-(MAX_BATCHES_KEPT - 1) :] + [batch]
@@ -867,6 +1152,7 @@ async def generate_drafts(
                 raise DraftingNotFound(
                     "path_not_found", "That learning path was not found."
                 ) from exc
+            _unstored_attempts.get(scope, {}).pop(attempt_key, None)
             result = await asyncio.to_thread(_batch_result, progress, stored, replayed=replayed)
             logger.info(
                 "question drafting batch %s: status=%s accepted=%d rejected=%d provider=%s",
@@ -878,6 +1164,8 @@ async def generate_drafts(
             )
             return result
     finally:
+        if owns_generation:
+            _active_generations.discard(scope)
         _inflight.pop((path_id, request_id), None)
 
 
@@ -904,11 +1192,12 @@ def public_draft(draft: QuestionDraft, cache: dict | None = None) -> dict[str, A
         public = authoring.public_citation(citation, cache) or {}
         public["quote"] = citation.get("quote", "")
         evidence.append(public)
-    source_status = _source_status(draft, cache) if draft.status == "needs_review" else ""
+    stored_status = effective_status(draft)
+    source_status = _source_status(draft, cache) if stored_status == "needs_review" else ""
     status = (
         "stale_source"
-        if draft.status == "needs_review" and source_status != authoring.CITATION_AVAILABLE
-        else draft.status
+        if stored_status == "needs_review" and source_status != authoring.CITATION_AVAILABLE
+        else stored_status
     )
     generation = draft.generation or {}
     return {
@@ -954,7 +1243,7 @@ def list_drafts(service, path_id: str, *, include_closed: bool = False) -> list[
     return [
         public_draft(draft, cache)
         for draft in progress.question_drafts
-        if include_closed or draft.status in ("needs_review", "stale_source")
+        if include_closed or effective_status(draft) in ("needs_review", "stale_source")
     ]
 
 
@@ -991,6 +1280,8 @@ def _snapshot(draft: QuestionDraft) -> QuestionDraft:
 
 
 def _require_open(draft: QuestionDraft, expected_revision: int | None) -> None:
+    if effective_status(draft) == "expired":
+        raise DraftingConflict("draft_expired", "This draft expired without review.")
     if draft.status != "needs_review":
         raise DraftingConflict("draft_closed", "This draft was already reviewed.")
     if expected_revision is not None and draft.revision != expected_revision:

@@ -683,7 +683,10 @@ class QuestionDraft(BaseModel):
     evidence: list[dict[str, Any]] = Field(default_factory=list)
     source: dict[str, Any] = Field(default_factory=dict)
     generation: dict[str, Any] = Field(default_factory=dict)
-    status: Literal["needs_review", "approved", "rejected", "stale_source"] = "needs_review"
+    # ``expired``: left open past ``question_drafting.DRAFT_REVIEW_DAYS``; never approvable.
+    status: Literal["needs_review", "approved", "rejected", "stale_source", "expired"] = (
+        "needs_review"
+    )
     edited: bool = False
     approved_item_id: str = ""
     revision: int = 1
@@ -702,6 +705,8 @@ class QuestionDraftBatch(BaseModel):
     error_code: str = ""
     draft_ids: list[str] = Field(default_factory=list)
     generation: dict[str, Any] = Field(default_factory=dict)
+    # Provider calls made under this request id (a retried failure adds one).
+    attempts: int = 1
     created_at: float = Field(default_factory=time.time)
 
 

@@ -66,16 +66,21 @@ def _no_provider(monkeypatch):
         drafting.PROVIDER_ENV,
         drafting.APPROVED_MODEL_ENV,
         drafting.APPROVED_LANGUAGES_ENV,
+        drafting.HOURLY_LIMIT_ENV,
+        drafting.DAILY_LIMIT_ENV,
         "ENVIRONMENT",
     ):
         monkeypatch.delenv(name, raising=False)
     drafting.set_generator_override(None)
+    drafting._active_generations.clear()
+    drafting._unstored_attempts.clear()
 
     async def _forbidden(*_args, **_kwargs):
         raise AssertionError("a real model provider was called")
 
     monkeypatch.setattr("deeptutor.services.llm.complete", _forbidden)
     monkeypatch.setattr("deeptutor.services.llm.factory.complete", _forbidden)
+    monkeypatch.setattr("deeptutor.services.llm.factory.complete_with_config", _forbidden)
     yield
     drafting.set_generator_override(None)
 
@@ -242,7 +247,9 @@ def test_an_explicit_approval_selects_the_shared_llm_adapter_only_for_its_model(
         "test_provider",
         "max_questions",
         "max_pages",
+        "limits",
     }
+    assert all(isinstance(value, int) for value in status["limits"].values())
 
 
 def test_production_preflight_refuses_the_test_generator(monkeypatch):
@@ -971,3 +978,422 @@ def test_drafting_routes_are_not_mounted_without_the_mastery_module(monkeypatch)
     main._mount_product_routes(RouterLoader(app))
     paths = set(app.openapi()["paths"])
     assert f"{BASE}/drafts/generate" in paths and f"{BASE}/drafting/status" in paths
+
+
+# --------------------------------------------------------------------------
+# Phase 4.16.1: adapter contract, startup, limits, budget and retention
+# --------------------------------------------------------------------------
+
+
+def _approve_configured(monkeypatch, model="approved-model", languages="en,de"):
+    monkeypatch.setattr(drafting, "_configured_model", lambda: model)
+    monkeypatch.setenv(drafting.PROVIDER_ENV, "configured-llm")
+    monkeypatch.setenv(drafting.APPROVED_MODEL_ENV, "approved-model")
+    monkeypatch.setenv(drafting.APPROVED_LANGUAGES_ENV, languages)
+
+
+@pytest.mark.parametrize("value", ["configured_llm", "ollama", "openrouter/auto", "true", "1"])
+def test_an_unknown_or_misspelled_provider_fails_closed(monkeypatch, value):
+    monkeypatch.setenv(drafting.PROVIDER_ENV, value)
+    assert drafting.resolve_generator() == (None, "provider_unknown")
+
+
+def test_the_fake_generator_is_refused_at_runtime_in_production(monkeypatch, service, pdf):
+    monkeypatch.setenv(drafting.PROVIDER_ENV, drafting.TEST_PROVIDER_ID)
+    monkeypatch.setattr(drafting, "_production", lambda: True)
+    assert drafting.resolve_generator() == (None, "test_provider_in_production")
+    with pytest.raises(drafting.DraftingUnavailable) as caught:
+        _generate(service)
+    assert caught.value.code == "test_provider_in_production"
+
+
+def test_only_explicitly_approved_languages_are_drafted(monkeypatch, service, pdf):
+    _approve_configured(monkeypatch, languages="de")
+    with pytest.raises(drafting.DraftingError) as caught:
+        _generate(service, language="fa-IR")
+    assert caught.value.code == "language_not_approved"
+    # Near misses approve nothing: only exact interface-locale codes count.
+    monkeypatch.setenv(drafting.APPROVED_LANGUAGES_ENV, "fa, persian, FA-ir")
+    assert drafting.resolve_generator() == (None, "approval_incomplete")
+
+
+def test_startup_and_status_never_call_a_model(monkeypatch):
+    from deeptutor.api import main
+    from deeptutor.api.router_loader import RouterLoader
+
+    _approve_configured(monkeypatch)
+    monkeypatch.setattr("deeptutor.modules.catalog.module_enabled", lambda name, **_kw: True)
+    app = FastAPI()
+    main._mount_product_routes(RouterLoader(app))
+    status = TestClient(app).get(f"{BASE}/drafting/status").json()
+    # The autouse fixture makes every model entry point raise; reaching here
+    # means neither mounting nor the status check called one.
+    assert status["enabled"] is True and status["model"] == "approved-model"
+
+
+def test_the_configured_adapter_pins_the_approved_model_and_has_no_tools(monkeypatch):
+    calls = []
+
+    async def record(config, prompt, **kwargs):
+        calls.append((config, prompt, kwargs))
+        return '{"questions": []}'
+
+    monkeypatch.setattr("deeptutor.services.llm.factory.complete_with_config", record)
+    monkeypatch.setattr(
+        "deeptutor.services.llm.get_llm_config", lambda: SimpleNamespace(model="approved-model")
+    )
+    generator = drafting.ConfiguredLLMGenerator(model_id="approved-model", languages=("en",))
+    request = drafting.GenerationRequest(
+        system_prompt="sys",
+        user_prompt="user",
+        language="en",
+        count=1,
+        pages={1: "x"},
+        focus="",
+        objective_name="o",
+    )
+    assert asyncio.run(generator.generate(request)) == '{"questions": []}'
+    [(config, prompt, kwargs)] = calls
+    assert config.model == "approved-model" and prompt == "user"
+    # Text only: no tools, messages, images, or provider/model overrides.
+    assert kwargs == {
+        "system_prompt": "sys",
+        "max_retries": drafting.PROVIDER_MAX_RETRIES,
+        "response_format": {"type": "json_object"},
+        "max_tokens": drafting.MAX_OUTPUT_TOKENS,
+    }
+    # A model switched after the gate was read is refused before any call.
+    monkeypatch.setattr(
+        "deeptutor.services.llm.get_llm_config", lambda: SimpleNamespace(model="other-model")
+    )
+    with pytest.raises(drafting.DraftingUnavailable) as caught:
+        asyncio.run(generator.generate(request))
+    assert caught.value.code == "approved_model_mismatch" and len(calls) == 1
+
+
+def test_a_model_switched_mid_request_fails_without_fallback(monkeypatch, service, pdf):
+    _approve_configured(monkeypatch)
+    monkeypatch.setattr(
+        "deeptutor.services.llm.get_llm_config", lambda: SimpleNamespace(model="other-model")
+    )
+    result = _generate(service)
+    assert result["batch"]["status"] == "generation_failed"
+    assert result["batch"]["error_code"] == "approved_model_mismatch"
+    assert result["drafts"] == []
+
+
+@pytest.mark.parametrize(
+    ("make", "code"),
+    [
+        (lambda e, s: TimeoutError(), "generation_timeout"),
+        (lambda e, s: e.LLMTimeoutError("t " + s), "generation_timeout"),
+        (lambda e, s: e.LLMRateLimitError("r " + s), "provider_rate_limited"),
+        (lambda e, s: e.ProviderQuotaExceededError("q " + s), "provider_rate_limited"),
+        (lambda e, s: e.ProviderContextWindowError("c " + s), "source_too_long"),
+        (lambda e, s: e.LLMAuthenticationError("a " + s), "provider_unavailable"),
+        (lambda e, s: e.LLMModelNotFoundError("m " + s), "provider_unavailable"),
+        (lambda e, s: ValueError("v " + s), "generation_error"),
+    ],
+)
+def test_provider_errors_map_to_content_free_codes(service, pdf, caplog, make, code):
+    from deeptutor.services.llm import exceptions as llm_errors
+
+    class Failing(Scripted):
+        async def generate(self, request):
+            raise make(llm_errors, "sk-secret-value " + request.user_prompt)
+
+    drafting.set_generator_override(Failing({}))
+    result = _generate(service)
+    assert result["batch"]["error_code"] == code
+    assert "sk-secret-value" not in caplog.text and "Krebs" not in caplog.text
+
+
+def test_an_egress_refusal_is_reported_without_falling_back(service, pdf):
+    from deeptutor.services.security.egress import ExternalProviderDenied
+
+    class Denied(Scripted):
+        async def generate(self, request):
+            raise ExternalProviderDenied("llm:openrouter")
+
+    drafting.set_generator_override(Denied({}))
+    result = _generate(service)
+    assert result["batch"]["error_code"] == "provider_not_permitted"
+    assert result["drafts"] == []
+
+
+def test_oversized_output_is_refused_before_parsing(service, pdf):
+    huge = json.dumps({"questions": [_question(explanation="x" * drafting.MAX_RAW_OUTPUT)]})
+    drafting.set_generator_override(Scripted(huge))
+    result = _generate(service)
+    assert result["batch"]["error_code"] == "output_too_large" and result["drafts"] == []
+
+
+def test_the_source_sent_to_the_generator_is_bounded(tmp_path, monkeypatch):
+    path = tmp_path / "long.pdf"
+    document = pymupdf.open()
+    for _ in range(4):
+        text = ("Mitochondria make ATP for the cell. " * 160)[:5000]
+        document.new_page().insert_textbox(pymupdf.Rect(36, 36, 576, 806), text, fontsize=5)
+    document.save(path)
+    document.close()
+    monkeypatch.setattr(
+        "deeptutor.multi_user.knowledge_access.resolve_kb_document_path",
+        lambda kb, doc: path if (kb, doc) == ("kb1", "long.pdf") else None,
+    )
+    source = drafting.resolve_pdf_pages("kb1", "long.pdf", [1, 2, 3])
+    assert sum(len(text) for text in source.pages.values()) <= drafting.MAX_SOURCE_CHARS
+    with pytest.raises(drafting.DraftingError) as caught:
+        drafting.resolve_pdf_pages("kb1", "long.pdf", [1, 2, 3, 4])
+    assert caught.value.code == "page_count"
+
+
+def test_the_requested_question_count_is_clamped(service, pdf):
+    seen = []
+
+    def payload(request):
+        seen.append(request.count)
+        return {"questions": [_question()]}
+
+    drafting.set_generator_override(Scripted(payload))
+    _generate(service, count=50)
+    assert seen == [drafting.MAX_QUESTIONS]
+
+
+def test_the_hourly_budget_counts_requests_and_retried_failures(monkeypatch, service, pdf):
+    monkeypatch.setenv(drafting.HOURLY_LIMIT_ENV, "3")
+
+    class Flaky(Scripted):
+        async def generate(self, request):
+            self.calls.append(request)
+            raise RuntimeError("boom")
+
+    flaky = Flaky({})
+    drafting.set_generator_override(flaky)
+    _generate(service, request_id="retry-0001")
+    _generate(service, request_id="retry-0001")  # retrying a failure is another call
+    progress = service.store.load(PATH)
+    assert [b.attempts for b in progress.question_draft_batches] == [2]
+    drafting.set_generator_override(Scripted({"questions": [_question()]}))
+    _generate(service, request_id="fresh-0001")
+    with pytest.raises(drafting.DraftingRateLimited) as caught:
+        _generate(service, request_id="fresh-0002")
+    assert caught.value.code == "rate_limited" and caught.value.status == 429
+    # A completed request still replays: it calls nothing and costs nothing.
+    assert _generate(service, request_id="fresh-0001")["replayed"] is True
+    assert len(flaky.calls) == 2
+
+
+def test_the_daily_budget_spans_every_path_of_the_account(monkeypatch, service, pdf):
+    monkeypatch.setenv(drafting.DAILY_LIMIT_ENV, "2")
+    progress = service.store.load(PATH)
+    progress.book_id, progress.version = "other-path", 0
+    service.store.save(progress)
+    drafting.set_generator_override(Scripted({"questions": [_question()]}))
+    _generate(service, request_id="day-0001")
+    asyncio.run(
+        drafting.generate_drafts(
+            service,
+            path_id="other-path",
+            objective_id="kp1",
+            language="en",
+            count=1,
+            request_id="day-0002",
+            resolve_source=_pages_source(),
+        )
+    )
+    with pytest.raises(drafting.DraftingRateLimited):
+        _generate(service, request_id="day-0003")
+
+
+def test_a_cancelled_request_still_counts_against_the_budget(monkeypatch, service, pdf):
+    monkeypatch.setenv(drafting.HOURLY_LIMIT_ENV, "1")
+    started = asyncio.Event()
+
+    class Hanging(Scripted):
+        async def generate(self, request):
+            started.set()
+            await asyncio.sleep(3600)
+
+    drafting.set_generator_override(Hanging({}))
+
+    async def scenario():
+        task = asyncio.create_task(
+            drafting.generate_drafts(
+                service,
+                path_id=PATH,
+                objective_id="kp1",
+                language="en",
+                count=1,
+                request_id="cancel-0002",
+                resolve_source=_pages_source(),
+            )
+        )
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert service.store.load(PATH).question_draft_batches == []
+    assert drafting._active_generations == set()
+    drafting.set_generator_override(Scripted({"questions": [_question()]}))
+    with pytest.raises(drafting.DraftingRateLimited):
+        _generate(service, request_id="after-cancel")
+
+
+def test_budget_settings_are_clamped_and_invalid_values_ignored(monkeypatch):
+    monkeypatch.setenv(drafting.HOURLY_LIMIT_ENV, "100000")
+    monkeypatch.setenv(drafting.DAILY_LIMIT_ENV, "-3")
+    limits = drafting.generation_limits()
+    assert limits["hourly_requests"] == drafting.MAX_HOURLY_LIMIT
+    assert limits["daily_requests"] == drafting.DEFAULT_DAILY_LIMIT
+    monkeypatch.setenv(drafting.DAILY_LIMIT_ENV, "lots")
+    assert drafting.generation_limits()["daily_requests"] == drafting.DEFAULT_DAILY_LIMIT
+
+
+def test_one_generation_at_a_time_per_account(service, pdf):
+    release = asyncio.Event()
+    started = asyncio.Event()
+
+    class Slow(Scripted):
+        async def generate(self, request):
+            started.set()
+            await release.wait()
+            return json.dumps({"questions": [_question()]})
+
+    drafting.set_generator_override(Slow({}))
+
+    def call(request_id):
+        return drafting.generate_drafts(
+            service,
+            path_id=PATH,
+            objective_id="kp1",
+            language="en",
+            count=1,
+            request_id=request_id,
+            resolve_source=_pages_source(),
+        )
+
+    async def scenario():
+        first = asyncio.create_task(call("slow-0001"))
+        await started.wait()
+        with pytest.raises(drafting.DraftingConflict) as caught:
+            await call("slow-0002")
+        assert caught.value.code == "generation_in_progress"
+        release.set()
+        return await first
+
+    assert asyncio.run(scenario())["batch"]["status"] == "completed"
+    assert drafting._active_generations == set()
+
+
+def _age(service, days):
+    def work(tx):
+        for draft in tx.progress.question_drafts:
+            draft.updated_at -= days * 86400
+        for batch in tx.progress.question_draft_batches:
+            batch.created_at -= days * 86400
+        tx.touch()
+
+    service.store.mutate(PATH, work)
+
+
+def test_an_open_draft_expires_and_can_no_longer_be_approved(service, pdf):
+    draft = _one_draft(service)
+    _age(service, drafting.DRAFT_REVIEW_DAYS + 1)
+    assert drafting.list_drafts(service, PATH) == []
+    [closed] = drafting.list_drafts(service, PATH, include_closed=True)
+    assert closed["status"] == "expired"
+    with pytest.raises(drafting.DraftingConflict) as caught:
+        drafting.approve_draft(
+            service, path_id=PATH, draft_id=draft["draft_id"], expected_revision=1
+        )
+    assert caught.value.code == "draft_expired"
+    assert service.store.load(PATH).practice_items == []
+
+
+def test_retention_prunes_only_closed_draft_records(service, pdf):
+    drafting.set_generator_override(
+        Scripted(
+            {
+                "questions": [
+                    _question(),
+                    _question(prompt="Which compartment hosts the Krebs cycle?"),
+                    _question(prompt="Name the site of the Krebs cycle in the cell."),
+                ]
+            }
+        )
+    )
+    keep, retire, reject = _generate(service)["drafts"]
+    kept_item = drafting.approve_draft(
+        service, path_id=PATH, draft_id=keep["draft_id"], expected_revision=1
+    )["item_id"]
+    retired_item = drafting.approve_draft(
+        service, path_id=PATH, draft_id=retire["draft_id"], expected_revision=1
+    )["item_id"]
+    authoring.retire_item(service, PATH, retired_item)
+    drafting.reject_draft(service, PATH, reject["draft_id"])
+    before = _state(service)
+    items_before = [i.model_dump() for i in service.store.load(PATH).practice_items]
+
+    _age(service, drafting.CLOSED_DRAFT_RETENTION_DAYS + 1)
+    drafting.set_generator_override(
+        Scripted({"questions": [_question(prompt="Where is NADH for the chain produced?")]})
+    )
+    _generate(service, request_id="after-retention")
+    progress = service.store.load(PATH)
+    remaining = {d.draft_id: d.status for d in progress.question_drafts}
+    assert remaining[keep["draft_id"]] == "approved"  # provenance of a published item
+    assert retire["draft_id"] not in remaining and reject["draft_id"] not in remaining
+    assert [i.model_dump() for i in progress.practice_items] == items_before
+    assert {i.item_id for i in progress.practice_items} == {kept_item, retired_item}
+    assert _state(service) == before
+    assert [b.batch_id for b in progress.question_draft_batches] == ["after-retention"]
+
+
+def test_closed_drafts_are_capped_newest_first(service):
+    from deeptutor.learning.models import QuestionDraft
+
+    progress = service.store.load(PATH)
+    now = 1_000_000_000.0
+    progress.question_drafts = [
+        QuestionDraft(
+            draft_id=f"d{i:04d}",
+            batch_id="b",
+            knowledge_point_id="kp1",
+            language="en",
+            prompt="p",
+            options=[],
+            explanation="e",
+            status="rejected",
+            created_at=now - i,
+            updated_at=now - i,
+        )
+        for i in range(drafting.MAX_CLOSED_DRAFTS_KEPT + 7)
+    ]
+    assert drafting.prune_drafts(progress, now) == 7
+    assert len(progress.question_drafts) == drafting.MAX_CLOSED_DRAFTS_KEPT
+    assert progress.question_drafts[0].draft_id == "d0000"
+
+
+def test_http_reports_the_budget_as_429(monkeypatch, client, service, pdf):
+    monkeypatch.setenv(drafting.HOURLY_LIMIT_ENV, "1")
+    drafting.set_generator_override(Scripted({"questions": [_question()]}))
+    first = client.post(f"{BASE}/drafts/generate", json=_generate_body(request_id="http-0001"))
+    assert first.status_code == 201
+    second = client.post(f"{BASE}/drafts/generate", json=_generate_body(request_id="http-0002"))
+    assert second.status_code == 429 and second.json()["detail"]["code"] == "rate_limited"
+    assert client.get(f"{BASE}/drafting/status").json()["limits"]["hourly_requests"] == 1
+
+
+def test_a_real_generator_writing_the_wrong_script_is_refused(service, pdf):
+    class Real(Scripted):
+        def __init__(self, payload):
+            super().__init__(payload)
+            self.info = drafting.GeneratorInfo("configured-llm", "m", ("fa-IR",), True, False)
+
+    drafting.set_generator_override(Real({"questions": [_question(language="fa-IR")]}))
+    result = _generate(service, language="fa-IR")
+    assert result["batch"]["error_code"] == "no_valid_drafts"
+    rejected = result["batch"]["generation"]["validation"]["rejected"]
+    assert rejected == [{"index": 0, "code": "script_mismatch"}]
