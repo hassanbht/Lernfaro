@@ -302,3 +302,12 @@ dmypy.json
 *.mp3
 *.wav
 *.ogg
+.claude-flow/*
+.freebuff/*
+web/.claude-flow/*
+web/scripts/_tmp*
+web/.swarm/*
+.serena/*
+.vscode/*
+.swarm/*
+tests/local_harness.py
