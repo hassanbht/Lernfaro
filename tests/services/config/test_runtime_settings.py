@@ -56,7 +56,7 @@ def test_runtime_settings_creates_defaults_without_reading_dotenv(tmp_path: Path
     service = RuntimeSettingsService(tmp_path / "settings")
 
     assert service.load_system(include_process_overrides=False)["backend_port"] == 8001
-    assert service.load_system(include_process_overrides=False)["version_check_enabled"] is True
+    assert service.load_system(include_process_overrides=False)["version_check_enabled"] is False
     assert service.load_auth(include_process_overrides=False)["enabled"] is False
     assert service.load_integrations(include_process_overrides=False)["pocketbase_url"] == ""
 
@@ -132,6 +132,7 @@ def test_render_environment_uses_json_backed_runtime_names(monkeypatch, tmp_path
     service = RuntimeSettingsService(tmp_path / "settings")
     service.save_system(
         {
+            "version_check_enabled": True,
             "backend_port": 8010,
             "frontend_port": 3790,
             "cors_origins": ["https://app.example"],
@@ -712,3 +713,26 @@ def test_compute_ws_max_size_floor_and_inflation() -> None:
     derived = compute_ws_max_size(total)
     assert derived > (total * 4) // 3
     assert derived == (total * 4) // 3 + 8 * 1024 * 1024
+
+
+def test_version_check_default_is_off_and_persisted_true_survives_a_default_change(
+    tmp_path: Path,
+) -> None:
+    """The default is off, but an older install's persisted ``true`` is NOT rewritten.
+
+    That is why the product gate lives in ``DEEPTUTOR_ALLOW_UPSTREAM_UPDATES``
+    (process env) rather than relying on this default alone.
+    """
+    settings_dir = tmp_path / "settings"
+    fresh = RuntimeSettingsService(settings_dir, process_env={})
+    assert fresh.load_system()["version_check_enabled"] is False
+
+    legacy = RuntimeSettingsService(tmp_path / "legacy", process_env={})
+    legacy.save_system({"version_check_enabled": True})
+    reloaded = RuntimeSettingsService(tmp_path / "legacy", process_env={})
+    assert reloaded.load_system()["version_check_enabled"] is True
+
+    unset = tmp_path / "unset"
+    unset.mkdir()
+    (unset / "system.json").write_text('{"version": 1, "backend_port": 8001}', encoding="utf-8")
+    assert RuntimeSettingsService(unset, process_env={}).load_system()["version_check_enabled"] is False

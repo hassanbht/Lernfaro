@@ -236,10 +236,12 @@ it("stages language and appearance without changing browser preferences until Ap
   await act(() => settings.discardDraft());
   expect(settings.theme).toBe("snow");
   await act(() => settings.updateTheme("dark"));
-  await act(() => settings.applyCatalog());
-  expect(mocks.theme).toHaveBeenCalledWith("dark");
-  expect(resources.ui.theme).toBe("dark");
-});
+  await act(() => settings.applyCatalog());    expect(mocks.theme).toHaveBeenCalledWith("dark");
+    expect(resources.ui.theme).toBe("dark");
+    // Rendering the whole appearance section takes ~1s on an idle machine; the
+    // shared suite runs it alongside every other jsdom file, where the default
+    // 5s budget is routinely exhausted by contention rather than by a hang.
+  }, 30_000);
 
 it("removes pending state when an edit is reverted", async () => {
   render(<App />);

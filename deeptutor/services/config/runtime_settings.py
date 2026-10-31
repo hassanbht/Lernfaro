@@ -15,11 +15,14 @@ from .origins import normalize_origins
 
 DEFAULT_SYSTEM_SETTINGS: dict[str, Any] = {
     "version": 1,
-    # About → Updates performs at most one release lookup per process/day.
-    # Operators may disable even that explicit network boundary for offline or
-    # audited deployments; DEEPTUTOR_VERSION_CHECK_ENABLED is the deployment
-    # override for read-only settings volumes.
-    "version_check_enabled": True,
+    # About → Updates performs at most one release lookup per process/day, and
+    # only when this is true AND the process opted in to upstream updates via
+    # DEEPTUTOR_ALLOW_UPSTREAM_UPDATES (see ``services.app_update``). Product
+    # default is off; a persisted ``true`` from an older install is therefore
+    # inert unless the operator also sets that environment variable.
+    # DEEPTUTOR_VERSION_CHECK_ENABLED is the deployment override for read-only
+    # settings volumes.
+    "version_check_enabled": False,
     "backend_port": 8001,
     "backend_workers": 1,
     "frontend_port": 3782,
@@ -749,6 +752,58 @@ class RuntimeSettingsService:
         _atomic_write_json(self.path_for("lightrag_server"), payload)
         return payload
 
+    def load_narration_routes(self) -> dict[str, Any]:
+        """Per-locale narration provider routing (``narration_routes.json``).
+
+        Deliberately a separate file from ``model_catalog.json``: the catalog
+        holds provider credentials and endpoints, while this holds the product
+        decision "which vendor speaks Persian". Keeping them apart means an
+        operator saving a route cannot disturb a credential, and there is no
+        field here that could ever hold a key — only a provider id, a model id, a
+        voice id and a style string.
+
+        There is no process-environment override for these fields. The old
+        ``DEEPTUTOR_AZURE_SPEECH_VOICE``-style variables still override a *voice*
+        for its own locale at resolution time (see
+        ``narration.routing.route_for_execution``), which is where that decision
+        already lived; adding a second override path for routing would recreate
+        the two-sources-of-truth problem this phase removes.
+        """
+
+        from deeptutor.services.narration import routing
+
+        payload = self._load_or_create(
+            routing.SETTINGS_NAME,
+            routing.routes_to_payload(routing.default_routes()),
+            self._normalize_narration_routes,
+        )
+        return payload
+
+    def save_narration_routes(self, routes: dict[str, Any]) -> dict[str, Any]:
+        """Persist validated routes and return what was stored."""
+
+        from deeptutor.services.narration import routing
+
+        payload = self._normalize_narration_routes(
+            {**routing.routes_to_payload(routing.default_routes()), **routes}
+        )
+        _atomic_write_json(self.path_for(routing.SETTINGS_NAME), payload)
+        return payload
+
+    def _normalize_narration_routes(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """Normalise a stored route table without ever discarding the file.
+
+        ``normalise_routes`` drops rows that do not validate, so a hand-edited
+        file with one bad row cannot stop the process from starting and the
+        surviving locales keep narrating. Dropped locales resolve as
+        unconfigured, which readiness reports.
+        """
+
+        from deeptutor.services.narration import routing
+
+        routes = routing.normalise_routes(settings)
+        return routing.routes_to_payload(routes)
+
     def ensure_defaults(self) -> None:
         self.load_system(include_process_overrides=False)
         self.load_auth(include_process_overrides=False)
@@ -761,6 +816,7 @@ class RuntimeSettingsService:
         self.load_graphrag()
         self.load_lightrag()
         self.load_lightrag_server()
+        self.load_narration_routes()
 
     def render_environment(self) -> dict[str, str]:
         """Render non-model settings into process env names for subprocesses."""
@@ -1369,7 +1425,7 @@ class RuntimeSettingsService:
         guard_defaults = DEFAULT_SYSTEM_SETTINGS["security_guard"]
         return {
             "version": 1,
-            "version_check_enabled": _coerce_bool(settings.get("version_check_enabled"), True),
+            "version_check_enabled": _coerce_bool(settings.get("version_check_enabled"), False),
             "backend_port": _coerce_port(settings.get("backend_port"), 8001),
             "backend_workers": _coerce_clamped_int(settings.get("backend_workers"), 1, 1, 64),
             "frontend_port": _coerce_port(settings.get("frontend_port"), 3782),
@@ -1504,9 +1560,14 @@ def ensure_runtime_settings_files() -> None:
     not persisted into the JSON files.
     """
     get_runtime_settings_service().ensure_defaults()
+    from deeptutor.multi_user.context import bootstrap_identity
+
     from .model_catalog import get_model_catalog_service
 
-    get_model_catalog_service().load()
+    # Process start-up precedes any account; run as the named bootstrap actor
+    # instead of relying on an implicit admin fallback.
+    with bootstrap_identity():
+        get_model_catalog_service().load()
 
 
 def load_system_settings() -> dict[str, Any]:

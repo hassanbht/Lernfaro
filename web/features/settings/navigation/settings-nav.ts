@@ -127,6 +127,18 @@ const MODEL_CHILDREN: SettingsLeaf[] = [
     tile: "bg-rose-500/10 text-rose-600",
   },
   {
+    key: "narration-providers",
+    href: "/settings/narration-providers",
+    label: { en: "Narration providers", zh: "朗读提供方" },
+    blurb: {
+      en: "Which speech provider narrates each language.",
+      zh: "为每种语言选择用于朗读的语音提供方。",
+    },
+    icon: AudioLines,
+    tile: "bg-teal-500/10 text-teal-600 dark:text-teal-400",
+    adminOnly: true,
+  },
+  {
     key: "multimodal",
     href: "/settings/multimodal",
     label: { en: "Multimodal generation", zh: "多模态生成" },
@@ -608,6 +620,7 @@ const STORAGE_PATHS: Record<string, string> = {
   network: "data/user/settings/system.json",
   workspace: "data/user/.runtime/workspaces.sqlite3",
   voice: "data/user/settings/model_catalog.json",
+  "narration-providers": "data/user/settings/narration_routes.json",
   multimodal: "data/user/settings/model_catalog.json",
   connections: "data/user/settings/model_catalog.json",
   "task-models": "data/user/settings/model_catalog.json",

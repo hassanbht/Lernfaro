@@ -644,6 +644,7 @@ from deeptutor.api.routers.guardian import router as guardian_router  # noqa: E4
 from deeptutor.api.routers.audience import router as audience_router  # noqa: E402
 from deeptutor.api.routers.audience import require_guardian_audience  # noqa: E402
 from deeptutor.api.routers.adaptive import router as adaptive_router  # noqa: E402
+from deeptutor.api.routers.learning_video import router as learning_video_router  # noqa: E402
 
 # Auth router is public — login/logout/register/status require no token
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
@@ -699,6 +700,17 @@ app.include_router(
     adaptive_router,
     prefix="/api/adaptive",
     tags=["adaptive"],
+    dependencies=[Depends(require_auth)],
+)
+
+# Lesson videos are account-level as well: the script is built from the learner's
+# own mastery topic, and the resulting video belongs to their account. Every
+# handler derives the learner from the session and enforces topic, job and
+# artifact authorization itself, so this mounts with plain authentication.
+app.include_router(
+    learning_video_router,
+    prefix="/api/learning-video",
+    tags=["learning-video"],
     dependencies=[Depends(require_auth)],
 )
 app.include_router(question.router, prefix="/api/question", tags=["question"], dependencies=_auth)

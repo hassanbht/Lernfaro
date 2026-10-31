@@ -33,13 +33,26 @@ from deeptutor.services.videogen.config import VideogenConfig
 
 logger = logging.getLogger(__name__)
 
-_SUBMIT_PATH = "contents/generations/tasks"
+SUBMIT_PATH = "contents/generations/tasks"
 _SUCCESS_STATES = {"succeeded", "success", "completed", "done"}
 _FAILURE_STATES = {"failed", "error", "cancelled", "canceled", "expired"}
 
 
 class AsyncTaskVideogenAdapter(BaseVideogenAdapter):
-    """Submit a generation task, poll to completion, download the video bytes."""
+    """Submit a generation task, poll to completion, download the video bytes.
+
+    Providers with a different path shape or result endpoint subclass this and
+    override ``SUBMIT_PATH`` / ``_build_submit_payload`` / ``_extract_status`` /
+    ``_fetch_bytes``; the polling, timeout and cancellation behaviour is shared
+    so a new provider cannot invent its own (unbounded) loop.
+    """
+
+    #: Relative path of the task collection under the configured API base.
+    SUBMIT_PATH = SUBMIT_PATH
+    #: Whether completion requires a download URL in the status document.
+    #: Providers that only expose an authenticated content endpoint set this to
+    #: ``False``; otherwise their finished tasks would poll until the timeout.
+    NEEDS_STATUS_URL = True
 
     @staticmethod
     def _headers(config: VideogenConfig) -> dict[str, str]:
@@ -52,7 +65,7 @@ class AsyncTaskVideogenAdapter(BaseVideogenAdapter):
     async def submit_task(self, prompt: str, config: VideogenConfig) -> str:
         if not config.base_url:
             raise GenerationProviderError("No endpoint URL configured for video generation.")
-        submit_url = join_api_path(config.base_url, _SUBMIT_PATH)
+        submit_url = join_api_path(config.base_url, self.SUBMIT_PATH)
         payload = self._build_submit_payload(prompt, config)
         logger.debug("videogen submit url=%s model=%s", submit_url, config.model)
         try:
@@ -77,10 +90,9 @@ class AsyncTaskVideogenAdapter(BaseVideogenAdapter):
             async with httpx.AsyncClient(timeout=config.request_timeout) as client:
                 video_url = await self._poll(client, config, headers, task_id, progress)
                 await self._notify(progress, "Downloading rendered video…")
-                video_resp = await client.get(video_url)
-                raise_for_provider(video_resp, "Video download")
-                content = video_resp.content
-                content_type = video_resp.headers.get("content-type") or "video/mp4"
+                content, content_type = await self._fetch_bytes(
+                    client, config, headers, task_id, video_url
+                )
         except httpx.HTTPError as exc:
             raise GenerationProviderError(f"Video generation request error: {exc}") from exc
         if not content:
@@ -88,6 +100,29 @@ class AsyncTaskVideogenAdapter(BaseVideogenAdapter):
         if not content_type.startswith("video/"):
             content_type = "video/mp4"
         return content, content_type
+
+    async def _fetch_bytes(
+        self,
+        client: httpx.AsyncClient,
+        config: VideogenConfig,
+        headers: dict[str, str],
+        task_id: str,
+        video_url: str,
+    ) -> tuple[bytes, str]:
+        """Download the finished video.
+
+        The default follows the URL the status payload provided (Volcengine and
+        most task-style providers). Providers that only expose an authenticated
+        content endpoint override this instead of inventing a second downloader.
+        """
+
+        if not video_url:
+            raise GenerationProviderError(
+                f"Video task {task_id} finished without a download URL."
+            )
+        video_resp = await client.get(video_url)
+        raise_for_provider(video_resp, "Video download")
+        return video_resp.content, video_resp.headers.get("content-type") or "video/mp4"
 
     async def _poll(
         self,
@@ -97,14 +132,14 @@ class AsyncTaskVideogenAdapter(BaseVideogenAdapter):
         task_id: str,
         progress: ProgressFn | None,
     ) -> str:
-        poll_url = join_api_path(config.base_url, f"{_SUBMIT_PATH}/{task_id}")
+        poll_url = join_api_path(config.base_url, f"{self.SUBMIT_PATH}/{task_id}")
         deadline = time.monotonic() + config.poll_timeout
         polls = 0
         while True:
             resp = await client.get(poll_url, headers=headers)
             raise_for_provider(resp, "Video task status")
             status, video_url, error = self._extract_status(resp)
-            if status in _SUCCESS_STATES and video_url:
+            if status in _SUCCESS_STATES and (video_url or not self.NEEDS_STATUS_URL):
                 return video_url
             if status in _FAILURE_STATES:
                 raise GenerationProviderError(

@@ -38,6 +38,10 @@ async def generate_video(
     if not prompt:
         raise GenerationProviderError("Cannot generate a video from an empty prompt.")
     config = resolve_videogen_runtime_config(catalog=catalog)
+    from deeptutor.services.security.egress import require_model_provider
+
+    # Production egress policy: no prompt leaves for an unapproved provider.
+    require_model_provider("videogen", config.provider_name, config.base_url)
     if aspect_ratio:
         config.aspect_ratio = aspect_ratio
     if duration:

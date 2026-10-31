@@ -484,6 +484,7 @@ def _caption_choice(rows: Any, language: str | Sequence[str]) -> dict[str, Any] 
 async def _youtube_resolution(
     request: YouTubeRequest, language: str | Sequence[str]
 ) -> ProviderResolution:
+    _require_video_provider("youtube", {})
     metadata = await _youtube_metadata(request)
     cues, transcript_language, transcript_source = await _youtube_transcript(
         request.video_id, language
@@ -548,6 +549,7 @@ async def _invidious_resolution(
     request: YouTubeRequest, language: str | Sequence[str]
 ) -> ProviderResolution:
     settings = load_video_learning_settings()
+    _require_video_provider("invidious", settings)
     base = settings["invidious"]["api_base_url"]
     if not base:
         raise TimedMediaError("Invidious is not configured.")
@@ -591,6 +593,20 @@ PROVIDER_RESOLVERS: dict[
 }
 
 
+def _require_video_provider(provider: str, settings: dict[str, Any]) -> None:
+    """Production egress policy for video metadata/transcript sources."""
+    from deeptutor.services.security.egress import require_provider
+
+    if provider == "invidious":
+        require_provider(
+            "media:invidious",
+            endpoint=settings["invidious"]["api_base_url"],
+            local_capable=True,
+        )
+    else:
+        require_provider("media:youtube")
+
+
 async def resolve_youtube_captions(
     url: str,
     language: str | Sequence[str] = ("zh-CN", "zh-Hans", "zh", "en"),
@@ -599,6 +615,7 @@ async def resolve_youtube_captions(
 
     request = parse_youtube_url(url)
     settings = load_video_learning_settings()
+    _require_video_provider(settings["default_provider"], settings)
     if settings["default_provider"] == "invidious":
         base = settings["invidious"]["api_base_url"]
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
@@ -620,6 +637,7 @@ async def resolve_material(
     store = get_timed_media_store()
     material_id = material_id_for(request.video_id)
     provider = provider_override or settings["default_provider"]
+    _require_video_provider(provider, settings)
     resolution = await PROVIDER_RESOLVERS[provider](request, language)
     metadata = resolution.metadata
     cues = resolution.cues
@@ -754,6 +772,7 @@ async def refresh_invidious_transcript(material_id: str) -> dict[str, Any]:
         raise TimedMediaError("Invidious playback is not available for this material.")
 
     settings = load_video_learning_settings()
+    _require_video_provider("invidious", settings)
     base = settings["invidious"]["api_base_url"]
     if not base:
         raise TimedMediaError("Invidious is not configured.")

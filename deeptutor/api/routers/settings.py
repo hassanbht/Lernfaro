@@ -16,13 +16,19 @@ import logging
 import time
 from typing import Any, List, Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
-from deeptutor.multi_user.context import get_current_user
+from deeptutor.api.routers.auth import optional_auth
+from deeptutor.multi_user.context import (
+    MissingIdentityError,
+    get_current_user,
+    identity_required,
+)
+from deeptutor.services.auth import TokenPayload
 from deeptutor.multi_user.model_access import allowed_llm_options
 from deeptutor.services.codebuddy_auth import get_codebuddy_auth_service
 from deeptutor.services.codex_auth import (
@@ -111,6 +117,8 @@ ResponseLanguage = Literal[
     "pl",
     "uk",
     "ms",
+    # Persian answers do not require a Persian interface (and vice versa).
+    "fa",
 ]
 
 
@@ -355,6 +363,27 @@ class ProviderProbePayload(BaseModel):
     )
     profile_id: str | None = None
     connection_id: str | None = None
+
+
+class NarrationRoutePayload(BaseModel):
+    """One locale's narration route, as the settings form submits it.
+
+    Every field is a *non-secret identifier*: a provider this code knows how to
+    build, a model from that provider's closed list, a voice from that provider's
+    closed list, and an optional style string. There is deliberately no field for a
+    key, an endpoint or a URL — routing never carries a credential or a target.
+    """
+
+    locale: str = Field(min_length=1, max_length=16)
+    provider: str = Field(min_length=1, max_length=64)
+    model: str = Field(default="", max_length=128)
+    voice: str = Field(default="", max_length=128)
+    style: str = Field(default="", max_length=600)
+    enabled: bool = True
+
+
+class NarrationRoutesUpdate(BaseModel):
+    routes: list[NarrationRoutePayload] = Field(default_factory=list)
 
 
 class NetworkSettingsUpdate(BaseModel):
@@ -1291,6 +1320,131 @@ async def get_document_parsing_settings():
     return _document_parsing_payload()
 
 
+def _narration_routes_payload(
+    table: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Routing state for the settings page: what is stored, and what it can do.
+
+    Readiness is computed per configured locale and without contacting anything:
+    ``route_readiness`` reads the environment for credential *presence*, consults
+    the egress policy, and asks each adapter's budget object. No synthesis and no
+    voice-catalogue request happens here, so opening the page — or refreshing it —
+    costs nothing and sends nothing.
+    """
+
+    from deeptutor.services.narration import routing
+    from deeptutor.services.narration.azure_speech import LESSON_LOCALE
+
+    routes = routing.load_routes() if table is None else dict(table)
+    states = [
+        routing.route_readiness(locale, routes=routes)
+        for locale in routing.SUPPORTED_ROUTE_LOCALES
+    ]
+    return {
+        "version": routing.ROUTE_VERSION,
+        "storage": f"data/user/settings/{routing.SETTINGS_NAME}.json",
+        "lesson_locale": LESSON_LOCALE,
+        # The closed lists the form must offer, derived from the adapters so the
+        # interface cannot present a value the adapter would then refuse.
+        "providers": [spec.as_dict() for spec in routing.provider_specs().values()],
+        "locales": sorted(routing.SUPPORTED_ROUTE_LOCALES),
+        "states": states,
+        "routes": [route.as_dict() for _locale, route in sorted(routes.items())],
+    }
+
+
+@router.get("/narration-routes")
+async def get_narration_routes():
+    """Per-locale narration provider, model and voice. Administrator only."""
+
+    _require_settings_admin()
+    return _narration_routes_payload()
+
+
+@router.post("/narration-routes/validate")
+async def validate_narration_routes(payload: NarrationRoutesUpdate):
+    """Check a draft route table without saving it and without any network call."""
+
+    _require_settings_admin()
+    from deeptutor.services.narration import routing
+
+    results: list[dict[str, Any]] = []
+    valid = True
+    seen: set[str] = set()
+    for row in payload.routes:
+        try:
+            route = routing.validate_route(
+                routing.LocaleRoute(
+                    locale=row.locale,
+                    provider=row.provider,
+                    model=row.model,
+                    voice=row.voice,
+                    style=row.style,
+                    enabled=row.enabled,
+                )
+            )
+        except routing.RouteError as exc:
+            valid = False
+            results.append(
+                {
+                    "locale": row.locale,
+                    "ok": False,
+                    "reason_key": exc.code,
+                    "detail": exc.detail,
+                }
+            )
+            continue
+        duplicate = route.locale in seen
+        seen.add(route.locale)
+        valid = valid and not duplicate
+        results.append(
+            {
+                "locale": route.locale,
+                "ok": not duplicate,
+                "reason_key": "duplicateLocale" if duplicate else "",
+                "detail": "" if not duplicate else f"{route.locale} appears twice.",
+                "provider": route.provider,
+                "model": route.model,
+                "voice": route.voice,
+            }
+        )
+    return {"valid": valid, "results": results}
+
+
+@router.put("/narration-routes")
+async def update_narration_routes(payload: NarrationRoutesUpdate):
+    """Persist a validated route table.
+
+    Nothing is written unless every submitted row validates, so a partially valid
+    form cannot half-apply and leave one locale narrating with a vendor the
+    operator did not intend. A supported locale omitted from the request keeps the
+    recorded default; the response returns the full stored table so the interface
+    never has to assume what that means.
+    """
+
+    _require_settings_admin()
+    from deeptutor.services.narration import routing
+
+    submitted: dict[str, Any] = {}
+    for row in payload.routes:
+        submitted[row.locale] = routing.LocaleRoute(
+            locale=row.locale,
+            provider=row.provider,
+            model=row.model,
+            voice=row.voice,
+            style=row.style,
+            enabled=row.enabled,
+        )
+    try:
+        stored = routing.save_routes(submitted)
+    except routing.RouteError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"reason_key": exc.code, "message": exc.detail},
+        ) from exc
+    return _narration_routes_payload(stored)
+
+
 @router.get("/readiness")
 async def get_settings_readiness():
     """Return the value-free cross-setting capability readiness matrix."""
@@ -2133,7 +2287,9 @@ PRESESSION_UI_FIELDS = ("theme", "language", "response_language")
 
 
 @public_router.get("/ui")
-async def get_ui_settings():
+async def get_ui_settings(
+    current: TokenPayload | None = Depends(optional_auth),
+) -> dict[str, Any]:
     """Return the pre-session UI preferences: theme and the two languages.
 
     Public by design, which is why it is a narrow projection rather than the
@@ -2142,11 +2298,30 @@ async def get_ui_settings():
     during bootstrap. Theme rides along so those pages can paint in the right
     one instead of flashing.
 
+    *Whose* preferences: the caller's. ``optional_auth`` installs the session's
+    identity when the request carries one, so a signed-in shell reads back the
+    account's own choices (which is what the post-apply refresh expects) and a
+    sign-in page — no cookie, nobody to ask — reads the documented defaults.
+    Neither is an error, which is the point: this route used to resolve per-user
+    storage unconditionally and answered **500** with no identity bound, so in an
+    authentication-enabled deployment every caller got an error from the one
+    endpoint whose job is to work before anyone signs in.
+
     Everything else under ``ui`` (sidebar_nav_order, enabled_optional_tools,
-    chat_response_timeout, …) describes what the deployment has turned on, so
-    it stays behind auth: read it from the ``ui`` key of GET /settings.
+    chat_response_timeout, …) describes what the deployment has turned on and
+    stays behind auth: read it from the ``ui`` key of GET /settings. Each such
+    field is also *per account*, so there is nothing truthful to project from a
+    request that has no account.
     """
-    settings = load_ui_settings()
+    if current is None and identity_required():
+        # No session in an authentication-enabled deployment: no interface.json
+        # can be addressed, and inventing one (or borrowing the install's) would
+        # answer with somebody else's preference.
+        return {field: DEFAULT_UI_SETTINGS.get(field) for field in PRESESSION_UI_FIELDS}
+    try:
+        settings = load_ui_settings()
+    except MissingIdentityError:  # pragma: no cover - the branch above covers it
+        settings = DEFAULT_UI_SETTINGS
     return {field: settings.get(field) for field in PRESESSION_UI_FIELDS}
 
 

@@ -19,7 +19,10 @@ import {
 export default function SettingsNav({ onNavigate }: { onNavigate?: () => void }) {
   const { t, i18n } = useTranslation()
   const zh = i18n.language?.toLowerCase().startsWith('zh')
-  const tr = (label: Lang) => (zh ? label.zh : label.en)
+  // Chinese has its own short copy in the data file; every other locale goes
+  // through the catalog, keyed by the English label, so a missing entry still
+  // falls back to exactly the English text this used to render.
+  const tr = (label: Lang) => (zh ? label.zh : t(label.en))
   const pathname = usePathname()
   const access = useSettingsAccess()
   const pages = visibleSettingsPages(access)

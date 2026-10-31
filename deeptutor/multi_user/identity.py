@@ -403,6 +403,14 @@ def delete_user(username: str) -> bool:
         delete_adaptive_for_user(user_id)
     except Exception:
         logger.exception("Could not clean up study recommendations after user deletion")
+    try:
+        from .video_store import delete_video_for_user
+
+        # Lesson-video jobs and their private media exist only for this account;
+        # the lesson material they were built from is untouched.
+        delete_video_for_user(user_id)
+    except Exception:
+        logger.exception("Could not clean up lesson videos after user deletion")
     return True
 
 
