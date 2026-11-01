@@ -419,7 +419,7 @@ deterministic generator proves the pipeline, not the pedagogy.
 |---|---|
 | Push | `origin` only; `main` = `origin/main` verified afterwards |
 | Upstream push sentinel | `https://invalid.invalid/DO-NOT-PUSH.git`, unchanged |
-| End commit | recorded by a follow-up documentation commit, because a commit cannot contain its own id |
+| End commit | `39efed31e999871dbdb801f743cae9aa76e6d67f` (recorded here by a follow-up documentation commit, because a commit cannot contain its own id) |
 
 Nothing under `develop/` was read, staged or modified; no force-push, reset,
 clean, stash or broad checkout was used; every staged path was named explicitly.
