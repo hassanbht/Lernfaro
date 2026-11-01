@@ -440,6 +440,8 @@ export const createCourse = (body: {
   title?: string
   language?: string
   level?: string
+  /** Further documents chosen at the same time; pinned before anything is written. */
+  sources?: { kb_ref: string; document_key: string }[]
 }) => request<Course>('/courses', json(body))
 
 export const generateOutline = (id: string, body: { request_id: string; language?: string; guidance?: string }) =>
@@ -508,6 +510,18 @@ export const persistSourceChunks = (id: string) =>
 /** Add one more authorized PDF; each document keeps its own page numbers. */
 export const addCourseSource = (id: string, body: { kb_ref: string; document_key: string }) =>
   request<Course>(`/courses/${encodeURIComponent(id)}/sources`, json(body))
+
+/**
+ * Detach a document from a draft course.
+ *
+ * The knowledge-base PDF is not touched: this says the course no longer teaches
+ * from it, not that the learner no longer owns it.
+ */
+export const removeCourseSource = (id: string, documentKey: string) =>
+  request<Course>(
+    `/courses/${encodeURIComponent(id)}/sources/${encodeURIComponent(documentKey)}`,
+    { method: 'DELETE' }
+  )
 
 /** Which document, page and chunk each citation of this lesson came from. */
 export const lessonEvidence = (id: string, lessonId: string) =>

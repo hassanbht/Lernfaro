@@ -5,13 +5,24 @@ silently dropped. Each entry says what is unverified or broken, what it costs,
 and whether a later phase depends on it. An entry is removed only when a phase
 closes it with evidence and says so here.
 
+## From Phase 4.17.4 (multi-source UX and retrieval hardening)
+
+| # | Finding | Impact | Notes |
+|---|---|---|---|
+| 32 | No frontend surface added in 4.17.4 has been rendered in a browser: the multi-select picker, the source panel, the add/remove flow and the document-labelled citations are verified by typecheck, ESLint and a production build only. | A layout or focus defect in the new panel would not be caught by any check that ran. | Playwright cannot run: no browser binary is installed and downloading one is forbidden. Drive the panel once in a browser before release. |
+| 33 | Removing a source detaches it from the course but leaves its stored chunks and page text in the database. | The store keeps text for a document the course no longer teaches from. | Deliberate: history and other courses may cite it, and deletion belongs to the knowledge base. `remove_source` never touches the PDF. |
+| 34 | Detaching a document from an approved or published revision is refused (`revision_locked`); there is no re-draft flow. | Changing the sources of an approved course means starting a new course. | Protects citations a learner may already be working through. A "detach and re-draft" flow is a product decision for a later phase. |
+| 35 | Retrieval quality is measured on a seven-query synthetic corpus in three scripts (English, German, Persian). | The metrics (Recall@5, Precision@5, MRR, nDCG@3 all 1.0) do not predict behaviour on a real 600-page textbook. | The corpus is built from facts that appear exactly once, so a hit is unambiguous. A real-book corpus needs documents this phase may not use. |
+| 36 | German compounding is a documented miss: `Datenbanknormalisierung` retrieves nothing. | A German learner searching a compound word gets no evidence. | Recorded as a passing test that asserts the miss, not as a fix. Decompounding or a semantic index is a separate decision. |
+| 37 | Coverage numbers can now read lower than before, because a section with no matching term is reported as empty instead of being padded with an unrelated chunk. | Existing UI copy that implies "complete" coverage may overstate what is shown. | This is the intended correction: the earlier number was inflated. Re-read any "complete" copy against the four coverage numbers. |
+
 ## From Phase 4.17.3 (persistent evidence retrieval)
 
 | # | Finding | Impact | Notes |
 |---|---|---|---|
 | 25 | Re-chunking is whole-document: a structure change re-reads and rebuilds that source version's chunk set once. | A large book pays one full read after a structural edit. | Idempotent, resumable and verified by count; incremental re-chunking is an optimisation, not a correctness gap. |
 | 26 | Retrieval is BM25 lexical matching, not semantic search. | A paraphrase, or a synonym the book never uses, will not retrieve the right passage. | Deliberate: no embedding provider is approved and no model may be downloaded. See the phase record §9. |
-| 27 | Multi-source works at the service and API boundary but has no UI: `SourcePanel` renders only the first document and there is no picker to add a second. | Combining two PDFs currently means calling the API directly. | `POST /courses/{id}/sources` is tested; the UI is the remaining half. |
+| 27 | Multi-source works at the service and API boundary but has no UI: `SourcePanel` renders only the first document and there is no picker to add a second. | Combining two PDFs currently means calling the API directly. | **Closed in 4.17.4.** `CourseFactoryPage` selects up to four documents at creation, and `SourcePanel` lists every source with its own page outcomes, adds one and removes one under an inline confirm. The surface itself has no browser evidence (finding 32). |
 | 28 | Chunk text is stored verbatim in SQLite, so the chunk store is as sensitive as the source PDF. | Anyone who can read the workspace file can read source text. | Inherits existing workspace file permissions; no additional encryption is claimed. |
 | 29 | Generation is deliberately allowed while the structure still needs review; only approval and publication are gated. | A user can generate an outline before confirming section boundaries. | Documented decision (phase record §19): the draft is what the reviewer judges. Gating generation too is a small change if wanted. |
 | 30 | Chunks of a section that is later excluded stay stored. | Storage grows with excluded material, and its text remains on disk. | Intentional: historical revisions may cite it. Retrieval and generation never use an excluded section. |

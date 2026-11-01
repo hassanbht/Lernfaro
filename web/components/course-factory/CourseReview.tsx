@@ -17,6 +17,7 @@ import { LearningErrorState, LearningShell } from '@/components/learning/Learnin
 import { BookStructurePanel } from '@/components/course-factory/BookStructurePanel'
 import { LessonEvidence } from '@/components/course-factory/LessonEvidence'
 import {
+  addCourseSource,
   approveLesson,
   approveOutline,
   discardSupersededLessons,
@@ -27,22 +28,28 @@ import {
   newRequestId,
   publishCourse,
   rejectLesson,
+  removeCourseSource,
   reviseCourse,
+  sourceOptions,
   updateLesson,
   updateOutline,
   type Course,
+  type Evidence,
   type LearnerModule,
   type Lesson,
   type OutlineModule,
   type Prerequisite,
+  type SourceOption,
 } from '@/lib/course-factory-api'
 import {
   courseStateLabel,
   courseTone,
-  evidenceById,
   lessonStateLabel,
   toneClass,
 } from '@/lib/course-factory-display'
+
+/** A citation plus the title of the document it was located in. */
+type EvidenceItem = Evidence & { label: string }
 
 /**
  * The review surface.
@@ -111,7 +118,17 @@ export function CourseReview({ courseId }: { courseId: string }) {
 
   const revision = course.revision
   const can = (action: string) => course.allowed_actions.includes(action)
-  const evidence = evidenceById(revision.evidence)
+  // A citation is shown with the document it came from, because two documents
+  // both have a page 7 and a bare page number identifies neither.
+  const sourceTitles = new Map(
+    course.sources.map(source => [source.document_key, source.title])
+  )
+  const evidence = new Map<string, EvidenceItem>(
+    revision.evidence.map(item => [
+      item.id,
+      { ...item, label: sourceTitles.get(item.document_key) ?? '' },
+    ])
+  )
 
   return (
     <LearningShell
@@ -151,7 +168,7 @@ export function CourseReview({ courseId }: { courseId: string }) {
         {busy ? t('Working…') : ''}
       </p>
 
-      <SourcePanel course={course} />
+      <SourcePanel course={course} busy={busy} run={run} can={can} />
 
       {/* The book comes before the course: what was read, where its chapters
           are, and how much of them the outline actually uses. */}
@@ -170,13 +187,17 @@ export function CourseReview({ courseId }: { courseId: string }) {
         >
           <AlertCircle size={16} className="mt-0.5 shrink-0" />
           <span>
-            {revision.state === 'stale'
+            {revision.status_reason === 'source_removed'
               ? t(
-                  'The source changed or is no longer available, so this revision cannot be approved or published. Its citations no longer match the stored document.'
+                  'A document was removed from this course, so its outline was cleared. Propose a new outline to continue.'
                 )
-              : t('The last generation attempt failed ({{code}}).', {
-                  code: revision.status_reason,
-                })}
+              : revision.state === 'stale'
+                ? t(
+                    'The source changed or is no longer available, so this revision cannot be approved or published. Its citations no longer match the stored document.'
+                  )
+                : t('The last generation attempt failed ({{code}}).', {
+                    code: revision.status_reason,
+                  })}
           </span>
         </p>
       )}
@@ -214,27 +235,215 @@ export function CourseReview({ courseId }: { courseId: string }) {
   )
 }
 
-function SourcePanel({ course }: { course: Course }) {
+/** How many documents a course may combine. The server enforces this too. */
+const MAX_SOURCES = 4
+
+function documentId(source: { kb_ref: string; document_key: string }): string {
+  return `${source.kb_ref}\u0000${source.document_key}`
+}
+
+function SourcePanel({
+  course,
+  busy,
+  run,
+  can,
+}: {
+  course: Course
+  busy: string
+  run: (label: string, action: () => Promise<unknown>) => Promise<void>
+  can: (action: string) => boolean
+}) {
   const { t } = useTranslation()
-  const source = course.sources[0]
-  if (!source) return null
+  const [asking, setAsking] = useState('')
+  const [picking, setPicking] = useState(false)
+  const [candidates, setCandidates] = useState<SourceOption[] | null>(null)
+  const [chosen, setChosen] = useState('')
+
+  // Loaded on the owner's click rather than on mount: the review page should not
+  // read the whole knowledge-base inventory to render a course that may not be
+  // editable at all.
+  const openPicker = async () => {
+    setPicking(value => !value)
+    if (candidates !== null) return
+    try {
+      const options = await sourceOptions()
+      const taken = new Set(course.sources.map(documentId))
+      setCandidates(
+        options.sources.filter(
+          source => source.status === 'ready' && !taken.has(documentId(source))
+        )
+      )
+    } catch {
+      setCandidates([])
+    }
+  }
+
+  if (!course.sources.length) return null
+
   return (
-    <section className="rounded-xl border border-[var(--border)] p-3 text-sm">
-      <p className="flex flex-wrap items-center gap-2">
-        <FileText size={15} className="text-[var(--muted-foreground)]" />
-        <span className="font-medium">{source.title}</span>
+    <section aria-labelledby="course-sources" className="rounded-xl border border-[var(--border)] p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id="course-sources" className="flex items-center gap-1.5 text-[13px] font-semibold">
+          <FileText size={15} className="text-[var(--muted-foreground)]" />
+          {t('Source documents')}
+        </h2>
         <span className="text-xs text-[var(--muted-foreground)]">
-          {t('{{count}} pages · pinned to SHA-256 {{digest}}…', {
-            count: source.page_count,
-            digest: source.source_digest.slice(0, 12),
-          })}
+          {t('{{count}} of {{max}}', { count: course.sources.length, max: MAX_SOURCES })}
         </span>
-      </p>
-      <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+      </div>
+
+      <ul className="mt-2 grid gap-2">
+        {course.sources.map(source => {
+          const id = documentId(source)
+          const manifest = course.documents.find(
+            item => item.kb_ref === source.kb_ref && item.document_key === source.document_key
+          )
+          return (
+            <li key={id} className="rounded-lg border border-[var(--border)] p-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* The title is a label, not an identity: two uploads can share a
+                    filename, so the version below is what a citation is checked
+                    against. */}
+                <span className="min-w-0 flex-1 break-words font-medium">{source.title}</span>
+                <span className="text-xs text-[var(--muted-foreground)]">
+                  {t('{{count}} pages', { count: source.page_count })} ·{' '}
+                  {t('pinned to SHA-256 {{digest}}…', {
+                    digest: source.source_digest.slice(0, 12),
+                  })}
+                </span>
+                {can('remove_source') && course.sources.length > 1 && (
+                  asking === id ? (
+                    <span
+                      role="group"
+                      aria-label={t('Remove document')}
+                      className="flex flex-wrap items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1"
+                    >
+                      <span className="text-[11px]">
+                        {t(
+                          'Removing it keeps the PDF in your knowledge base and clears any outline built from it.'
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={Boolean(busy)}
+                        onClick={() => {
+                          setAsking('')
+                          void run('remove-source', () =>
+                            removeCourseSource(course.id, source.document_key)
+                          )
+                        }}
+                        className="rounded bg-[var(--foreground)] px-2 py-0.5 text-[11px] font-medium text-[var(--background)] disabled:opacity-40"
+                      >
+                        {t('Remove document')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busy)}
+                        onClick={() => setAsking('')}
+                        className="rounded border border-[var(--border)] px-2 py-0.5 text-[11px] disabled:opacity-40"
+                      >
+                        {t('Cancel')}
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={() => setAsking(id)}
+                      className="rounded-md border border-[var(--border)] px-2 py-0.5 text-[11px] disabled:opacity-40"
+                    >
+                      {t('Remove')}
+                    </button>
+                  )
+                )}
+              </div>
+              <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+                {manifest
+                  ? t('{{readable}} of {{pages}} pages readable', {
+                      readable: manifest.readable_pages,
+                      pages: manifest.page_count,
+                    })
+                  : t('Pages have not been read yet.')}
+                {manifest && manifest.unreadable_count > 0
+                  ? ` · ${t('{{count}} pages have no text layer', { count: manifest.unreadable_count })}`
+                  : ''}
+              </p>
+            </li>
+          )
+        })}
+      </ul>
+
+      <p className="mt-2 text-xs text-[var(--muted-foreground)]">
         {t(
-          'Every citation is checked against this exact version. If the document changes, approval stops working until you rebuild the course.'
+          'Every citation names one of these documents and the exact version it was checked against. If a document changes, approval stops working until you rebuild the course.'
         )}
       </p>
+
+      {can('add_source') && (
+        <div className="mt-2">
+          <button
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => void openPicker()}
+            className="rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs disabled:opacity-40"
+          >
+            {picking ? t('Close the document list') : t('Add a source document')}
+          </button>
+          {picking && (
+            <div className="mt-2 grid gap-2">
+              {candidates === null ? (
+                <p role="status" className="text-xs text-[var(--muted-foreground)]">
+                  {t('Loading…')}
+                </p>
+              ) : candidates.length === 0 ? (
+                <p className="text-xs text-[var(--muted-foreground)]">
+                  {t('No other readable PDF is available to add.')}
+                </p>
+              ) : (
+                <>
+                  <label className="text-xs">
+                    <span className="mb-1 block text-[var(--muted-foreground)]">
+                      {t('Document to add')}
+                    </span>
+                    <select
+                      className="dt-select h-8 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm"
+                      value={chosen}
+                      onChange={event => setChosen(event.target.value)}
+                    >
+                      <option value="">{t('Choose a PDF')}</option>
+                      {candidates.map(source => (
+                        <option key={documentId(source)} value={documentId(source)}>
+                          {source.title} · {t('{{count}} pages', { count: source.page_count })}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!chosen || Boolean(busy)}
+                    onClick={() => {
+                      const [kbRef, documentKey] = chosen.split('\u0000')
+                      if (!kbRef || !documentKey) return
+                      void run('add-source', async () => {
+                        await addCourseSource(course.id, {
+                          kb_ref: kbRef,
+                          document_key: documentKey,
+                        })
+                        setCandidates(null)
+                        setChosen('')
+                        setPicking(false)
+                      })
+                    }}
+                    className="w-fit rounded-lg bg-[var(--foreground)] px-2.5 py-1 text-xs font-medium text-[var(--background)] disabled:opacity-40"
+                  >
+                    {t('Add document')}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   )
 }
@@ -379,7 +588,7 @@ function OutlineEditor({
   busy: string
   can: (action: string) => boolean
   run: (label: string, action: () => Promise<unknown>) => Promise<void>
-  evidence: Map<string, { id: string; page: number; quote: string; verified: boolean; problem: string }>
+  evidence: Map<string, EvidenceItem>
 }) {
   const { t } = useTranslation()
   const revision = course.revision
@@ -616,7 +825,7 @@ function CitationChips({
   evidence,
 }: {
   ids: string[]
-  evidence: Map<string, { id: string; page: number; quote: string; verified: boolean; problem: string }>
+  evidence: Map<string, EvidenceItem>
 }) {
   const { t } = useTranslation()
   if (!ids.length) {
@@ -641,6 +850,7 @@ function CitationChips({
                 : 'rounded-full border border-[var(--destructive)]/30 bg-[var(--destructive)]/10 px-1.5 py-0.5 text-[10px]'
             }
           >
+            {item.label ? `${item.label} · ` : ''}
             {t('page {{page}}', { page: item.page })}
             {item.verified ? '' : ` · ${item.problem}`}
           </span>
@@ -650,7 +860,7 @@ function CitationChips({
   )
 }
 
-function EvidencePanel({ evidence }: { evidence: { id: string; page: number; quote: string; verified: boolean; problem: string }[] }) {
+function EvidencePanel({ evidence }: { evidence: EvidenceItem[] }) {
   const { t } = useTranslation()
   if (!evidence.length) return null
   return (
@@ -671,6 +881,11 @@ function EvidencePanel({ evidence }: { evidence: { id: string; page: number; quo
               {t('page {{page}}', { page: item.page })}
             </span>
             <span className="min-w-0">
+              {item.label && (
+                <span className="block text-[10px] text-[var(--muted-foreground)]">
+                  {item.label}
+                </span>
+              )}
               <q className="block">{item.quote}</q>
               {!item.verified && (
                 <span className="text-[var(--destructive)]">{item.problem}</span>
@@ -694,7 +909,7 @@ function LessonsPanel({
   busy: string
   can: (action: string) => boolean
   run: (label: string, action: () => Promise<unknown>) => Promise<void>
-  evidence: Map<string, { id: string; page: number; quote: string; verified: boolean; problem: string }>
+  evidence: Map<string, EvidenceItem>
 }) {
   const { t } = useTranslation()
   const lessons = course.revision.lessons
@@ -881,7 +1096,7 @@ function LessonCard({
   busy: string
   can: (action: string) => boolean
   run: (label: string, action: () => Promise<unknown>) => Promise<void>
-  evidence: Map<string, { id: string; page: number; quote: string; verified: boolean; problem: string }>
+  evidence: Map<string, EvidenceItem>
 }) {
   const { t } = useTranslation()
   const [editing, setEditing] = useState(false)

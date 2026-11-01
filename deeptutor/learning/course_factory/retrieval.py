@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import re
+import unicodedata
 
 from deeptutor.learning.course_factory.chunks import CHUNKER_VERSION
 from deeptutor.learning.course_factory.models import (
@@ -46,6 +47,14 @@ MAX_PACK_CHARS = 60_000
 #: for course relevance, and pretending otherwise would be a false claim.
 BM25_K1 = 1.2
 BM25_B = 0.75
+#: A hit must match at least one query term. Round-robin fairness is about which
+#: *matching* chunks are chosen, not about guaranteeing a section an entry: a
+#: section that shares no term with the request has no evidence for it, and
+#: padding the pack to reach it would present an arbitrary passage as support.
+MIN_HIT_SCORE = 0.0
+#: Weight of a query term that appears in the section's own heading. Small on
+#: purpose - a heading is context, not a claim - and lexical, not semantic.
+TITLE_BOOST = 0.35
 
 _TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 
@@ -67,12 +76,38 @@ _STOPWORDS = frozenset(
 )
 
 
+#: Orthographic folding for *retrieval representation only*. Arabic yeh and kaf
+#: are written as their Persian counterparts, the zero-width non-joiner becomes a
+#: space so "پرس‌وجو" and "پرس وجو" tokenize alike, tatweel disappears and the
+#: Arabic vowel marks are dropped. None of this changes a meaning, a quotation or
+#: stored text - it makes two spellings of the same word compare equal, which is
+#: orthography, not semantics.
+_FOLD = str.maketrans(
+    {
+        "\u064a": "\u06cc",  # ARABIC YEH -> FARSI YEH
+        "\u0649": "\u06cc",  # ALEF MAKSURA -> FARSI YEH
+        "\u0643": "\u06a9",  # ARABIC KAF -> KEHEH
+        "\u0640": "",  # TATWEEL
+        "\u200c": " ",  # ZERO WIDTH NON-JOINER
+        "\u200d": " ",  # ZERO WIDTH JOINER
+        "\u00ad": "",  # SOFT HYPHEN
+    }
+)
+_DIACRITICS = re.compile(r"[\u064b-\u0652\u0670]")
+
+
+def fold(text: str) -> str:
+    """Orthographic normalisation applied before tokenising, never before storing."""
+
+    return _DIACRITICS.sub("", unicodedata.normalize("NFKC", str(text or "")).translate(_FOLD))
+
+
 def tokenize(text: str, *, limit: int = 4_000) -> list[str]:
     """Lowercased word tokens without punctuation, digits kept, stopwords removed."""
 
     tokens = [
         token
-        for token in (match.group(0).casefold() for match in _TOKEN.finditer(str(text or "")))
+        for token in (match.group(0).casefold() for match in _TOKEN.finditer(fold(text)))
         if len(token) >= 2 and token not in _STOPWORDS
     ]
     return tokens[:limit]
@@ -297,10 +332,20 @@ def retrieve(
     for section_id, items in by_section.items():
         section = section_of[section_id]
         pin = pins_by_key[(section.kb_ref, section.document_key, section.source_digest)]
+        title_tokens = set(tokenize(section.title))
         scored: list[tuple[float, int, SourceChunk]] = [
-            (_bm25(tokens, tokenize(chunk.text), idf, average), chunk.ordinal, chunk)
+            (
+                _bm25(tokens, tokenize(chunk.text), idf, average)
+                + TITLE_BOOST * len(title_tokens.intersection(tokens)),
+                chunk.ordinal,
+                chunk,
+            )
             for chunk in items
         ]
+        if tokens:
+            # Only chunks that actually share a term with the request. The
+            # heading boost above can only lift a chunk that already matched.
+            scored = [row for row in scored if row[0] > MIN_HIT_SCORE]
         # Deterministic order: relevance, then document order. A tie never
         # depends on database row order.
         scored.sort(key=lambda row: (-row[0], row[1]))
@@ -415,11 +460,14 @@ def resolve_chunk(store, *, pins: list[SourcePin], chunk_id: str) -> EvidenceHit
 __all__ = [
     "BM25_B",
     "BM25_K1",
+    "MIN_HIT_SCORE",
+    "TITLE_BOOST",
     "MAX_PACK_CHARS",
     "MAX_PACK_CHUNKS",
     "PER_SECTION_CHUNKS",
     "EvidenceHit",
     "EvidencePack",
+    "fold",
     "resolve_chunk",
     "retrieve",
     "tokenize",

@@ -120,9 +120,12 @@ existing educational loop rather than new media:
    outcome, structure is detected and reviewable, and modules map to sections.
    4.17.3 then made that evidence durable and retrievable: chunks are stored per
    source version, generation is retrieval-driven, and several PDFs can combine
-   without colliding page numbers. Still open on this item: a UI for adding a
-   second document, semantic retrieval, and browser evidence for the review
-   surfaces.
+   without colliding page numbers. 4.17.4 made that usable and measurable: a
+   course can be built from up to four PDFs in the UI, sources can be listed and
+   detached from a draft, citations name their document, and retrieval no longer
+   invents evidence to fill a section. Still open on this item: semantic
+   retrieval (with German compounding as the recorded case), and browser evidence
+   for the review surfaces.
 3. **Adaptive Learning depth** (4.20) — flashcards/FSRS on top of the existing
    scheduler authority; low new surface, high daily value.
 4. **Interactive classroom** (4.17) — high visibility, but depends on a media provider

@@ -6773,5 +6773,22 @@
   "Section {{section}} · {{count}} stored chunks": "章节 {{section}} · {{count}} 个已存储文本块",
   "No stored chunk supports this citation.": "没有已存储的文本块支持此引用。",
   "Citation verified against the stored document": "引用已对照存储文档验证",
-  "This citation does not match the stored document": "此引用与存储文档不匹配"
+  "This citation does not match the stored document": "此引用与存储文档不匹配",
+  "Source documents": "源文档",
+  "{{count}} of {{max}} selected": "已选择 {{count}} / {{max}}",
+  "A course can combine at most {{max}} documents.": "一个课程最多可合并 {{max}} 个文档。",
+  "A document whose search index is not ready is still read page by page here.": "搜索索引尚未就绪的文档在这里仍会逐页读取。",
+  "{{count}} of {{max}}": "{{count}} / {{max}}",
+  "pinned to SHA-256 {{digest}}…": "固定于 SHA-256 {{digest}}…",
+  "{{readable}} of {{pages}} pages readable": "{{pages}} 页中有 {{readable}} 页可读",
+  "{{count}} pages have no text layer": "{{count}} 页没有文本层",
+  "Every citation names one of these documents and the exact version it was checked against. If a document changes, approval stops working until you rebuild the course.": "每条引文都标明这些文档之一以及核对时所用的确切版本。若文档发生变化，在你重建课程之前无法批准。",
+  "Add a source document": "添加源文档",
+  "Close the document list": "关闭文档列表",
+  "No other readable PDF is available to add.": "没有其他可读的 PDF 可供添加。",
+  "Document to add": "要添加的文档",
+  "Add document": "添加文档",
+  "Remove document": "移除文档",
+  "Removing it keeps the PDF in your knowledge base and clears any outline built from it.": "移除后 PDF 仍保留在你的知识库中，由它生成的提纲会被清空。",
+  "A document was removed from this course, so its outline was cleared. Propose a new outline to continue.": "有文档已从本课程中移除，因此提纲已清空。请重新生成提纲以继续。"
 }

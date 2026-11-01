@@ -165,6 +165,22 @@ support it. Coverage reports processing, stored chunks, retrievability and
 representation as four separate numbers. Still open: a UI for adding a second
 document, semantic (not just lexical) retrieval, and browser/vitest evidence.
 
+**Implemented so far (Phase 4.17.4, 2026-11-01).** Multi-source courses and
+measured retrieval. A course is now built from up to four PDFs in the UI, every
+source is listed with its own readable/unreadable page counts, and a document can
+be detached from a draft while the PDF and its stored chunks stay in the library.
+Creation is atomic, so a rejected second document leaves no half-built course,
+and an approved or published revision cannot lose a source. Every citation names
+its document as well as its page, because two books both have a page 7. Retrieval
+no longer pads a section with an unrelated passage to make coverage look
+complete: a section that shares no term with the request is reported as having no
+evidence. Quality is measured rather than asserted - Recall@5, Precision@5, MRR
+and nDCG@3 are 1.0 over a seven-query corpus in English, German and Persian,
+Persian and Arabic spellings fold together for matching without altering stored
+text, and one documented miss (German compounds) is recorded as a passing test
+instead of being papered over. Still open: browser evidence for the new surfaces,
+semantic retrieval, and decompounding.
+
 **AI Question Drafting is not a Course Factory.** It drafts individual questions from 1–3
 selected pages, one batch at a time, with a human approving each question. It has no
 curriculum, no lesson structure, no concept graph and no course approval.

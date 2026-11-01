@@ -723,24 +723,50 @@ def create_course(
     title: str = "",
     language: str = "en",
     level: str = "",
+    sources: list[dict[str, str]] | None = None,
 ) -> Course:
-    """Pin one authorized PDF and open an empty draft. Nothing is generated."""
+    """Pin one or more authorized PDFs and open an empty draft. Nothing generated.
+
+    Several documents can be chosen up front. Doing it in one request is not a
+    convenience: if the UI created a course and then added the second book, a
+    rejection on the second pin would leave a course behind that looks like the
+    learner's choice but is not what they selected. Every source is pinned
+    before the aggregate is written, so a rejected document leaves nothing to
+    clean up.
+    """
 
     store = _base_store(store)
-    if not kb_ref.strip() or not document_key.strip():
+    chosen: list[tuple[str, str]] = []
+    for item in [{"kb_ref": kb_ref, "document_key": document_key}, *(sources or [])]:
+        ref = str(item.get("kb_ref") or "").strip()
+        key = str(item.get("document_key") or "").strip()
+        if not ref or not key:
+            raise CourseFactoryError("source_required", "Choose a document to build from.", "source")
+        if (ref, key) not in chosen:
+            chosen.append((ref, key))
+    if not chosen:
         raise CourseFactoryError("source_required", "Choose a document to build from.", "source")
+    if len(chosen) > MAX_SOURCES:
+        raise CourseFactoryError(
+            "too_many_sources",
+            f"A course can combine at most {MAX_SOURCES} documents.",
+            "sources",
+        )
     if language not in gen.OUTLINE_LANGUAGES:
         raise CourseFactoryError("language_unsupported", "That language is not available.")
-    try:
-        pin = src.pin_source(kb_ref.strip(), document_key.strip())
-    except src.SourceError as exc:
-        raise CourseFactoryNotFound(exc.code, str(exc)) from exc
+    pins: list[SourcePin] = []
+    for ref, key in chosen:
+        try:
+            pins.append(src.pin_source(ref, key))
+        except src.SourceError as exc:
+            raise CourseFactoryNotFound(exc.code, str(exc)) from exc
+    pin = pins[0]
     now = time.time()
     course = Course(
         id=f"course_{uuid.uuid4().hex[:16]}",
         title=_clean(title, MAX_TITLE) or _clean(pin.title, MAX_TITLE),
         state="created",
-        sources=[pin],
+        sources=pins,
         current_revision=1,
         revisions=[
             CourseRevision(
@@ -2152,6 +2178,8 @@ def allowed_actions(course: Course) -> list[str]:
         actions.append("review_structure")
     if revision.state in ("draft", "outline_needs_review") and len(course.sources) < MAX_SOURCES:
         actions.append("add_source")
+    if revision.state in ("draft", "outline_needs_review") and len(course.sources) > 1:
+        actions.append("remove_source")
     if revision.state in ("draft",) and course.sources:
         actions.append("generate_outline")
     if revision.state in ("draft", "outline_needs_review", "outline_approved"):
@@ -2291,6 +2319,115 @@ def add_source(
 
     def apply(current: Course) -> tuple[Course, None]:
         return current.model_copy(update={"sources": [*current.sources, pin]}), None
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+def remove_source(
+    store: CourseStore | None = None,
+    course_id: str = "",
+    *,
+    document_key: str,
+) -> Course:
+    """Detach one document from a *draft* course. The PDF is never deleted.
+
+    Removing a source is a course-level act, not a library act: the knowledge
+    base document, its page text and its stored chunks stay exactly where they
+    are, because another course may be reading the same file and because the
+    learner authorised that document, not this course.
+
+    What cannot be kept is content generated from a document the course no
+    longer holds. An outline whose objectives cite a removed book cannot be
+    approved - its citations would resolve to nothing - so the draft's outline
+    is cleared and its lesson drafts are preserved as superseded. Nothing is
+    deleted: the revision keeps its evidence, its evidence packs and every
+    lesson body, and the published revision is untouched.
+    """
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    revision = course.current()
+    pin = next(
+        (item for item in course.sources if item.document_key == document_key),
+        None,
+    )
+    if pin is None:
+        raise CourseFactoryNotFound(
+            "source_not_found", "That document is not part of this course."
+        )
+    if revision.state in ("approved", "published") or (
+        course.published_revision and revision.number == course.published_revision
+    ):
+        raise CourseFactoryConflict(
+            "revision_locked",
+            "An approved or published revision keeps every source it was built from.",
+        )
+    if len(course.sources) <= 1:
+        raise CourseFactoryError(
+            "last_source", "A course needs at least one source document."
+        )
+
+    def apply(current: Course) -> tuple[Course, None]:
+        draft = current.current()
+        remaining = [
+            item
+            for item in current.sources
+            if not (item.kb_ref == pin.kb_ref and item.document_key == pin.document_key)
+        ]
+        sections = [
+            section
+            for section in current.sections
+            if not (
+                section.kb_ref == pin.kb_ref and section.document_key == pin.document_key
+            )
+        ]
+        documents = [
+            manifest
+            for manifest in current.documents
+            if not (
+                manifest.kb_ref == pin.kb_ref
+                and manifest.document_key == pin.document_key
+            )
+        ]
+        now = time.time()
+        cleared = not draft.outline.modules
+        next_draft = draft.model_copy(
+            update={
+                "state": "draft" if cleared else draft.state,
+                "outline": (
+                    draft.outline
+                    if cleared
+                    else draft.outline.model_copy(update={"modules": [], "prerequisites": []})
+                ),
+                "lessons": [
+                    lesson
+                    if lesson.state == "superseded"
+                    else lesson.model_copy(
+                        update={
+                            "state": "superseded",
+                            "superseded_at": now,
+                            "superseded_reason": "source_removed",
+                        }
+                    )
+                    for lesson in draft.lessons
+                ],
+                "status_reason": "source_removed",
+                "structure_revision": 0,
+            }
+        )
+        return (
+            current.model_copy(
+                update={
+                    "sources": remaining,
+                    "sections": sections,
+                    "documents": documents,
+                    "structure_revision": current.structure_revision + 1,
+                    "revisions": _replace_revision(current, next_draft),
+                }
+            ),
+            None,
+        )
 
     course, _ = store.mutate(course.id, apply)
     return course

@@ -6773,5 +6773,22 @@
   "Section {{section}} · {{count}} stored chunks": "Section {{section}} · {{count}} stored chunks",
   "No stored chunk supports this citation.": "No stored chunk supports this citation.",
   "Citation verified against the stored document": "Citation verified against the stored document",
-  "This citation does not match the stored document": "This citation does not match the stored document"
+  "This citation does not match the stored document": "This citation does not match the stored document",
+  "Source documents": "Source documents",
+  "{{count}} of {{max}} selected": "{{count}} of {{max}} selected",
+  "A course can combine at most {{max}} documents.": "A course can combine at most {{max}} documents.",
+  "A document whose search index is not ready is still read page by page here.": "A document whose search index is not ready is still read page by page here.",
+  "{{count}} of {{max}}": "{{count}} of {{max}}",
+  "pinned to SHA-256 {{digest}}…": "pinned to SHA-256 {{digest}}…",
+  "{{readable}} of {{pages}} pages readable": "{{readable}} of {{pages}} pages readable",
+  "{{count}} pages have no text layer": "{{count}} pages have no text layer",
+  "Every citation names one of these documents and the exact version it was checked against. If a document changes, approval stops working until you rebuild the course.": "Every citation names one of these documents and the exact version it was checked against. If a document changes, approval stops working until you rebuild the course.",
+  "Add a source document": "Add a source document",
+  "Close the document list": "Close the document list",
+  "No other readable PDF is available to add.": "No other readable PDF is available to add.",
+  "Document to add": "Document to add",
+  "Add document": "Add document",
+  "Remove document": "Remove document",
+  "Removing it keeps the PDF in your knowledge base and clears any outline built from it.": "Removing it keeps the PDF in your knowledge base and clears any outline built from it.",
+  "A document was removed from this course, so its outline was cleared. Propose a new outline to continue.": "A document was removed from this course, so its outline was cleared. Propose a new outline to continue."
 }

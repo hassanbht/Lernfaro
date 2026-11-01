@@ -35,12 +35,20 @@ class _Strict(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class AddSourceRequest(_Strict):
+    kb_ref: str = Field(min_length=1, max_length=200)
+    document_key: str = Field(min_length=1, max_length=500)
+
+
 class CreateCourseRequest(_Strict):
     kb_ref: str = Field(min_length=1, max_length=200)
     document_key: str = Field(min_length=1, max_length=500)
     title: str = Field(default="", max_length=200)
     language: str = Field(default="en", max_length=16)
     level: str = Field(default="", max_length=80)
+    #: Additional documents chosen at creation time. The first source stays the
+    #: top-level fields so an older client keeps working unchanged.
+    sources: list[AddSourceRequest] = Field(default_factory=list, max_length=3)
 
 
 class OutlineGenerateRequest(_Strict):
@@ -75,11 +83,6 @@ class PageExtractRequest(_Strict):
 
 class StructureUpdateRequest(_Strict):
     sections: list[dict[str, Any]] = Field(default_factory=list, max_length=400)
-
-
-class AddSourceRequest(_Strict):
-    kb_ref: str = Field(min_length=1, max_length=200)
-    document_key: str = Field(min_length=1, max_length=500)
 
 
 class LessonUpdateRequest(_Strict):
@@ -269,6 +272,7 @@ async def create_course(body: CreateCourseRequest) -> dict[str, Any]:
         title=body.title,
         language=body.language,
         level=body.level,
+        sources=[item.model_dump(mode="json") for item in body.sources],
     )
     return await _run(service.get_course, _store(), course.id)
 
@@ -424,6 +428,16 @@ async def add_source(course_id: str, body: AddSourceRequest) -> dict[str, Any]:
         _check(course_id),
         kb_ref=body.kb_ref,
         document_key=body.document_key,
+    )
+    return await _run(service.get_course, _store(), course.id)
+
+
+@router.delete("/courses/{course_id}/sources/{document_key}")
+async def remove_source(course_id: str, document_key: str) -> dict[str, Any]:
+    """Detach a document from a draft course. The knowledge-base PDF is untouched."""
+
+    course = await _run(
+        service.remove_source, _store(), _check(course_id), document_key=document_key
     )
     return await _run(service.get_course, _store(), course.id)
 

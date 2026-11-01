@@ -40,6 +40,14 @@ const LANGUAGES = ['en', 'de', 'de-AT', 'fr', 'fa-IR', 'pl', 'uk', 'zh']
 const MAX_POLLS = 8
 const POLL_INTERVAL_MS = 1200
 
+/** Mirrors MAX_SOURCES on the server; the server is the authority, this is copy. */
+const MAX_SOURCES = 4
+
+/** A document is identified by its knowledge base and its key, never by title. */
+function sourceKey(source: Pick<SourceOption, 'kb_ref' | 'document_key'>): string {
+  return `${source.kb_ref}\u0000${source.document_key}`
+}
+
 /** Course Factory home: what you have, and one way to start something new. */
 export function CourseFactoryPage() {
   const { t } = useTranslation()
@@ -346,44 +354,77 @@ function CreateCoursePanel({
     title?: string
     language?: string
     level?: string
+    sources?: { kb_ref: string; document_key: string }[]
   }) => Promise<void>
 }) {
   const { t } = useTranslation()
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = useState<string[]>([])
   const [title, setTitle] = useState('')
   const [level, setLevel] = useState('')
   const [language, setLanguage] = useState('en')
 
-  const chosen = sources.find(source => `${source.kb_ref}\u0000${source.document_key}` === selected)
+  const chosen = sources.filter(source => selected.includes(sourceKey(source)))
+  const atLimit = selected.length >= MAX_SOURCES
+
+  const toggle = (source: SourceOption) => {
+    const key = sourceKey(source)
+    setSelected(current =>
+      current.includes(key)
+        ? current.filter(item => item !== key)
+        : current.length >= MAX_SOURCES
+          ? current
+          : [...current, key]
+    )
+  }
 
   return (
     <div className="mt-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-xs">
-          <span className="mb-1 block text-[var(--muted-foreground)]">{t('Source document')}</span>
-          <select
-            className="dt-select h-9 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm"
-            value={selected}
-            onChange={event => setSelected(event.target.value)}
-          >
-            <option value="">{t('Choose a PDF')}</option>
-            {sources.map(source => (
-              <option
-                key={`${source.kb_ref}:${source.document_key}`}
-                value={`${source.kb_ref}\u0000${source.document_key}`}
-              >
-                {source.title} · {t('{{count}} pages', { count: source.page_count })}
-              </option>
-            ))}
-          </select>
-        </label>
+        <fieldset className="text-xs sm:col-span-2">
+          <legend className="mb-1 block text-[var(--muted-foreground)]">
+            {t('Source documents')}
+          </legend>
+          {/* Every page number a citation names belongs to one of these rows, so
+              which documents are selected is shown as a list, not carried
+              invisibly in a single dropdown value. */}
+          <ul className="grid gap-1.5">
+            {sources.map(source => {
+              const key = sourceKey(source)
+              const checked = selected.includes(key)
+              return (
+                <li key={key}>
+                  <label className="flex items-start gap-2 rounded-lg border border-[var(--border)] px-2 py-1.5">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={checked}
+                      disabled={!checked && atLimit}
+                      onChange={() => toggle(source)}
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium">{source.title}</span>
+                      <span className="block text-[var(--muted-foreground)]">
+                        {t('{{count}} pages', { count: source.page_count })}
+                        {source.indexing !== 'ready' ? ` · ${t(indexStateLabel(source.indexing))}` : ''}
+                      </span>
+                    </span>
+                  </label>
+                </li>
+              )
+            })}
+          </ul>
+          <p aria-live="polite" className="mt-1 text-[var(--muted-foreground)]">
+            {t('{{count}} of {{max}} selected', { count: selected.length, max: MAX_SOURCES })}
+            {atLimit ? ` · ${t('A course can combine at most {{max}} documents.', { max: MAX_SOURCES })}` : ''}
+          </p>
+        </fieldset>
         <label className="text-xs">
           <span className="mb-1 block text-[var(--muted-foreground)]">{t('Course title')}</span>
           <input
             className="h-9 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm"
             value={title}
             onChange={event => setTitle(event.target.value)}
-            placeholder={chosen?.title ?? t('Optional')}
+            placeholder={chosen[0]?.title ?? t('Optional')}
           />
         </label>
         <label className="text-xs">
@@ -412,22 +453,26 @@ function CreateCoursePanel({
       </div>
       {/* The index state is shown, not assumed: a document whose search index
           failed is still readable page by page, and the reader is told so. */}
-      {chosen && chosen.indexing !== 'ready' && (
+      {chosen.some(source => source.indexing !== 'ready') && (
         <p className="mt-2 text-xs text-[var(--muted-foreground)]">
-          {t(indexStateLabel(chosen.indexing))}
+          {t('A document whose search index is not ready is still read page by page here.')}
         </p>
       )}
       <button
         type="button"
-        disabled={!chosen || busy}
+        disabled={!chosen.length || busy}
         onClick={() => {
-          if (!chosen) return
+          if (!chosen.length) return
           void onCreate({
-            kb_ref: chosen.kb_ref,
-            document_key: chosen.document_key,
+            kb_ref: chosen[0].kb_ref,
+            document_key: chosen[0].document_key,
             title: title.trim(),
             language,
             level: level.trim(),
+            sources: chosen.slice(1).map(source => ({
+              kb_ref: source.kb_ref,
+              document_key: source.document_key,
+            })),
           })
         }}
         className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[var(--foreground)] px-3 py-1.5 text-sm font-medium text-[var(--background)] disabled:opacity-40"

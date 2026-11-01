@@ -6773,5 +6773,22 @@
   "Section {{section}} · {{count}} stored chunks": "Abschnitt {{section}} · {{count}} gespeicherte Textabschnitte",
   "No stored chunk supports this citation.": "Kein gespeicherter Textabschnitt stützt diesen Beleg.",
   "Citation verified against the stored document": "Beleg gegen das gespeicherte Dokument geprüft",
-  "This citation does not match the stored document": "Dieser Beleg stimmt nicht mit dem gespeicherten Dokument überein"
+  "This citation does not match the stored document": "Dieser Beleg stimmt nicht mit dem gespeicherten Dokument überein",
+  "Source documents": "Quelldokumente",
+  "{{count}} of {{max}} selected": "{{count}} von {{max}} ausgewählt",
+  "A course can combine at most {{max}} documents.": "Ein Kurs kann höchstens {{max}} Dokumente verbinden.",
+  "A document whose search index is not ready is still read page by page here.": "Ein Dokument, dessen Suchindex noch nicht bereit ist, wird hier trotzdem Seite für Seite gelesen.",
+  "{{count}} of {{max}}": "{{count}} von {{max}}",
+  "pinned to SHA-256 {{digest}}…": "gebunden an SHA-256 {{digest}}…",
+  "{{readable}} of {{pages}} pages readable": "{{readable}} von {{pages}} Seiten lesbar",
+  "{{count}} pages have no text layer": "{{count}} Seiten haben keine Textebene",
+  "Every citation names one of these documents and the exact version it was checked against. If a document changes, approval stops working until you rebuild the course.": "Jeder Beleg nennt eines dieser Dokumente und die genaue Version, gegen die er geprüft wurde. Ändert sich ein Dokument, ist die Freigabe blockiert, bis Sie den Kurs neu erstellen.",
+  "Add a source document": "Quelldokument hinzufügen",
+  "Close the document list": "Dokumentliste schließen",
+  "No other readable PDF is available to add.": "Es ist kein weiteres lesbares PDF zum Hinzufügen verfügbar.",
+  "Document to add": "Dokument zum Hinzufügen",
+  "Add document": "Dokument hinzufügen",
+  "Remove document": "Dokument entfernen",
+  "Removing it keeps the PDF in your knowledge base and clears any outline built from it.": "Beim Entfernen bleibt das PDF in Ihrer Wissensbasis; ein daraus erstellter Entwurf wird geleert.",
+  "A document was removed from this course, so its outline was cleared. Propose a new outline to continue.": "Ein Dokument wurde aus diesem Kurs entfernt, daher wurde der Entwurf geleert. Erstellen Sie einen neuen Entwurf, um fortzufahren."
 }
