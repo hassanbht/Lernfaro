@@ -261,14 +261,151 @@ test("drafting: the deterministic generator is on, marked test-only, and produce
   await admin.dispose();
 });
 
-test("workspace: the signed-in shell renders and Persian is RTL", async ({ page }) => {
+test("practice: one item is presented, hinted, graded, replayed and kept private", async ({
+  playwright,
+}) => {
   test.skip(SKIP);
-  // Needs Playwright's own Chromium: `npx playwright install chromium`.
-  // Not downloaded by the suite, so this journey is opt-in.
-  test.skip(
-    !process.env.E2E_LIVE_BROWSER,
-    "UI journey skipped: set E2E_LIVE_BROWSER=1 once the Playwright browser is installed",
+  const admin = await playwright.request.newContext({ baseURL: API });
+  const learner = await playwright.request.newContext({ baseURL: API });
+  await admin.post("/api/auth/login", { data: ADMIN });
+  await learner.post("/api/auth/login", { data: LEARNER });
+  await learner.post("/api/audience/acknowledge", { data: { accept: true } });
+
+  // A real topic with one objective. Naming falls back to the goal, so this
+  // needs no model at all.
+  const topic = await admin.post("/api/mastery-paths/topics", {
+    data: {
+      goal: "Understand the light reactions of photosynthesis",
+      modules: [
+        {
+          name: "Light reactions",
+          objective: "Say where the light reactions happen",
+          knowledge_points: [{ name: "Where the light reactions occur" }],
+        },
+      ],
+    },
+  });
+  expect(topic.ok(), await topic.text()).toBe(true);
+  const pathId = (await json<{ path_id: string }>(topic)).path_id;
+  const objectives = await json<{ objectives: Array<{ path_id: string; objective_id: string }> }>(
+    await admin.get("/api/mastery-paths/practice/drafting/objectives"),
   );
+  const objectiveId = objectives.objectives.find((row) => row.path_id === pathId)?.objective_id ?? "";
+  expect(objectiveId).not.toBe("");
+
+  // An authored item is published immediately and stays inert until practised.
+  const authored = await admin.post("/api/mastery-paths/practice/items", {
+    data: {
+      path_id: pathId,
+      objective_id: objectiveId,
+      prompt: "Where does the light reaction of photosynthesis take place?",
+      options: [
+        { text: "In the thylakoid membrane", correct: true },
+        { text: "In the mitochondrial matrix", correct: false },
+      ],
+      explanation: "Photosystems sit in the thylakoid membrane.",
+      hints: ["Think about where chlorophyll is embedded."],
+      difficulty: "easy",
+    },
+  });
+  expect(authored.status(), await authored.text()).toBe(201);
+
+  // Listing an item is not disclosure: the key and the explanation stay behind.
+  const listed = await json<{ items: Array<Record<string, unknown>> }>(
+    await admin.get(`/api/mastery-paths/practice/items?path_id=${pathId}`),
+  );
+  expect(listed.items.length).toBeGreaterThan(0);
+  expect(JSON.stringify(listed.items)).not.toContain("Photosystems sit in the thylakoid membrane.");
+  expect(JSON.stringify(listed.items)).not.toContain('"correct"');
+
+  const started = await admin.post("/api/mastery-paths/practice/start", {
+    data: { path_id: pathId, objective_id: objectiveId },
+  });
+  expect(started.ok(), await started.text()).toBe(true);
+  type Option = { label: string; body: string };
+  type Session = {
+    session_id: string;
+    status: string;
+    origin: string;
+    question: { prompt: string; options: Option[] };
+    hints: { available: number; revealed: string[] };
+    citation: Record<string, unknown> | null;
+  };
+  const session = (await json<{ session: Session | null }>(started)).session;
+  expect(session, "no practice session was started").not.toBeNull();
+  if (!session) return;
+  expect(session.status).toBe("awaiting_answer");
+  expect(session.origin).toBe("learner_authored");
+  expect(session.question.options.length).toBe(2);
+  // The answer key and the explanation are not in the presented question.
+  const presented = JSON.stringify(session);
+  expect(presented).not.toContain("Photosystems sit in the thylakoid membrane.");
+  expect(presented).not.toContain("expected_answer");
+  expect(session.hints).toEqual({ available: 1, revealed: [] });
+
+  const base = `/api/mastery-paths/practice/sessions/${pathId}/${session.session_id}`;
+  const hint = await admin.post(`${base}/hint`, { data: { level: 1 } });
+  expect(hint.ok(), await hint.text()).toBe(true);
+  const revealed = await json<{ text: string; remaining: number }>(hint);
+  expect(revealed.text).toContain("chlorophyll");
+  expect(revealed.remaining).toBe(0);
+  // Asking again for the same level re-reads it; it does not disclose more.
+  expect((await admin.post(`${base}/hint`, { data: { level: 1 } })).ok()).toBe(true);
+
+  const correct = session.question.options.find((option) => option.body === "In the thylakoid membrane");
+  expect(correct, "the correct option is missing from the presented card").toBeTruthy();
+  const graded = await admin.post(`${base}/answer`, { data: { answer: correct!.label } });
+  expect(graded.ok(), await graded.text()).toBe(true);
+  type Feedback = {
+    outcome: string;
+    replayed: boolean;
+    hints_used: number;
+    correct_label: string;
+    explanation: string;
+    mastery: { attempts: number; value: number | null; strength: string };
+    review: { next_review_at: number | null; review_count: number };
+  };
+  const feedback = (await json<{ feedback: Feedback }>(graded)).feedback;
+  expect(feedback.outcome).toBe("correct");
+  expect(feedback.replayed).toBe(false);
+  expect(feedback.hints_used).toBe(1);
+  expect(feedback.correct_label).toBe(correct!.label);
+  expect(feedback.explanation).toContain("Photosystems sit in the thylakoid membrane.");
+  expect(feedback.mastery.attempts).toBe(1);
+  expect(feedback.mastery.value).not.toBeNull();
+  expect(feedback.review.next_review_at).toBeGreaterThan(0);
+
+  // A retried submission is a replay: the stored grade, no second attempt.
+  const replayed = (await json<{ feedback: Feedback }>(
+    await admin.post(`${base}/answer`, { data: { answer: "A" } }),
+  )).feedback;
+  expect(replayed.replayed).toBe(true);
+  expect(replayed.outcome).toBe("correct");
+  expect(replayed.mastery.attempts).toBe(1);
+
+  // The stored session replays the committed result, key included.
+  const stored = await json<{ status: string; feedback: Feedback }>(await admin.get(base));
+  expect(stored.status).toBe("graded");
+  expect(stored.feedback.outcome).toBe("correct");
+
+  // Another account cannot see or drive any part of it.
+  expect((await learner.get(base)).status()).toBe(404);
+  expect((await learner.post(`${base}/answer`, { data: { answer: "A" } })).status()).toBe(404);
+  const learnerOverview = await json<{ due: Array<{ path_id: string }> }>(
+    await learner.get("/api/mastery-paths/practice/overview"),
+  );
+  expect(learnerOverview.due.some((row) => row.path_id === pathId)).toBe(false);
+
+  await admin.dispose();
+  await learner.dispose();
+});
+
+// The UI journey needs Playwright's own Chromium, which this project does not
+// download. Skipping inside the body is too late: the `page` fixture launches a
+// browser before the body runs, so the guard has to gate the declaration.
+const uiTest = SKIP || !process.env.E2E_LIVE_BROWSER ? test.skip : test;
+
+uiTest("workspace: the signed-in shell renders and Persian is RTL", async ({ page }) => {
   await page.goto(`${WEB}/login`);
   await page.getByRole("textbox").first().fill(ADMIN.username);
   await page.locator('input[type="password"]').fill(ADMIN.password);
