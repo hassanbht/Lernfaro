@@ -1,0 +1,296 @@
+"""AI Course Factory HTTP boundary.
+
+Mounted behind the same learning-surface guard as Mastery Path and Adaptive
+Practice, and it never takes an account id: the store it resolves is already
+the current account's workspace, so another account's course is simply absent.
+
+The router is deliberately thin. Every rule lives in
+:mod:`deeptutor.learning.course_factory.service`; here we only shape input,
+guard obvious malformed ids, and turn a stable refusal code into a status the
+UI can localize. Provider failure messages never cross this boundary — only
+codes do.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from typing import Annotated, Any
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from deeptutor.learning.course_factory import generator as course_generator
+from deeptutor.learning.course_factory import service, sources
+from deeptutor.learning.course_factory.store import CourseStore
+
+router = APIRouter()
+
+_ID = re.compile(r"[A-Za-z0-9_.:-]{1,160}")
+
+
+class _Strict(BaseModel):
+    # Unknown fields (state, approved_at, published...) are refused rather than
+    # silently ignored: a client must not be able to post its own state.
+    model_config = {"extra": "forbid"}
+
+
+class CreateCourseRequest(_Strict):
+    kb_ref: str = Field(min_length=1, max_length=200)
+    document_key: str = Field(min_length=1, max_length=500)
+    title: str = Field(default="", max_length=200)
+    language: str = Field(default="en", max_length=16)
+    level: str = Field(default="", max_length=80)
+
+
+class OutlineGenerateRequest(_Strict):
+    request_id: str = Field(min_length=1, max_length=160)
+    language: str = Field(default="", max_length=16)
+    guidance: str = Field(default="", max_length=1000)
+
+
+class OutlineUpdateRequest(_Strict):
+    title: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=1200)
+    level: str = Field(default="", max_length=80)
+    modules: list[dict[str, Any]] = Field(default_factory=list)
+    prerequisites: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ApproveRequest(_Strict):
+    request_id: str = Field(default="", max_length=160)
+
+
+class LessonsGenerateRequest(_Strict):
+    request_id: str = Field(min_length=1, max_length=160)
+    module_ids: list[str] = Field(default_factory=list, max_length=24)
+
+
+class LessonUpdateRequest(_Strict):
+    title: str = Field(default="", max_length=200)
+    summary: str = Field(default="", max_length=2000)
+    review_prompts: list[Annotated[str, Field(max_length=300)]] = Field(
+        default_factory=list, max_length=8
+    )
+    blocks: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _store() -> CourseStore:
+    return CourseStore()
+
+
+def _check(value: str) -> str:
+    if not value or not _ID.fullmatch(value):
+        raise HTTPException(status_code=404, detail="Not found")
+    return value
+
+
+async def _run(func, *args, **kwargs) -> Any:
+    try:
+        return await asyncio.to_thread(func, *args, **kwargs)
+    except service.CourseFactoryError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={"code": exc.code, "field": exc.field, "message": str(exc)},
+        ) from exc
+    except CourseStoreError as exc:
+        raise HTTPException(status_code=exc.status, detail={"message": str(exc)}) from exc
+
+
+def _import_store_error():
+    from deeptutor.learning.course_factory.store import (
+        CourseConflict,
+        CourseNotFound,
+        CourseStoreError,
+    )
+
+    return CourseConflict, CourseNotFound, CourseStoreError
+
+
+CourseConflict, CourseNotFound, CourseStoreError = _import_store_error()
+
+
+@router.get("/status")
+async def generation_status() -> dict[str, Any]:
+    """What the UI may say about generation. Never implies a model when there is none."""
+
+    return course_generator.status()
+
+
+def _source_options() -> dict[str, Any]:
+    """PDFs the current account may already read.
+
+    Deliberately not a new source registry: it enumerates through
+    ``list_visible_knowledge_bases`` and the per-KB manifest that already
+    enforce the learner's own visibility, then pins each candidate with the
+    same resolver Course Factory uses. A document that cannot be pinned is
+    dropped rather than listed and refused later.
+    """
+
+    from deeptutor.multi_user.knowledge_access import (
+        list_visible_knowledge_bases,
+        resolve_kb_manifest,
+    )
+
+    options: list[dict[str, Any]] = []
+    for entry in list_visible_knowledge_bases()[:40]:
+        ref = str(entry.get("kb_ref") or entry.get("id") or "")
+        if not ref:
+            continue
+        manifest = resolve_kb_manifest(ref, limit=120)
+        if manifest is None or not manifest.enumerable:
+            continue
+        for document in manifest.documents:
+            if not str(document.name).lower().endswith(".pdf"):
+                continue
+            try:
+                pin = sources.pin_source(ref, document.name)
+            except Exception:
+                continue
+            options.append(
+                {
+                    "kb_ref": pin.kb_ref,
+                    "kb_name": str(entry.get("name") or manifest.name or ""),
+                    "document_key": pin.document_key,
+                    "title": pin.title,
+                    "page_count": pin.page_count,
+                }
+            )
+            if len(options) >= 60:
+                return {"sources": options}
+    return {"sources": options}
+
+
+@router.get("/sources")
+async def list_sources() -> dict[str, Any]:
+    """Documents the learner may build a course from. Metadata only."""
+
+    return await asyncio.to_thread(_source_options)
+
+
+@router.get("/courses")
+async def list_courses() -> dict[str, Any]:
+    return await _run(service.list_courses, _store())
+
+
+@router.post("/courses", status_code=201)
+async def create_course(body: CreateCourseRequest) -> dict[str, Any]:
+    course = await _run(
+        service.create_course,
+        _store(),
+        kb_ref=body.kb_ref,
+        document_key=body.document_key,
+        title=body.title,
+        language=body.language,
+        level=body.level,
+    )
+    return await _run(service.get_course, _store(), course.id)
+
+
+@router.get("/courses/{course_id}")
+async def get_course(course_id: str) -> dict[str, Any]:
+    return await _run(service.get_course, _store(), _check(course_id))
+
+
+@router.delete("/courses/{course_id}", status_code=204)
+async def delete_course(course_id: str) -> None:
+    await _run(service.delete_course, _store(), _check(course_id))
+
+
+@router.post("/courses/{course_id}/outline/generate")
+async def generate_outline(course_id: str, body: OutlineGenerateRequest) -> dict[str, Any]:
+    course, job = await _run(
+        service.generate_outline,
+        _store(),
+        _check(course_id),
+        request_id=body.request_id,
+        language=body.language,
+        guidance=body.guidance,
+    )
+    payload = await _run(service.get_course, _store(), course.id)
+    payload["job"] = job.model_dump(mode="json")
+    return payload
+
+
+@router.patch("/courses/{course_id}/outline")
+async def update_outline(course_id: str, body: OutlineUpdateRequest) -> dict[str, Any]:
+    course = await _run(
+        service.update_outline,
+        _store(),
+        _check(course_id),
+        payload=body.model_dump(mode="json"),
+    )
+    return await _run(service.get_course, _store(), course.id)
+
+
+@router.post("/courses/{course_id}/outline/approve")
+async def approve_outline(course_id: str, body: ApproveRequest) -> dict[str, Any]:
+    course = await _run(
+        service.approve_outline, _store(), _check(course_id), request_id=body.request_id
+    )
+    return await _run(service.get_course, _store(), course.id)
+
+
+@router.post("/courses/{course_id}/lessons/generate")
+async def generate_lessons(course_id: str, body: LessonsGenerateRequest) -> dict[str, Any]:
+    course, job = await _run(
+        service.generate_lessons,
+        _store(),
+        _check(course_id),
+        request_id=body.request_id,
+        module_ids=body.module_ids,
+    )
+    payload = await _run(service.get_course, _store(), course.id)
+    payload["job"] = job.model_dump(mode="json")
+    return payload
+
+
+@router.patch("/courses/{course_id}/lessons/{lesson_id}")
+async def update_lesson(course_id: str, lesson_id: str, body: LessonUpdateRequest) -> dict[str, Any]:
+    course = await _run(
+        service.update_lesson,
+        _store(),
+        _check(course_id),
+        lesson_id=_check(lesson_id),
+        payload=body.model_dump(mode="json"),
+    )
+    return await _run(service.get_course, _store(), course.id)
+
+
+@router.post("/courses/{course_id}/lessons/{lesson_id}/approve")
+async def approve_lesson(course_id: str, lesson_id: str) -> dict[str, Any]:
+    course = await _run(
+        service.approve_lesson, _store(), _check(course_id), lesson_id=_check(lesson_id)
+    )
+    return await _run(service.get_course, _store(), course.id)
+
+
+@router.post("/courses/{course_id}/lessons/{lesson_id}/reject")
+async def reject_lesson(course_id: str, lesson_id: str) -> dict[str, Any]:
+    course = await _run(
+        service.reject_lesson, _store(), _check(course_id), lesson_id=_check(lesson_id)
+    )
+    return await _run(service.get_course, _store(), course.id)
+
+
+@router.post("/courses/{course_id}/publish")
+async def publish(course_id: str, body: ApproveRequest) -> dict[str, Any]:
+    course = await _run(
+        service.publish, _store(), _check(course_id), request_id=body.request_id
+    )
+    return await _run(service.get_course, _store(), course.id)
+
+
+@router.post("/courses/{course_id}/revise")
+async def revise(course_id: str) -> dict[str, Any]:
+    course = await _run(service.revise, _store(), _check(course_id))
+    return await _run(service.get_course, _store(), course.id)
+
+
+@router.get("/courses/{course_id}/learner")
+async def learner_course(course_id: str) -> dict[str, Any]:
+    """Published content only; a draft has no representation here at all."""
+
+    store = _store()
+    course = await _run(store.load, _check(course_id))
+    return await _run(service.learner_view, course)

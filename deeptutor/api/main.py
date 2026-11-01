@@ -635,6 +635,15 @@ def _mount_product_routes(loader: RouterLoader) -> None:
             tags=["mastery-practice"],
             dependencies=[Depends(require_learning_surface)],
         )
+        # AI Course Factory: source-grounded course drafts built from material the
+        # learner may already read. Same learning-surface gate as practice; the
+        # handlers never take an account id and reuse no new source registry.
+        loader.include(
+            "deeptutor.api.routers.course_factory:router",
+            prefix="/api/course-factory",
+            tags=["course-factory"],
+            dependencies=[Depends(require_learning_surface)],
+        )
 
     # Commerce is authenticated but not a learning surface. The admin router
     # enforces require_admin per endpoint; the webhook router is public because

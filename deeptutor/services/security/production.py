@@ -208,6 +208,22 @@ def collect_violations() -> list[Violation]:
             )
         )
 
+    # The AI Course Factory follows the same rule as question drafting: its
+    # deterministic test generator is test data, so production refuses to
+    # start with it selected. Checked from the environment so this core
+    # module needs no feature import.
+    course_provider = os.environ.get(
+        "DEEPTUTOR_COURSE_FACTORY_PROVIDER", ""
+    ).strip().lower()
+    if course_provider and course_provider != "configured-llm":
+        violations.append(
+            Violation(
+                "course_factory_provider_invalid",
+                "DEEPTUTOR_COURSE_FACTORY_PROVIDER must be unset or `configured-llm` "
+                "in production; the test generator and unknown generators are refused.",
+            )
+        )
+
     from deeptutor.services.app_update import upstream_updates_allowed
 
     if upstream_updates_allowed():

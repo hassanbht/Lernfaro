@@ -51,6 +51,12 @@ export function LearningDashboard() {
       action={
         <div className="flex items-center gap-2">
           <Link
+            href="/course-factory"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]/60"
+          >
+            {t('Course Factory')}
+          </Link>
+          <Link
             href={ADAPTIVE_PRACTICE_HOME}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]/60"
           >

@@ -122,6 +122,15 @@ Acceptance: a synthetic 60-page book produces a reviewable 10-lesson path where 
 lesson, question and citation is traceable to a page, a rejected lesson never reaches a
 learner, and no copyrighted upload is republished.
 
+**Implemented so far (Phase 4.17, 2026-11-01):** the first vertical slice shipped —
+PDF-only source pinning, outline proposal, outline review/approval, one lesson draft
+per module with server-verified citations, per-lesson approval, immutable published
+revisions and a published-only learner view, behind a provider gate whose only
+generator is test-only. Still proposed, not built: DOCX/EPUB locators, multi-document
+and whole-book sectioning, batch question generation over a lesson, a course-level
+review inbox, and re-pinning a changed source. See
+`PHASE_4_17_AI_COURSE_FACTORY.md` and `CARRY_FORWARD_FINDINGS.md`.
+
 **AI Question Drafting is not a Course Factory.** It drafts individual questions from 1–3
 selected pages, one batch at a time, with a human approving each question. It has no
 curriculum, no lesson structure, no concept graph and no course approval.

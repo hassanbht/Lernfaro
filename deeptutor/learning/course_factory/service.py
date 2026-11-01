@@ -1,0 +1,1479 @@
+"""Course Factory lifecycle: source → outline → lessons → approval → publish.
+
+The rules this module enforces, in order of how easily they are got wrong:
+
+1. **Generation is not publication.** A generated outline and generated lessons
+   land in a review state. ``approve_*`` and ``publish`` are the only paths to
+   learner-visible content, and each is an explicit owner action.
+2. **A revision is immutable.** Approving marks it read-only; editing a
+   published course opens the next revision and leaves the published one
+   serving. Nothing writes into an approved or published revision.
+3. **Provenance is server-checked.** Every citation is re-verified against the
+   digest-pinned source before approval and again before publication, and again
+   whenever the revision is read for approval. A changed or revoked document
+   turns the revision ``stale`` and refuses, rather than publishing text nobody
+   can check any more.
+4. **Suggestions stay suggestions.** A prerequisite edge generated from source
+   order is labelled ``source_sequence``/``model_suggestion`` and only becomes
+   ``accepted`` when the owner says so.
+5. **No learning authority.** Nothing here creates an attempt, evidence,
+   mastery value or review task. Assessments are a later phase's job.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from typing import Any
+
+from deeptutor.learning.course_factory import generator as gen
+from deeptutor.learning.course_factory import sources as src
+from deeptutor.learning.course_factory.models import (
+    Course,
+    CourseGenerationJob,
+    CourseOutline,
+    CourseRevision,
+    Evidence,
+    Lesson,
+    LessonBlock,
+    LessonWarning,
+    OutlineConcept,
+    OutlineModule,
+    OutlineObjective,
+    PrerequisiteSuggestion,
+    SourcePin,
+)
+from deeptutor.learning.course_factory.store import CourseStore
+
+MAX_MODULES = gen.MAX_OUTLINE_MODULES
+MAX_TITLE = 200
+MAX_DESCRIPTION = 1200
+MAX_MODULE_TITLE = 200
+MAX_PURPOSE = 600
+MAX_OBJECTIVE = 400
+MAX_CONCEPT = 160
+MAX_BLOCK_BODY = 6000
+MAX_SUMMARY = 2000
+MAX_RATIONALE = 400
+MAX_GUIDANCE = 1000
+
+
+class CourseFactoryError(ValueError):
+    """A refusal with a stable code the UI localizes. Never carries source text."""
+
+    status = 422
+
+    def __init__(self, code: str, message: str, field: str = "") -> None:
+        super().__init__(message)
+        self.code = code
+        self.field = field
+
+
+class CourseFactoryNotFound(CourseFactoryError):
+    status = 404
+
+
+class CourseFactoryConflict(CourseFactoryError):
+    status = 409
+
+
+class CourseFactoryUnavailable(CourseFactoryError):
+    status = 409
+
+
+class CourseGenerationFailed(CourseFactoryError):
+    status = 502
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+
+_ID = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
+
+
+def _clean(value: Any, limit: int) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}{uuid.uuid4().hex[:12]}"
+
+
+def _base_store(store: CourseStore | None) -> CourseStore:
+    return store if store is not None else CourseStore()
+
+
+def _resolve_source_pin(course: Course) -> SourcePin:
+    if not course.sources:
+        raise CourseFactoryUnavailable("source_missing", "This course has no source document.")
+    return course.sources[0]
+
+
+def _source_pages_for(pin: SourcePin, modules: int) -> dict[int, str]:
+    """Pages read for generation: the head of the document, bounded."""
+
+    last = max(1, min(pin.page_count, modules))
+    pages = src.read_pages(pin, list(range(1, last + 1)))
+    return {page: item.text for page, item in pages.items()}
+
+
+def _revision(course: Course) -> CourseRevision:
+    return course.current()
+
+
+def _require_editable(course: Course) -> CourseRevision:
+    revision = _revision(course)
+    if revision.state in ("approved", "published", "superseded"):
+        raise CourseFactoryConflict(
+            "revision_immutable",
+            "This revision is approved. Start a new revision to change it.",
+        )
+    return revision
+
+
+# ---------------------------------------------------------------------------
+# Creation
+# ---------------------------------------------------------------------------
+
+
+def create_course(
+    store: CourseStore | None = None,
+    *,
+    kb_ref: str,
+    document_key: str,
+    title: str = "",
+    language: str = "en",
+    level: str = "",
+) -> Course:
+    """Pin one authorized PDF and open an empty draft. Nothing is generated."""
+
+    store = _base_store(store)
+    if not kb_ref.strip() or not document_key.strip():
+        raise CourseFactoryError("source_required", "Choose a document to build from.", "source")
+    if language not in gen.OUTLINE_LANGUAGES:
+        raise CourseFactoryError("language_unsupported", "That language is not available.")
+    try:
+        pin = src.pin_source(kb_ref.strip(), document_key.strip())
+    except src.SourceError as exc:
+        raise CourseFactoryNotFound(exc.code, str(exc)) from exc
+    now = time.time()
+    course = Course(
+        id=f"course_{uuid.uuid4().hex[:16]}",
+        title=_clean(title, MAX_TITLE) or _clean(pin.title, MAX_TITLE),
+        state="created",
+        sources=[pin],
+        current_revision=1,
+        revisions=[
+            CourseRevision(
+                number=1,
+                state="draft",
+                language=language,
+                outline=CourseOutline(level=_clean(level, 80)),
+                created_at=now,
+            )
+        ],
+        created_at=now,
+        updated_at=now,
+    )
+    return store.create(course)
+
+
+# ---------------------------------------------------------------------------
+# Outline
+# ---------------------------------------------------------------------------
+
+
+def _parse_json(raw: str) -> dict[str, Any]:
+    if gen.leaked_policy_canary(raw):
+        raise CourseGenerationFailed(
+            "prompt_leak", "The generator repeated its instructions and was refused."
+        )
+    text = str(raw or "").strip()
+    if not text:
+        raise CourseGenerationFailed("empty_response", "The generator returned nothing.")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end <= start:
+            raise CourseGenerationFailed(
+                "invalid_response", "The generator did not return a JSON object."
+            ) from None
+        try:
+            data = json.loads(text[start : end + 1])
+        except json.JSONDecodeError as exc:
+            raise CourseGenerationFailed(
+                "invalid_response", "The generator did not return a JSON object."
+            ) from exc
+    if not isinstance(data, dict):
+        raise CourseGenerationFailed("invalid_response", "The generator did not return an object.")
+    return data
+
+
+def _collect_evidence(
+    pin: SourcePin, revision_evidence: list[Evidence], raw_items: Any, *, prefix: str
+) -> tuple[list[str], list[Evidence]]:
+    """Verify proposed citations and append the accepted ones to the revision.
+
+    Unverified citations are stored too — with ``verified: false`` and a code —
+    so the reviewer sees what the generator claimed and what the server found.
+    They are, however, never counted as support: ``_outline_problems`` and
+    ``publish`` refuse while any citation in use is unverified.
+    """
+
+    ids: list[str] = []
+    extra: list[Evidence] = []
+    if not isinstance(raw_items, list):
+        return ids, extra
+    for index, item in enumerate(raw_items[:8]):
+        if not isinstance(item, dict):
+            continue
+        try:
+            page = int(item.get("page"))
+        except (TypeError, ValueError):
+            continue
+        evidence = Evidence(
+            id=f"{prefix}{index + 1}",
+            kb_ref=pin.kb_ref,
+            document_key=pin.document_key,
+            page=page,
+            quote=str(item.get("quote") or "")[: src.MAX_QUOTE_CHARS * 2],
+        )
+        verified = src.verify_evidence(evidence, pin)
+        extra.append(verified)
+        ids.append(verified.id)
+    return ids, extra
+
+
+def _normalize_modules(
+    pin: SourcePin,
+    raw_modules: Any,
+    *,
+    evidence_bucket: list[Evidence],
+) -> list[OutlineModule]:
+    if not isinstance(raw_modules, list) or not raw_modules:
+        raise CourseGenerationFailed(
+            "outline_empty", "The generator proposed no modules for this source."
+        )
+    modules: list[OutlineModule] = []
+    concept_index = 0
+    for position, raw in enumerate(raw_modules[:MAX_MODULES]):
+        if not isinstance(raw, dict):
+            continue
+        title = _clean(raw.get("title"), MAX_MODULE_TITLE)
+        if not title:
+            continue
+        module_id = raw.get("id")
+        module_id = module_id if isinstance(module_id, str) and _ID.match(module_id) else f"m{position + 1}"
+        evidence_ids, extra = _collect_evidence(
+            pin, evidence_bucket, raw.get("evidence"), prefix=f"{module_id}e"
+        )
+        evidence_bucket.extend(extra)
+        objectives: list[OutlineObjective] = []
+        for index, item in enumerate((raw.get("objectives") or [])[: gen.MAX_OBJECTIVES_PER_MODULE]):
+            if not isinstance(item, dict):
+                continue
+            text = _clean(item.get("text"), MAX_OBJECTIVE)
+            if not text:
+                continue
+            obj_evidence, obj_extra = _collect_evidence(
+                pin, evidence_bucket, item.get("evidence"), prefix=f"{module_id}o{index + 1}e"
+            )
+            evidence_bucket.extend(obj_extra)
+            objectives.append(
+                OutlineObjective(
+                    id=f"{module_id}o{index + 1}",
+                    text=text,
+                    evidence_ids=obj_evidence,
+                )
+            )
+        concepts: list[OutlineConcept] = []
+        for index, item in enumerate((raw.get("concepts") or [])[: gen.MAX_CONCEPTS_PER_MODULE]):
+            if not isinstance(item, dict):
+                continue
+            name = _clean(item.get("name"), MAX_CONCEPT)
+            if not name:
+                continue
+            concept_index += 1
+            concept_evidence, concept_extra = _collect_evidence(
+                pin, evidence_bucket, item.get("evidence"), prefix=f"{module_id}c{index + 1}e"
+            )
+            evidence_bucket.extend(concept_extra)
+            concepts.append(
+                OutlineConcept(
+                    id=str(item.get("id") or f"c{concept_index}"),
+                    name=name,
+                    evidence_ids=concept_evidence,
+                )
+            )
+        if not objectives and not concepts:
+            # A module with no objective and no concept has nothing to teach and
+            # nothing to cite; dropping it is better than showing an empty shell.
+            continue
+        modules.append(
+            OutlineModule(
+                id=module_id,
+                title=title,
+                order=len(modules),
+                purpose=_clean(raw.get("purpose"), MAX_PURPOSE),
+                objectives=objectives,
+                concepts=concepts,
+                evidence_ids=evidence_ids,
+            )
+        )
+    if not modules:
+        raise CourseGenerationFailed(
+            "outline_empty", "The generator proposed no usable modules for this source."
+        )
+    return modules
+
+
+def _normalize_prerequisites(raw: Any, modules: list[OutlineModule]) -> list[PrerequisiteSuggestion]:
+    known = {concept.id for module in modules for concept in module.concepts}
+    edges: list[PrerequisiteSuggestion] = []
+    seen: set[tuple[str, str]] = set()
+    for index, item in enumerate(raw if isinstance(raw, list) else []):
+        if not isinstance(item, dict):
+            continue
+        left = str(item.get("from") or item.get("prerequisite_concept_id") or "")
+        right = str(item.get("to") or item.get("dependent_concept_id") or "")
+        if left not in known or right not in known or left == right:
+            continue
+        if (left, right) in seen:
+            continue
+        seen.add((left, right))
+        edges.append(
+            PrerequisiteSuggestion(
+                id=f"p{index + 1}",
+                prerequisite_concept_id=left,
+                dependent_concept_id=right,
+                rationale=_clean(item.get("rationale"), MAX_RATIONALE),
+                basis="source_sequence",
+            )
+        )
+    return edges
+
+
+def _prerequisite_cycle(modules: list[OutlineModule], edges: list[PrerequisiteSuggestion]) -> list[str]:
+    """Return one cycle as an id path, or an empty list when the graph is acyclic."""
+
+    graph: dict[str, list[str]] = {concept.id: [] for module in modules for concept in module.concepts}
+    for edge in edges:
+        if edge.status == "rejected":
+            continue
+        graph.setdefault(edge.prerequisite_concept_id, []).append(edge.dependent_concept_id)
+    visiting: set[str] = set()
+    done: set[str] = set()
+    stack: list[str] = []
+
+    def walk(node: str) -> list[str]:
+        if node in done:
+            return []
+        if node in visiting:
+            return stack[stack.index(node) :] + [node]
+        visiting.add(node)
+        stack.append(node)
+        for neighbour in graph.get(node, []):
+            found = walk(neighbour)
+            if found:
+                return found
+        stack.pop()
+        visiting.discard(node)
+        done.add(node)
+        return []
+
+    for node in graph:
+        found = walk(node)
+        if found:
+            return found
+    return []
+
+
+def generate_outline(
+    store: CourseStore | None = None,
+    course_id: str = "",
+    *,
+    request_id: str,
+    language: str = "",
+    guidance: str = "",
+) -> tuple[Course, CourseGenerationJob]:
+    """Run the outline generator once per ``request_id``, in a review state."""
+
+    store = _base_store(store)
+    request_id = _clean(request_id, 160)
+    if not request_id:
+        raise CourseFactoryError("request_id_required", "A request id is required.")
+    course = store.load(course_id)
+    revision = _require_editable(course)
+    pin = _resolve_source_pin(course)
+    language = language or revision.language or "en"
+    if language not in gen.OUTLINE_LANGUAGES:
+        raise CourseFactoryError("language_unsupported", "That language is not available.")
+
+    job, created = store.start_job(
+        course_id=course.id,
+        revision=revision.number,
+        kind="outline",
+        request_id=request_id,
+        payload={"stage": "queued"},
+    )
+    if not created:
+        return course, job
+    course, _ = store.mutate(
+        course.id, lambda current: (current.model_copy(update={"state": "outline_generating"}), None)
+    )
+
+    try:
+        generator, reason = gen.resolve_generator()
+        if generator is None:
+            raise CourseFactoryUnavailable(
+                reason or "provider_not_approved",
+                "Course generation is not enabled in this deployment.",
+            )
+        if language not in generator.info.languages:
+            raise CourseFactoryUnavailable(
+                "language_not_approved", "That language is not approved for this generator."
+            )
+        store.update_job(job.id, state="running", stage="reading_source")
+        pages = _source_pages_for(pin, gen.MAX_OUTLINE_MODULES)
+        store.update_job(job.id, stage="generating")
+        raw = _run(generator.outline(gen.OutlineRequest(
+            language=language,
+            guidance=_clean(guidance, MAX_GUIDANCE),
+            source_title=pin.title,
+            pages=pages,
+            module_count=min(len(pages), gen.MAX_OUTLINE_MODULES),
+        )))
+        data = _parse_json(raw)
+        store.update_job(job.id, stage="validating")
+        bucket: list[Evidence] = []
+        modules = _normalize_modules(pin, data.get("modules"), evidence_bucket=bucket)
+        edges = _normalize_prerequisites(data.get("prerequisites"), modules)
+        cycle = _prerequisite_cycle(modules, edges)
+        if cycle:
+            raise CourseGenerationFailed(
+                "prerequisite_cycle", "The proposed prerequisites formed a cycle and were refused."
+            )
+        outline = CourseOutline(
+            title=_clean(data.get("title"), MAX_TITLE) or pin.title,
+            description=_clean(data.get("description"), MAX_DESCRIPTION),
+            level=revision.outline.level,
+            modules=modules,
+            prerequisites=edges,
+        )
+        problems = _outline_problems(outline, bucket)
+        if problems:
+            raise CourseGenerationFailed(problems[0], "The outline could not be grounded in the source.")
+
+        def apply(current: Course) -> tuple[Course, None]:
+            draft = current.current()
+            draft = draft.model_copy(
+                update={
+                    "state": "outline_needs_review",
+                    "language": language,
+                    "outline": outline,
+                    "evidence": bucket,
+                    "lessons": [],
+                    "status_reason": "",
+                }
+            )
+            next_course = current.model_copy(
+                update={
+                    "state": "outline_needs_review",
+                    "revisions": _replace_revision(current, draft),
+                }
+            )
+            return next_course, None
+
+        course, _ = store.mutate(course.id, apply)
+        job = store.update_job(
+            job.id,
+            state="succeeded",
+            stage="succeeded",
+            progress={"modules": len(modules), "citations": len(bucket)},
+        )
+        return course, job
+    except CourseFactoryError as exc:
+        _fail(store, job.id, course.id, exc.code, str(exc))
+        raise
+    except src.SourceError as exc:
+        _fail(store, job.id, course.id, exc.code, str(exc))
+        raise CourseFactoryUnavailable(exc.code, str(exc)) from exc
+    except Exception as exc:  # provider failure: keep only its type
+        code = _failure_code(exc)
+        _fail(store, job.id, course.id, code, "Generation failed.")
+        raise CourseGenerationFailed(code, "Generation failed.") from exc
+
+
+def _failure_code(exc: BaseException) -> str:
+    if isinstance(exc, (TimeoutError,)):
+        return "generation_timeout"
+    from deeptutor.services.security.egress import ExternalProviderDenied
+
+    if isinstance(exc, ExternalProviderDenied):
+        return "provider_not_permitted"
+    return "generation_error"
+
+
+def _replace_revision(course: Course, revision: CourseRevision) -> list[CourseRevision]:
+    return [revision if item.number == revision.number else item for item in course.revisions]
+
+
+def _fail(store: CourseStore, job_id: str, course_id: str, code: str, _message: str) -> None:
+    store.update_job(job_id, state="failed", stage="failed", error_code=code)
+    try:
+        course = store.load(course_id)
+
+        def apply(current: Course) -> tuple[Course, None]:
+            draft = current.current()
+            # A failed generation never leaves a half-written revision behind:
+            # the state names the failure and the previous content is untouched.
+            draft = draft.model_copy(update={"status_reason": code})
+            state = current.state
+            if state in ("outline_generating", "lessons_generating"):
+                state = "failed"
+            return (
+                current.model_copy(
+                    update={"state": state, "revisions": _replace_revision(current, draft)}
+                ),
+                None,
+            )
+
+        store.mutate(course.id, apply)
+    except Exception:  # pragma: no cover - the job record already carries the failure
+        pass
+
+
+def _run(coro):
+    """Await a generator coroutine from synchronous service code."""
+
+    import asyncio
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    # The HTTP layer calls services in a worker thread, so this is a safety net
+    # for direct callers only.
+    import concurrent.futures
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+def _outline_problems(outline: CourseOutline, evidence: list[Evidence]) -> list[str]:
+    """Codes for anything that would make the outline unapprovable."""
+
+    problems: list[str] = []
+    if not outline.modules:
+        problems.append("outline_empty")
+    verified = {item.id for item in evidence if item.verified}
+    used: set[str] = set()
+    for module in outline.modules:
+        used.update(module.evidence_ids)
+        for objective in module.objectives:
+            used.update(objective.evidence_ids)
+            if not objective.evidence_ids:
+                problems.append("objective_without_evidence")
+        for concept in module.concepts:
+            used.update(concept.evidence_ids)
+        if not module.objectives:
+            problems.append("module_without_objective")
+    for edge in outline.prerequisites:
+        if edge.status != "rejected" and not edge.evidence_ids and edge.basis == "model_suggestion":
+            problems.append("prerequisite_without_evidence")
+    if used - verified:
+        problems.append("unverified_evidence")
+    if not used:
+        problems.append("outline_without_evidence")
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# Owner editing
+# ---------------------------------------------------------------------------
+
+
+def _rebuild_outline(payload: dict[str, Any]) -> CourseOutline:
+    """The owner's edited outline. Ids are reused where supplied, so citations
+    that already point at an objective survive an edit of its text."""
+
+    raw_modules = payload.get("modules")
+    if not isinstance(raw_modules, list) or not raw_modules:
+        raise CourseFactoryError("modules_required", "A course needs at least one module.", "modules")
+    if len(raw_modules) > MAX_MODULES:
+        raise CourseFactoryError("too_many_modules", f"At most {MAX_MODULES} modules.")
+    modules: list[OutlineModule] = []
+    for position, raw in enumerate(raw_modules):
+        if not isinstance(raw, dict):
+            raise CourseFactoryError("module_invalid", "A module must be an object.", "modules")
+        title = _clean(raw.get("title"), MAX_MODULE_TITLE)
+        if not title:
+            raise CourseFactoryError("module_title_required", "A module needs a title.", "modules")
+        module_id = raw.get("id")
+        module_id = module_id if isinstance(module_id, str) and _ID.match(module_id) else f"m{position + 1}"
+        objectives: list[OutlineObjective] = []
+        for index, item in enumerate(raw.get("objectives") or []):
+            if not isinstance(item, dict):
+                continue
+            text = _clean(item.get("text"), MAX_OBJECTIVE)
+            if not text:
+                continue
+            obj_id = item.get("id")
+            objectives.append(
+                OutlineObjective(
+                    id=obj_id if isinstance(obj_id, str) and _ID.match(obj_id) else f"{module_id}o{index + 1}",
+                    text=text,
+                    concept_ids=[c for c in _str_list(item.get("concept_ids"))],
+                    evidence_ids=[e for e in _str_list(item.get("evidence_ids"))],
+                )
+            )
+        concepts: list[OutlineConcept] = []
+        for index, item in enumerate(raw.get("concepts") or []):
+            if not isinstance(item, dict):
+                continue
+            name = _clean(item.get("name"), MAX_CONCEPT)
+            if not name:
+                continue
+            concept_id = item.get("id")
+            concepts.append(
+                OutlineConcept(
+                    id=concept_id if isinstance(concept_id, str) and _ID.match(concept_id) else f"{module_id}c{index + 1}",
+                    name=name,
+                    evidence_ids=_str_list(item.get("evidence_ids")),
+                )
+            )
+        modules.append(
+            OutlineModule(
+                id=module_id,
+                title=title,
+                order=position,
+                purpose=_clean(raw.get("purpose"), MAX_PURPOSE),
+                objectives=objectives,
+                concepts=concepts,
+                evidence_ids=_str_list(raw.get("evidence_ids")),
+            )
+        )
+    ids = [module.id for module in modules]
+    if len(set(ids)) != len(ids):
+        raise CourseFactoryError("duplicate_module", "Two modules share an id.", "modules")
+    edges: list[PrerequisiteSuggestion] = []
+    known = {concept.id for module in modules for concept in module.concepts}
+    for index, raw in enumerate(payload.get("prerequisites") or []):
+        if not isinstance(raw, dict):
+            continue
+        left = str(raw.get("prerequisite_concept_id") or "")
+        right = str(raw.get("dependent_concept_id") or "")
+        if left not in known or right not in known or left == right:
+            raise CourseFactoryError(
+                "prerequisite_invalid", "A prerequisite refers to an unknown concept.", "prerequisites"
+            )
+        status = str(raw.get("status") or "suggested")
+        if status not in ("suggested", "accepted", "rejected"):
+            raise CourseFactoryError(
+                "prerequisite_status_invalid", "That prerequisite status is not valid."
+            )
+        edge_id = raw.get("id")
+        edges.append(
+            PrerequisiteSuggestion(
+                id=edge_id if isinstance(edge_id, str) and _ID.match(edge_id) else f"p{index + 1}",
+                prerequisite_concept_id=left,
+                dependent_concept_id=right,
+                rationale=_clean(raw.get("rationale"), MAX_RATIONALE),
+                basis="owner_edited",
+                status=status,
+                evidence_ids=_str_list(raw.get("evidence_ids")),
+            )
+        )
+    cycle = _prerequisite_cycle(modules, edges)
+    if cycle:
+        raise CourseFactoryError(
+            "prerequisite_cycle",
+            "Those prerequisites form a cycle (" + " → ".join(cycle) + ").",
+            "prerequisites",
+        )
+    return CourseOutline(
+        title=_clean(payload.get("title"), MAX_TITLE),
+        description=_clean(payload.get("description"), MAX_DESCRIPTION),
+        level=_clean(payload.get("level"), 80),
+        modules=modules,
+        prerequisites=edges,
+    )
+
+
+def _str_list(value: Any) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [str(item) for item in value if isinstance(item, str) and item][:40]
+
+
+def update_outline(
+    store: CourseStore | None = None,
+    course_id: str = "",
+    *,
+    payload: dict[str, Any],
+) -> Course:
+    """Save the owner's edited outline. Never touches an approved revision."""
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    revision = _require_editable(course)
+    outline = _rebuild_outline(payload)
+    evidence_ids = {item.id for item in revision.evidence}
+    for module in outline.modules:
+        for wanted in (
+            module.evidence_ids
+            + [item for objective in module.objectives for item in objective.evidence_ids]
+            + [item for concept in module.concepts for item in concept.evidence_ids]
+        ):
+            if wanted not in evidence_ids:
+                raise CourseFactoryError(
+                    "evidence_unknown", "An outline item cites evidence this revision does not hold."
+                )
+
+    def apply(current: Course) -> tuple[Course, None]:
+        draft = current.current().model_copy(
+            update={"outline": outline, "state": "outline_needs_review", "status_reason": ""}
+        )
+        if draft.lessons:
+            # A structural edit invalidates every draft lesson built from the
+            # previous outline, so they are dropped rather than silently
+            # describing modules that no longer exist.
+            draft = draft.model_copy(update={"lessons": []})
+        return (
+            current.model_copy(
+                update={
+                    "state": "outline_needs_review",
+                    "title": outline.title or current.title,
+                    "revisions": _replace_revision(current, draft),
+                }
+            ),
+            None,
+        )
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+def approve_outline(
+    store: CourseStore | None = None,
+    course_id: str = "",
+    *,
+    request_id: str = "",
+) -> Course:
+    """Owner action: freeze the outline after re-verifying every citation."""
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    revision = _revision(course)
+    if revision.state == "outline_approved":
+        return course
+    if revision.state not in ("outline_needs_review", "draft"):
+        raise CourseFactoryConflict(
+            "outline_not_ready", "This outline is not waiting for approval."
+        )
+    pin = _resolve_source_pin(course)
+    verified = _reverify(store, course, revision, pin)
+    problems = _outline_problems(revision.outline, verified)
+    if problems:
+        raise CourseFactoryError(problems[0], "The outline cannot be approved yet.")
+
+    def apply(current: Course) -> tuple[Course, None]:
+        draft = current.current().model_copy(
+            update={
+                "state": "outline_approved",
+                "evidence": verified,
+                "approved_at": time.time(),
+                "status_reason": "",
+            }
+        )
+        return (
+            current.model_copy(
+                update={
+                    "state": "outline_approved",
+                    "revisions": _replace_revision(current, draft),
+                }
+            ),
+            None,
+        )
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+def _reverify(
+    store: CourseStore,
+    course: Course,
+    revision: CourseRevision,
+    pin: SourcePin,
+) -> list[Evidence]:
+    """Re-verify every citation now; a stale source marks the revision stale.
+
+    ``store`` is threaded through so the stale marker lands in the caller's own
+    workspace. A refusal must never write into a different account's store.
+    """
+
+    try:
+        src.ensure_unchanged(pin)
+        verified = src.verify_revision_evidence(revision, course.sources)
+    except src.SourceError as exc:
+        _mark_stale(store=store, course=course, reason=exc.code)
+        raise CourseFactoryUnavailable(exc.code, str(exc)) from exc
+    if any(not item.verified for item in verified):
+        # Leave the verdicts on the revision so the reviewer can see exactly
+        # which quote no longer matches, then refuse.
+        raise CourseFactoryUnavailable(
+            "unverified_evidence", "A citation no longer matches the stored source."
+        )
+    return verified
+
+
+def _mark_stale(*, store: CourseStore, course: Course, reason: str) -> None:
+    """Record why the revision can no longer be approved. Never raises upward."""
+
+    def apply(current: Course) -> tuple[Course, None]:
+        draft = current.current().model_copy(update={"state": "stale", "status_reason": reason})
+        state = "published" if current.published_revision else "stale"
+        return (
+            current.model_copy(
+                update={"state": state, "revisions": _replace_revision(current, draft)}
+            ),
+            None,
+        )
+
+    try:
+        store.mutate(course.id, apply)
+    except Exception:  # pragma: no cover - best effort, the refusal already happened
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Lessons
+# ---------------------------------------------------------------------------
+
+
+def generate_lessons(
+    store: CourseStore | None = None,
+    course_id: str = "",
+    *,
+    request_id: str,
+    module_ids: list[str] | None = None,
+) -> tuple[Course, CourseGenerationJob]:
+    """Draft one lesson per approved module. Never publishes, never grades."""
+
+    store = _base_store(store)
+    request_id = _clean(request_id, 160)
+    if not request_id:
+        raise CourseFactoryError("request_id_required", "A request id is required.")
+    course = store.load(course_id)
+    revision = _revision(course)
+    if revision.state not in (
+        "outline_approved",
+        "lessons_needs_review",
+        "approved",
+        "published",
+    ):
+        raise CourseFactoryConflict(
+            "outline_not_approved", "Approve the outline before generating lessons."
+        )
+    if revision.state == "published":
+        raise CourseFactoryConflict(
+            "revision_immutable", "This revision is published. Start a new revision."
+        )
+    pin = _resolve_source_pin(course)
+    wanted = [m for m in revision.outline.modules if not module_ids or m.id in set(module_ids)]
+    if not wanted:
+        raise CourseFactoryError("module_required", "Choose at least one module.")
+
+    job, created = store.start_job(
+        course_id=course.id,
+        revision=revision.number,
+        kind="lessons",
+        request_id=request_id,
+        payload={"stage": "queued", "modules": len(wanted)},
+    )
+    if not created:
+        return course, job
+    course, _ = store.mutate(
+        course.id, lambda current: (current.model_copy(update={"state": "lessons_generating"}), None)
+    )
+
+    try:
+        generator, reason = gen.resolve_generator()
+        if generator is None:
+            raise CourseFactoryUnavailable(
+                reason or "provider_not_approved",
+                "Course generation is not enabled in this deployment.",
+            )
+        store.update_job(job.id, state="running", stage="reading_source")
+        pages = _source_pages_for(pin, max(len(wanted), 1))
+        lessons: list[Lesson] = []
+        bucket: list[Evidence] = list(revision.evidence)
+        for module in wanted:
+            store.update_job(job.id, stage="generating", progress={"module": module.title})
+            raw = _run(generator.lesson(gen.LessonRequest(
+                language=revision.language,
+                source_title=pin.title,
+                module_title=module.title,
+                module_purpose=module.purpose,
+                objective_texts=tuple(objective.text for objective in module.objectives),
+                concept_names=tuple(concept.name for concept in module.concepts),
+                pages=pages,
+            )))
+            lessons.append(_build_lesson(module, _parse_json(raw), pin, bucket))
+        store.update_job(job.id, stage="validating")
+        cycle = _prerequisite_cycle(revision.outline.modules, revision.outline.prerequisites)
+        if cycle:
+            raise CourseGenerationFailed("prerequisite_cycle", "The outline prerequisites now cycle.")
+
+        def apply(current: Course) -> tuple[Course, None]:
+            draft = current.current()
+            merged = {lesson.module_id: lesson for lesson in draft.lessons}
+            for lesson in lessons:
+                merged[lesson.module_id] = lesson
+            draft = draft.model_copy(
+                update={
+                    "state": "lessons_needs_review",
+                    "lessons": [merged[key] for key in sorted(merged)],
+                    "evidence": bucket,
+                    "status_reason": "",
+                }
+            )
+            return (
+                current.model_copy(
+                    update={
+                        "state": "lessons_needs_review",
+                        "revisions": _replace_revision(current, draft),
+                    }
+                ),
+                None,
+            )
+
+        course, _ = store.mutate(course.id, apply)
+        job = store.update_job(
+            job.id,
+            state="succeeded",
+            stage="succeeded",
+            progress={"lessons": len(lessons)},
+        )
+        return course, job
+    except CourseFactoryError as exc:
+        _fail(store, job.id, course.id, exc.code, str(exc))
+        raise
+    except src.SourceError as exc:
+        _fail(store, job.id, course.id, exc.code, str(exc))
+        raise CourseFactoryUnavailable(exc.code, str(exc)) from exc
+    except Exception as exc:
+        code = _failure_code(exc)
+        _fail(store, job.id, course.id, code, "Generation failed.")
+        raise CourseGenerationFailed(code, "Generation failed.") from exc
+
+
+def _build_lesson(module: OutlineModule, data: dict[str, Any], pin: SourcePin, bucket: list[Evidence]) -> Lesson:
+    lesson_id = f"l_{module.id}"
+    blocks: list[LessonBlock] = []
+    warnings: list[LessonWarning] = []
+    for index, raw in enumerate((data.get("blocks") or [])[: gen.MAX_LESSON_BLOCKS]):
+        if not isinstance(raw, dict):
+            continue
+        body = _clean(raw.get("body"), MAX_BLOCK_BODY)
+        if not body:
+            continue
+        evidence_ids, extra = _collect_evidence(
+            pin, bucket, raw.get("evidence"), prefix=f"{lesson_id}b{index + 1}e"
+        )
+        bucket.extend(extra)
+        block_id = f"b{index + 1}"
+        if not evidence_ids:
+            warnings.append(
+                LessonWarning(
+                    code="section_without_evidence",
+                    detail=f"Section {block_id} has no citation to the source.",
+                )
+            )
+        elif not any(item.verified for item in extra):
+            warnings.append(
+                LessonWarning(
+                    code="unverified_citation",
+                    detail=f"Section {block_id} cites text the server could not find.",
+                )
+            )
+        blocks.append(
+            LessonBlock(
+                id=block_id,
+                heading=_clean(raw.get("heading"), 200) or _clean(module.title, 200),
+                body=body,
+                evidence_ids=evidence_ids,
+            )
+        )
+    if not blocks:
+        raise CourseGenerationFailed("lesson_empty", "The generator proposed no lesson content.")
+    return Lesson(
+        id=lesson_id,
+        module_id=module.id,
+        title=_clean(data.get("title"), MAX_TITLE) or module.title,
+        state="needs_review",
+        objectives=[objective.id for objective in module.objectives],
+        blocks=blocks,
+        key_concepts=[_clean(item, MAX_CONCEPT) for item in _str_list(data.get("key_concepts"))],
+        summary=_clean(data.get("summary"), MAX_SUMMARY),
+        review_prompts=[_clean(item, 300) for item in _str_list(data.get("review_prompts"))],
+        warnings=warnings,
+    )
+
+
+def update_lesson(
+    store: CourseStore | None = None,
+    course_id: str = "",
+    *,
+    lesson_id: str,
+    payload: dict[str, Any],
+) -> Course:
+    """Owner edit of a lesson draft. Approved lessons are not editable."""
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    revision = _require_editable(course)
+    lesson = next((item for item in revision.lessons if item.id == lesson_id), None)
+    if lesson is None:
+        raise CourseFactoryNotFound("lesson_not_found", "That lesson was not found.")
+    if lesson.state == "approved":
+        raise CourseFactoryConflict(
+            "lesson_immutable",
+            "This lesson is approved. Start a new revision to change it.",
+        )
+    blocks: list[LessonBlock] = []
+    raw_blocks = payload.get("blocks")
+    if not isinstance(raw_blocks, list) or not raw_blocks:
+        raise CourseFactoryError("blocks_required", "A lesson needs at least one section.", "blocks")
+    for index, raw in enumerate(raw_blocks[: gen.MAX_LESSON_BLOCKS]):
+        if not isinstance(raw, dict):
+            continue
+        body = _clean(raw.get("body"), MAX_BLOCK_BODY)
+        if not body:
+            continue
+        blocks.append(
+            LessonBlock(
+                id=f"b{index + 1}",
+                heading=_clean(raw.get("heading"), 200),
+                body=body,
+                evidence_ids=_str_list(raw.get("evidence_ids")),
+            )
+        )
+    if not blocks:
+        raise CourseFactoryError("blocks_required", "A lesson needs at least one section.", "blocks")
+    evidence_ids = {item.id for item in revision.evidence}
+    for block in blocks:
+        for wanted in block.evidence_ids:
+            if wanted not in evidence_ids:
+                raise CourseFactoryError(
+                    "evidence_unknown", "A section cites evidence this revision does not hold."
+                )
+    updated = lesson.model_copy(
+        update={
+            "title": _clean(payload.get("title"), MAX_TITLE) or lesson.title,
+            "blocks": blocks,
+            "summary": _clean(payload.get("summary"), MAX_SUMMARY),
+            "review_prompts": [p for p in _str_list(payload.get("review_prompts"))],
+            "state": "needs_review",
+            "updated_at": time.time(),
+        }
+    )
+
+    def apply(current: Course) -> tuple[Course, None]:
+        draft = current.current()
+        draft = draft.model_copy(
+            update={
+                "lessons": [updated if item.id == lesson_id else item for item in draft.lessons],
+                "status_reason": "",
+            }
+        )
+        return (
+            current.model_copy(update={"revisions": _replace_revision(current, draft)}),
+            None,
+        )
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+def _lesson_problems(lesson: Lesson, evidence: list[Evidence]) -> list[str]:
+    verified = {item.id for item in evidence if item.verified}
+    problems: list[str] = []
+    if not lesson.blocks:
+        problems.append("lesson_empty")
+    if any(not block.evidence_ids for block in lesson.blocks):
+        problems.append("section_without_evidence")
+    used = {item for block in lesson.blocks for item in block.evidence_ids}
+    if not used:
+        problems.append("lesson_without_evidence")
+    if used - verified:
+        problems.append("unverified_evidence")
+    return problems
+
+
+def approve_lesson(
+    store: CourseStore | None = None,
+    course_id: str = "",
+    *,
+    lesson_id: str,
+) -> Course:
+    """Owner action: approve one lesson after re-checking its citations."""
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    revision = _revision(course)
+    lesson = next((item for item in revision.lessons if item.id == lesson_id), None)
+    if lesson is None:
+        raise CourseFactoryNotFound("lesson_not_found", "That lesson was not found.")
+    if lesson.state == "approved":
+        return course
+    if lesson.state not in ("needs_review", "draft"):
+        raise CourseFactoryConflict("lesson_not_ready", "This lesson is not waiting for approval.")
+    pin = _resolve_source_pin(course)
+    verified = _reverify(store, course, revision, pin)
+    problems = _lesson_problems(lesson, verified)
+    if problems:
+        raise CourseFactoryError(problems[0], "This lesson cannot be approved yet.")
+
+    def apply(current: Course) -> tuple[Course, None]:
+        draft = current.current().model_copy(update={"evidence": verified})
+        draft = draft.model_copy(
+            update={
+                "lessons": [
+                    item.model_copy(update={"state": "approved", "approved_at": time.time()})
+                    if item.id == lesson_id
+                    else item
+                    for item in draft.lessons
+                ]
+            }
+        )
+        all_approved = bool(draft.lessons) and all(
+            item.state == "approved" for item in draft.lessons
+        )
+        if all_approved:
+            draft = draft.model_copy(update={"state": "approved", "approved_at": time.time()})
+        return (
+            current.model_copy(
+                update={
+                    "state": "ready_for_publication" if all_approved else "lessons_needs_review",
+                    "revisions": _replace_revision(current, draft),
+                }
+            ),
+            None,
+        )
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+def reject_lesson(
+    store: CourseStore | None = None, course_id: str = "", *, lesson_id: str
+) -> Course:
+    """Owner action: keep the lesson out of publication, without deleting it."""
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    revision = _require_editable(course)
+    if not any(item.id == lesson_id for item in revision.lessons):
+        raise CourseFactoryNotFound("lesson_not_found", "That lesson was not found.")
+
+    def apply(current: Course) -> tuple[Course, None]:
+        draft = current.current()
+        draft = draft.model_copy(
+            update={
+                "lessons": [
+                    item.model_copy(update={"state": "rejected"})
+                    if item.id == lesson_id
+                    else item
+                    for item in draft.lessons
+                ],
+                "state": "lessons_needs_review",
+            }
+        )
+        return (
+            current.model_copy(
+                update={
+                    "state": "lessons_needs_review",
+                    "revisions": _replace_revision(current, draft),
+                }
+            ),
+            None,
+        )
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+# ---------------------------------------------------------------------------
+# Publication and revisioning
+# ---------------------------------------------------------------------------
+
+
+def publish(store: CourseStore | None = None, course_id: str = "", *, request_id: str = "") -> Course:
+    """Owner action: make one approved revision learner-visible.
+
+    Idempotent: publishing an already-published revision returns it unchanged
+    instead of writing a second publication event.
+    """
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    revision = _revision(course)
+    if revision.state == "published" and course.published_revision == revision.number:
+        return course
+    if revision.state != "approved":
+        raise CourseFactoryConflict(
+            "revision_not_approved", "Only an approved revision can be published."
+        )
+    pin = _resolve_source_pin(course)
+    verified = _reverify(store, course, revision, pin)
+    for lesson in revision.lessons:
+        problems = _lesson_problems(lesson, verified)
+        if problems:
+            raise CourseFactoryError(
+                problems[0], "A lesson no longer matches the source and cannot be published."
+            )
+
+    def apply(current: Course) -> tuple[Course, None]:
+        now = time.time()
+        draft = current.current().model_copy(
+            update={"state": "published", "published_at": now, "evidence": verified}
+        )
+        revisions = [
+            item.model_copy(update={"state": "superseded", "superseded_by": draft.number})
+            if item.number != draft.number and item.state == "published"
+            else (draft if item.number == draft.number else item)
+            for item in current.revisions
+        ]
+        return (
+            current.model_copy(
+                update={
+                    "state": "published",
+                    "published_revision": draft.number,
+                    "revisions": revisions,
+                    "title": draft.outline.title or current.title,
+                }
+            ),
+            None,
+        )
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+def revise(store: CourseStore | None = None, course_id: str = "") -> Course:
+    """Open the next revision from published content. The published one keeps serving."""
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    revision = _revision(course)
+    if not course.published_revision:
+        raise CourseFactoryConflict("not_published", "Publish this course before revising it.")
+    if revision.state not in ("published",):
+        raise CourseFactoryConflict(
+            "revision_in_progress", "This course already has a draft revision in progress."
+        )
+
+    def apply(current: Course) -> tuple[Course, None]:
+        published = current.published()
+        if published is None:  # pragma: no cover - guarded above
+            raise CourseFactoryConflict("not_published", "This course has no published revision.")
+        number = max(item.number for item in current.revisions) + 1
+        draft = published.model_copy(
+            update={
+                "number": number,
+                "state": "outline_needs_review",
+                "approved_at": 0.0,
+                "published_at": 0.0,
+                "superseded_by": 0,
+                "created_at": time.time(),
+                "status_reason": "",
+                "lessons": [
+                    lesson.model_copy(update={"state": "needs_review", "approved_at": 0.0})
+                    for lesson in published.lessons
+                ],
+            }
+        )
+        return (
+            current.model_copy(
+                update={
+                    "current_revision": number,
+                    "revisions": [*current.revisions, draft],
+                }
+            ),
+            None,
+        )
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+def delete_course(store: CourseStore | None = None, course_id: str = "") -> None:
+    store = _base_store(store)
+    store.delete(course_id)
+
+
+# ---------------------------------------------------------------------------
+# Reads
+# ---------------------------------------------------------------------------
+
+
+def list_courses(store: CourseStore | None = None) -> dict[str, Any]:
+    store = _base_store(store)
+    courses = store.list_courses()
+    return {
+        "courses": [public_course(course, jobs=store.list_jobs(course.id, limit=1)) for course in courses],
+        "count": len(courses),
+    }
+
+
+def get_course(store: CourseStore | None = None, course_id: str = "") -> dict[str, Any]:
+    store = _base_store(store)
+    course = store.load(course_id)
+    return public_course(course, jobs=store.list_jobs(course.id))
+
+
+def public_course(course: Course, *, jobs: list[CourseGenerationJob] | None = None) -> dict[str, Any]:
+    """The owner's view. Includes drafts, warnings and job history."""
+
+    revision = course.current()
+    published = course.published()
+    payload = course.model_dump(mode="json")
+    payload["revision"] = revision.model_dump(mode="json")
+    payload["has_unpublished_changes"] = bool(published) and revision.number != course.published_revision
+    payload["published"] = published.model_dump(mode="json") if published else None
+    payload["jobs"] = [job.model_dump(mode="json") for job in (jobs or [])]
+    payload["allowed_actions"] = allowed_actions(course)
+    payload["pending_evidence_problems"] = [
+        {"id": item.id, "page": item.page, "problem": item.problem}
+        for item in revision.evidence
+        if not item.verified
+    ]
+    return payload
+
+
+def allowed_actions(course: Course) -> list[str]:
+    """What the UI may offer. Computed on the server so a draft cannot look
+    publishable in one browser and not in another."""
+
+    revision = course.current()
+    actions: list[str] = []
+    if revision.state in ("draft",) and course.sources:
+        actions.append("generate_outline")
+    if revision.state in ("draft", "outline_needs_review", "outline_approved"):
+        actions.append("edit_outline")
+    if revision.state == "outline_needs_review" and not _outline_problems(
+        revision.outline, revision.evidence
+    ):
+        actions.append("approve_outline")
+    if revision.state == "outline_approved":
+        actions.append("generate_lessons")
+    if revision.state in ("lessons_needs_review", "outline_approved"):
+        actions.append("edit_lessons")
+        if any(lesson.state == "needs_review" for lesson in revision.lessons):
+            actions.append("approve_lesson")
+            actions.append("reject_lesson")
+    if revision.state == "approved" and course.published_revision != revision.number:
+        actions.append("publish")
+    if course.published_revision and revision.state == "published":
+        actions.append("revise")
+    if revision.state == "stale":
+        actions.append("start_over")
+    return actions
+
+
+def learner_view(course: Course) -> dict[str, Any]:
+    """Only the published revision, and only what a learner needs to read.
+
+    Drafts, warnings, job history and unverified citations never appear here:
+    an unapproved lesson must not be reachable by any URL this returns.
+    """
+
+    published = course.published()
+    if published is None:
+        raise CourseFactoryNotFound("not_published", "This course is not published.")
+    evidence = {item.id: item for item in published.evidence if item.verified}
+    modules = []
+    for module in published.outline.modules:
+        lesson = published.lesson_for_module(module.id)
+        if lesson is None or lesson.state != "approved":
+            continue
+        citations = sorted(
+            {
+                item
+                for block in lesson.blocks
+                for item in block.evidence_ids
+                if item in evidence
+            }
+        )
+        modules.append(
+            {
+                "id": module.id,
+                "title": module.title,
+                "order": module.order,
+                "purpose": module.purpose,
+                "objectives": [objective.text for objective in module.objectives],
+                "lesson": {
+                    "id": lesson.id,
+                    "title": lesson.title,
+                    "summary": lesson.summary,
+                    "blocks": [
+                        {
+                            "id": block.id,
+                            "heading": block.heading,
+                            "body": block.body,
+                            "citations": [evidence[item].id for item in block.evidence_ids if item in evidence],
+                        }
+                        for block in lesson.blocks
+                    ],
+                    "key_concepts": lesson.key_concepts,
+                    "review_prompts": lesson.review_prompts,
+                },
+                "citations": [
+                    {
+                        "id": evidence[item].id,
+                        "page": evidence[item].page,
+                        "quote": evidence[item].quote,
+                    }
+                    for item in citations
+                ],
+            }
+        )
+    return {
+        "id": course.id,
+        "title": published.outline.title or course.title,
+        "description": published.outline.description,
+        "level": published.outline.level,
+        "language": published.language,
+        "published_at": published.published_at,
+        "modules": modules,
+    }
+
+
+__all__ = [
+    "CourseFactoryConflict",
+    "CourseFactoryError",
+    "CourseFactoryNotFound",
+    "CourseFactoryUnavailable",
+    "CourseGenerationFailed",
+    "allowed_actions",
+    "approve_lesson",
+    "approve_outline",
+    "create_course",
+    "delete_course",
+    "generate_lessons",
+    "generate_outline",
+    "get_course",
+    "learner_view",
+    "list_courses",
+    "public_course",
+    "publish",
+    "reject_lesson",
+    "revise",
+    "update_lesson",
+    "update_outline",
+]

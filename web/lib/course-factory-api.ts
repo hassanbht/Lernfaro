@@ -1,0 +1,283 @@
+import { apiFetch, apiUrl } from '@/lib/api'
+
+const ROOT = '/api/course-factory'
+
+export interface CourseSource {
+  kb_ref: string
+  document_key: string
+  title: string
+  source_digest: string
+  page_count: number
+  pinned_at: number
+}
+
+export interface Evidence {
+  id: string
+  kb_ref: string
+  document_key: string
+  page: number
+  quote: string
+  verified: boolean
+  problem: string
+}
+
+export interface OutlineConcept {
+  id: string
+  name: string
+  evidence_ids: string[]
+}
+
+export interface OutlineObjective {
+  id: string
+  text: string
+  concept_ids: string[]
+  evidence_ids: string[]
+}
+
+export type PrerequisiteStatus = 'suggested' | 'accepted' | 'rejected'
+
+export interface Prerequisite {
+  id: string
+  prerequisite_concept_id: string
+  dependent_concept_id: string
+  rationale: string
+  basis: 'source_sequence' | 'model_suggestion' | 'owner_edited'
+  status: PrerequisiteStatus
+  evidence_ids: string[]
+}
+
+export interface OutlineModule {
+  id: string
+  title: string
+  order: number
+  purpose: string
+  objectives: OutlineObjective[]
+  concepts: OutlineConcept[]
+  evidence_ids: string[]
+}
+
+export interface CourseOutline {
+  title: string
+  description: string
+  level: string
+  modules: OutlineModule[]
+  prerequisites: Prerequisite[]
+}
+
+export interface LessonBlock {
+  id: string
+  heading: string
+  body: string
+  evidence_ids: string[]
+}
+
+export interface LessonWarning {
+  code: string
+  detail: string
+}
+
+export type LessonState = 'draft' | 'needs_review' | 'approved' | 'rejected' | 'stale'
+
+export interface Lesson {
+  id: string
+  module_id: string
+  title: string
+  state: LessonState
+  objectives: string[]
+  blocks: LessonBlock[]
+  key_concepts: string[]
+  summary: string
+  review_prompts: string[]
+  warnings: LessonWarning[]
+  approved_at: number
+}
+
+export interface CourseRevision {
+  number: number
+  state: string
+  language: string
+  outline: CourseOutline
+  lessons: Lesson[]
+  evidence: Evidence[]
+  created_at: number
+  approved_at: number
+  published_at: number
+  status_reason: string
+}
+
+export interface GenerationJob {
+  id: string
+  course_id: string
+  revision: number
+  kind: 'outline' | 'lessons'
+  state: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
+  stage: string
+  error_code: string
+  created_at: number
+  updated_at: number
+  finished_at: number
+}
+
+export interface Course {
+  id: string
+  title: string
+  state: string
+  sources: CourseSource[]
+  current_revision: number
+  published_revision: number
+  revision: CourseRevision
+  published: CourseRevision | null
+  has_unpublished_changes: boolean
+  jobs: GenerationJob[]
+  allowed_actions: string[]
+  pending_evidence_problems: { id: string; page: number; problem: string }[]
+  created_at: number
+  updated_at: number
+  version: number
+}
+
+export interface LearnerCitation {
+  id: string
+  page: number
+  quote: string
+}
+
+export interface LearnerModule {
+  id: string
+  title: string
+  order: number
+  purpose: string
+  objectives: string[]
+  lesson: {
+    id: string
+    title: string
+    summary: string
+    blocks: { id: string; heading: string; body: string; citations: string[] }[]
+    key_concepts: string[]
+    review_prompts: string[]
+  }
+  citations: LearnerCitation[]
+}
+
+export interface PublishedCourse {
+  id: string
+  title: string
+  description: string
+  level: string
+  language: string
+  published_at: number
+  modules: LearnerModule[]
+}
+
+export interface SourceOption {
+  kb_ref: string
+  kb_name: string
+  document_key: string
+  title: string
+  page_count: number
+}
+
+export interface GenerationStatus {
+  enabled: boolean
+  reason: string
+  provider: string
+  model: string
+  languages: string[]
+  test_provider: boolean
+}
+
+export class CourseFactoryError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public code = ''
+  ) {
+    super(message)
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await apiFetch(apiUrl(`${ROOT}${path}`), { cache: 'no-store', ...init })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    const detail = body?.detail
+    const code = typeof detail === 'object' && detail ? String(detail.code || '') : ''
+    const message =
+      typeof detail === 'string'
+        ? detail
+        : typeof detail === 'object' && detail && detail.message
+          ? String(detail.message)
+          : `Request failed: ${response.status}`
+    throw new CourseFactoryError(message, response.status, code)
+  }
+  if (response.status === 204) return undefined as T
+  return (await response.json()) as T
+}
+
+const json = (body: unknown, method = 'POST'): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+export const generationStatus = () => request<GenerationStatus>('/status')
+export const sourceOptions = () => request<{ sources: SourceOption[] }>('/sources')
+export const listCourses = () => request<{ courses: Course[]; count: number }>('/courses')
+export const getCourse = (id: string) => request<Course>(`/courses/${encodeURIComponent(id)}`)
+export const deleteCourse = (id: string) =>
+  request<void>(`/courses/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+export const createCourse = (body: {
+  kb_ref: string
+  document_key: string
+  title?: string
+  language?: string
+  level?: string
+}) => request<Course>('/courses', json(body))
+
+export const generateOutline = (id: string, body: { request_id: string; language?: string; guidance?: string }) =>
+  request<Course & { job: GenerationJob }>(`/courses/${encodeURIComponent(id)}/outline/generate`, json(body))
+
+export const updateOutline = (
+  id: string,
+  body: {
+    title?: string
+    description?: string
+    level?: string
+    modules?: unknown[]
+    prerequisites?: unknown[]
+  }
+) => request<Course>(`/courses/${encodeURIComponent(id)}/outline`, json(body, 'PATCH'))
+
+export const approveOutline = (id: string) =>
+  request<Course>(`/courses/${encodeURIComponent(id)}/outline/approve`, json({}))
+
+export const generateLessons = (id: string, body: { request_id: string; module_ids?: string[] }) =>
+  request<Course & { job: GenerationJob }>(`/courses/${encodeURIComponent(id)}/lessons/generate`, json(body))
+
+export const updateLesson = (
+  id: string,
+  lessonId: string,
+  body: { title?: string; summary?: string; review_prompts?: string[]; blocks?: unknown[] }
+) => request<Course>(`/courses/${encodeURIComponent(id)}/lessons/${encodeURIComponent(lessonId)}`, json(body, 'PATCH'))
+
+export const approveLesson = (id: string, lessonId: string) =>
+  request<Course>(`/courses/${encodeURIComponent(id)}/lessons/${encodeURIComponent(lessonId)}/approve`, json({}))
+
+export const rejectLesson = (id: string, lessonId: string) =>
+  request<Course>(`/courses/${encodeURIComponent(id)}/lessons/${encodeURIComponent(lessonId)}/reject`, json({}))
+
+export const publishCourse = (id: string) =>
+  request<Course>(`/courses/${encodeURIComponent(id)}/publish`, json({}))
+
+export const reviseCourse = (id: string) =>
+  request<Course>(`/courses/${encodeURIComponent(id)}/revise`, json({}))
+
+export const learnerCourse = (id: string) =>
+  request<PublishedCourse>(`/courses/${encodeURIComponent(id)}/learner`)
+
+/** A request id the server can treat as idempotent across a double click. */
+export function newRequestId(prefix: string): string {
+  const random = globalThis.crypto?.randomUUID?.()
+  return random ? `${prefix}-${random}` : `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}

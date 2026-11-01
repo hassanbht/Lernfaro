@@ -1002,6 +1002,10 @@ def _learning_surface_for_path(
         # the router already scopes every record to the current account, so
         # all methods (including progress PATCH/POST) belong to "chat".
         ("/api/mastery-paths", "chat"),
+        # Course Factory drafts are the learner's own private material, so
+        # they belong to the same "chat" learning surface as everything the
+        # learner generates for themselves.
+        ("/api/course-factory", "chat"),
     ):
         if normalized == root or normalized.startswith(f"{root}/"):
             return surface

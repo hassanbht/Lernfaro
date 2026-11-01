@@ -1,0 +1,895 @@
+'use client'
+
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
+import { useTranslation } from 'react-i18next'
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  FileText,
+  Loader2,
+  Send,
+  Sparkles,
+  X,
+} from 'lucide-react'
+import { LearningErrorState, LearningShell } from '@/components/learning/LearningShell'
+import {
+  approveLesson,
+  approveOutline,
+  generateLessons,
+  generateOutline,
+  getCourse,
+  learnerCourse,
+  newRequestId,
+  publishCourse,
+  rejectLesson,
+  reviseCourse,
+  updateLesson,
+  updateOutline,
+  type Course,
+  type LearnerModule,
+  type Lesson,
+  type OutlineModule,
+  type Prerequisite,
+} from '@/lib/course-factory-api'
+import {
+  courseStateLabel,
+  courseTone,
+  evidenceById,
+  lessonStateLabel,
+  toneClass,
+} from '@/lib/course-factory-display'
+
+/**
+ * The review surface.
+ *
+ * Three rules are visible here rather than only enforced in the API: a citation
+ * shows its own verification verdict; an approval button exists only when the
+ * server says the action is allowed; and the learner preview renders published
+ * content from the published revision, never the draft being edited.
+ */
+export function CourseReview({ courseId }: { courseId: string }) {
+  const { t } = useTranslation()
+  const [course, setCourse] = useState<Course | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState('')
+  const [published, setPublished] = useState<LearnerModule[] | null>(null)
+  const [publicTitle, setPublicTitle] = useState('')
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await getCourse(courseId)
+      setCourse(next)
+      setError('')
+      if (next.published_revision > 0) {
+        const learner = await learnerCourse(courseId).catch(() => null)
+        setPublished(learner?.modules ?? null)
+        setPublicTitle(learner?.title ?? '')
+      } else {
+        setPublished(null)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }, [courseId])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  const run = useCallback(
+    async (label: string, action: () => Promise<unknown>) => {
+      setBusy(label)
+      setError('')
+      try {
+        await action()
+        await refresh()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy('')
+      }
+    },
+    [refresh]
+  )
+
+  if (!course) {
+    return (
+      <LearningShell title={t('Course Factory')} subtitle="">
+        {error ? <LearningErrorState message={error} onRetry={() => void refresh()} /> : (
+          <p role="status" className="text-sm text-[var(--muted-foreground)]">
+            {t('Loading…')}
+          </p>
+        )}
+      </LearningShell>
+    )
+  }
+
+  const revision = course.revision
+  const can = (action: string) => course.allowed_actions.includes(action)
+  const evidence = evidenceById(revision.evidence)
+
+  return (
+    <LearningShell
+      title={revision.outline.title || course.title}
+      subtitle={
+        <span className="flex flex-wrap items-center gap-2 text-xs">
+          <span className={`rounded-full border px-2 py-0.5 ${toneClass(courseTone(course.state))}`}>
+            {t(courseStateLabel(course.state))}
+          </span>
+          <span>
+            {t('Revision {{number}}', { number: revision.number })}
+            {course.published_revision
+              ? ` · ${t('published revision {{number}}', { number: course.published_revision })}`
+              : ` · ${t('nothing published yet')}`}
+          </span>
+          {course.has_unpublished_changes && (
+            <span className="text-[var(--muted-foreground)]">
+              {t('Your published course keeps serving the earlier revision.')}
+            </span>
+          )}
+        </span>
+      }
+      action={
+        <Link
+          href="/course-factory"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm hover:bg-[var(--muted)]/60"
+        >
+          <ArrowLeft size={14} className="rtl:rotate-180" />
+          {t('All courses')}
+        </Link>
+      }
+    >
+      {error && <LearningErrorState message={error} onRetry={() => void refresh()} />}
+
+      <SourcePanel course={course} />
+
+      {revision.status_reason && (
+        <p
+          role="alert"
+          className={`mt-4 flex items-start gap-2 rounded-xl border p-3 text-sm ${toneClass('error')}`}
+        >
+          <AlertCircle size={16} className="mt-0.5 shrink-0" />
+          <span>
+            {revision.state === 'stale'
+              ? t(
+                  'The source changed or is no longer available, so this revision cannot be approved or published. Its citations no longer match the stored document.'
+                )
+              : t('The last generation attempt failed ({{code}}).', {
+                  code: revision.status_reason,
+                })}
+          </span>
+        </p>
+      )}
+
+      <ActionBar course={course} busy={busy} run={run} can={can} />
+
+      {revision.outline.modules.length === 0 ? (
+        <EmptyOutline course={course} busy={busy} run={run} />
+      ) : (
+        <>
+          <OutlineEditor
+            key={`${revision.number}:${revision.state}:${revision.outline.title}:${revision.outline.modules.length}`}
+            course={course}
+            busy={busy}
+            can={can}
+            run={run}
+            evidence={evidence}
+          />
+          <LessonsPanel course={course} busy={busy} can={can} run={run} evidence={evidence} />
+        </>
+      )}
+
+      {published && (
+        <section aria-labelledby="published-course" className="mt-10">
+          <h2 id="published-course" className="mb-3 text-[13.5px] font-semibold">
+            {t('What a learner sees')}
+            {publicTitle ? ` · ${publicTitle}` : ''}
+          </h2>
+          <PublishedPreview modules={published} />
+        </section>
+      )}
+
+      <JobHistory course={course} />
+    </LearningShell>
+  )
+}
+
+function SourcePanel({ course }: { course: Course }) {
+  const { t } = useTranslation()
+  const source = course.sources[0]
+  if (!source) return null
+  return (
+    <section className="rounded-xl border border-[var(--border)] p-3 text-sm">
+      <p className="flex flex-wrap items-center gap-2">
+        <FileText size={15} className="text-[var(--muted-foreground)]" />
+        <span className="font-medium">{source.title}</span>
+        <span className="text-xs text-[var(--muted-foreground)]">
+          {t('{{count}} pages · pinned to SHA-256 {{digest}}…', {
+            count: source.page_count,
+            digest: source.source_digest.slice(0, 12),
+          })}
+        </span>
+      </p>
+      <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+        {t(
+          'Every citation is checked against this exact version. If the document changes, approval stops working until you rebuild the course.'
+        )}
+      </p>
+    </section>
+  )
+}
+
+function ActionBar({
+  course,
+  busy,
+  run,
+  can,
+}: {
+  course: Course
+  busy: string
+  run: (label: string, action: () => Promise<unknown>) => Promise<void>
+  can: (action: string) => boolean
+}) {
+  const { t } = useTranslation()
+  const buttons: { key: string; label: string; action: () => Promise<unknown>; primary?: boolean }[] = []
+  if (can('generate_outline')) {
+    buttons.push({
+      key: 'outline',
+      label: t('Propose an outline'),
+      primary: true,
+      action: () => generateOutline(course.id, { request_id: newRequestId('outline') }),
+    })
+  }
+  if (can('approve_outline')) {
+    buttons.push({
+      key: 'approve-outline',
+      label: t('Approve outline'),
+      primary: true,
+      action: () => approveOutline(course.id),
+    })
+  }
+  if (can('generate_lessons')) {
+    buttons.push({
+      key: 'lessons',
+      label: t('Draft lessons'),
+      primary: true,
+      action: () => generateLessons(course.id, { request_id: newRequestId('lessons') }),
+    })
+  }
+  if (can('publish')) {
+    buttons.push({
+      key: 'publish',
+      label: t('Publish this revision'),
+      primary: true,
+      action: () => publishCourse(course.id),
+    })
+  }
+  if (can('revise')) {
+    buttons.push({
+      key: 'revise',
+      label: t('Start a new revision'),
+      action: () => reviseCourse(course.id),
+    })
+  }
+  if (!buttons.length) return null
+  return (
+    <div className="mt-4 flex flex-wrap gap-2">
+      {buttons.map(button => (
+        <button
+          key={button.key}
+          type="button"
+          disabled={Boolean(busy)}
+          onClick={() => void run(button.key, button.action)}
+          className={
+            button.primary
+              ? 'inline-flex items-center gap-1.5 rounded-lg bg-[var(--foreground)] px-3 py-1.5 text-sm font-medium text-[var(--background)] disabled:opacity-40'
+              : 'inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-40'
+          }
+        >
+          {busy === button.key ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+          {button.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function EmptyOutline({
+  course,
+  busy,
+  run,
+}: {
+  course: Course
+  busy: string
+  run: (label: string, action: () => Promise<unknown>) => Promise<void>
+  can?: (action: string) => boolean
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="mt-8 rounded-xl border border-dashed border-[var(--border)] px-4 py-8 text-center">
+      <p className="text-sm">{t('This course has no outline yet.')}</p>
+      <p className="mx-auto mt-1 max-w-lg text-xs text-[var(--muted-foreground)]">
+        {t(
+          'An outline is proposed from the document and always waits for your review. Nothing is written to the learner side by generating it.'
+        )}
+      </p>
+      {course.allowed_actions.includes('generate_outline') && (
+        <button
+          type="button"
+          disabled={Boolean(busy)}
+          onClick={() =>
+            void run('outline', () =>
+              generateOutline(course.id, { request_id: newRequestId('outline') })
+            )
+          }
+          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[var(--foreground)] px-3 py-1.5 text-sm font-medium text-[var(--background)]"
+        >
+          <Sparkles size={14} /> {t('Propose an outline')}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function OutlineEditor({
+  course,
+  busy,
+  can,
+  run,
+  evidence,
+}: {
+  course: Course
+  busy: string
+  can: (action: string) => boolean
+  run: (label: string, action: () => Promise<unknown>) => Promise<void>
+  evidence: Map<string, { id: string; page: number; quote: string; verified: boolean; problem: string }>
+}) {
+  const { t } = useTranslation()
+  const revision = course.revision
+  const [title, setTitle] = useState(revision.outline.title)
+  const [description, setDescription] = useState(revision.outline.description)
+  const [level, setLevel] = useState(revision.outline.level)
+  const [modules, setModules] = useState<OutlineModule[]>(revision.outline.modules)
+  const [prerequisites, setPrerequisites] = useState<Prerequisite[]>(revision.outline.prerequisites)
+  // Seeded once per revision: the parent keys this component on the revision,
+  // so a new revision remounts it instead of needing a synchronising effect.
+  const editable = can('edit_outline')
+
+  const conceptName = useMemo(() => {
+    const names = new Map<string, string>()
+    for (const draftModule of modules) for (const concept of draftModule.concepts) names.set(concept.id, concept.name)
+    return names
+  }, [modules])
+
+  const dirty =
+    title !== revision.outline.title ||
+    description !== revision.outline.description ||
+    level !== revision.outline.level ||
+    JSON.stringify(modules) !== JSON.stringify(revision.outline.modules) ||
+    JSON.stringify(prerequisites) !== JSON.stringify(revision.outline.prerequisites)
+
+  return (
+    <section aria-labelledby="outline" className="mt-8">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <h2 id="outline" className="text-[13.5px] font-semibold">
+          {t('Outline — needs your review before lessons exist')}
+        </h2>
+        {can('approve_outline') && (
+          <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px]">
+            {t('Not approved')}
+          </span>
+        )}
+      </div>
+
+      <div className="grid gap-3">
+        <label className="text-xs">
+          <span className="mb-1 block text-[var(--muted-foreground)]">{t('Course title')}</span>
+          <input
+            className="h-9 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm disabled:opacity-60"
+            value={title}
+            disabled={!editable}
+            onChange={event => setTitle(event.target.value)}
+          />
+        </label>
+        <label className="text-xs">
+          <span className="mb-1 block text-[var(--muted-foreground)]">{t('Description')}</span>
+          <textarea
+            className="min-h-16 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 py-1.5 text-sm disabled:opacity-60"
+            value={description}
+            disabled={!editable}
+            onChange={event => setDescription(event.target.value)}
+          />
+        </label>
+
+        <ol className="grid gap-3">
+          {modules.map((draftModule, moduleIndex) => (
+            <li key={draftModule.id} className="rounded-xl border border-[var(--border)] p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-md bg-[var(--muted)]/60 px-1.5 py-0.5 text-[11px]">
+                  {moduleIndex + 1}
+                </span>
+                <input
+                  aria-label={t('Module title')}
+                  className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1 text-sm font-medium hover:border-[var(--border)] disabled:opacity-60"
+                  value={draftModule.title}
+                  disabled={!editable}
+                  onChange={event =>
+                    setModules(current =>
+                      current.map(item =>
+                        item.id === draftModule.id ? { ...item, title: event.target.value } : item
+                      )
+                    )
+                  }
+                />
+                {editable && modules.length > 1 && (
+                  <button
+                    type="button"
+                    className="rounded-md p-1 text-[var(--muted-foreground)] hover:bg-[var(--muted)]/60"
+                    aria-label={t('Remove module')}
+                    onClick={() => setModules(current => current.filter(item => item.id !== draftModule.id))}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              {draftModule.purpose && (
+                <p className="mt-1 text-xs text-[var(--muted-foreground)]">{draftModule.purpose}</p>
+              )}
+              <ul className="mt-2 grid gap-1.5">
+                {draftModule.objectives.map(objective => (
+                  <li key={objective.id} className="text-xs">
+                    <span className="font-medium">{t('Objective')}:</span> {objective.text}
+                    <CitationChips ids={objective.evidence_ids} evidence={evidence} />
+                  </li>
+                ))}
+                {draftModule.concepts.length > 0 && (
+                  <li className="text-xs text-[var(--muted-foreground)]">
+                    {t('Concepts')}: {draftModule.concepts.map(concept => concept.name).join(' · ')}
+                  </li>
+                )}
+              </ul>
+            </li>
+          ))}
+        </ol>
+
+        {prerequisites.length > 0 && (
+          <div className="rounded-xl border border-[var(--border)] p-3">
+            <h3 className="text-xs font-semibold">{t('Suggested prerequisites')}</h3>
+            <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+              {t(
+                'These are suggestions, not facts stated by the source. Accept only the ones you agree with.'
+              )}
+            </p>
+            <ul className="mt-2 grid gap-1.5">
+              {prerequisites.map(edge => (
+                <li key={edge.id} className="flex flex-wrap items-center gap-2 text-xs">
+                  <span>
+                    {conceptName.get(edge.prerequisite_concept_id) ?? edge.prerequisite_concept_id}
+                    <span aria-hidden className="px-1">
+                      →
+                    </span>
+                    {conceptName.get(edge.dependent_concept_id) ?? edge.dependent_concept_id}
+                  </span>
+                  <span className="rounded-full border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--muted-foreground)]">
+                    {edge.status === 'accepted'
+                      ? t('accepted by you')
+                      : edge.status === 'rejected'
+                        ? t('rejected')
+                        : edge.basis === 'source_sequence'
+                          ? t('suggested from source order')
+                          : t('model suggestion')}
+                  </span>
+                  {editable && (
+                    <span className="flex gap-1">
+                      <button
+                        type="button"
+                        aria-label={t('Accept prerequisite')}
+                        className="rounded-md border border-[var(--border)] p-1 hover:bg-[var(--muted)]/60"
+                        onClick={() =>
+                          setPrerequisites(current =>
+                            current.map(item =>
+                              item.id === edge.id ? { ...item, status: 'accepted' } : item
+                            )
+                          )
+                        }
+                      >
+                        <Check size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t('Reject prerequisite')}
+                        className="rounded-md border border-[var(--border)] p-1 hover:bg-[var(--muted)]/60"
+                        onClick={() =>
+                          setPrerequisites(current =>
+                            current.map(item =>
+                              item.id === edge.id ? { ...item, status: 'rejected' } : item
+                            )
+                          )
+                        }
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {editable && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!dirty || Boolean(busy)}
+              onClick={() =>
+                void run('save-outline', () =>
+                  updateOutline(course.id, {
+                    title,
+                    description,
+                    level,
+                    modules: modules.map(draftModule => ({
+                      id: draftModule.id,
+                      title: draftModule.title,
+                      purpose: draftModule.purpose,
+                      objectives: draftModule.objectives.map(objective => ({
+                        id: objective.id,
+                        text: objective.text,
+                        concept_ids: objective.concept_ids,
+                        evidence_ids: objective.evidence_ids,
+                      })),
+                      concepts: draftModule.concepts.map(concept => ({
+                        id: concept.id,
+                        name: concept.name,
+                        evidence_ids: concept.evidence_ids,
+                      })),
+                      evidence_ids: draftModule.evidence_ids,
+                    })),
+                    prerequisites: prerequisites.map(edge => ({
+                      id: edge.id,
+                      prerequisite_concept_id: edge.prerequisite_concept_id,
+                      dependent_concept_id: edge.dependent_concept_id,
+                      rationale: edge.rationale,
+                      status: edge.status,
+                      evidence_ids: edge.evidence_ids,
+                    })),
+                  })
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-40"
+            >
+              <Send size={14} /> {t('Save outline')}
+            </button>
+            {dirty && (
+              <span className="text-xs text-[var(--muted-foreground)]">
+                {t('Unsaved changes are not part of any revision yet.')}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      <EvidencePanel evidence={Array.from(evidence.values())} />
+    </section>
+  )
+}
+
+function CitationChips({
+  ids,
+  evidence,
+}: {
+  ids: string[]
+  evidence: Map<string, { id: string; page: number; quote: string; verified: boolean; problem: string }>
+}) {
+  const { t } = useTranslation()
+  if (!ids.length) {
+    return (
+      <span className="ms-2 rounded-full border border-[var(--destructive)]/30 bg-[var(--destructive)]/10 px-1.5 py-0.5 text-[10px]">
+        {t('no citation')}
+      </span>
+    )
+  }
+  return (
+    <span className="ms-2 inline-flex flex-wrap gap-1 align-middle">
+      {ids.map(id => {
+        const item = evidence.get(id)
+        if (!item) return null
+        return (
+          <span
+            key={id}
+            title={item.quote}
+            className={
+              item.verified
+                ? 'rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px]'
+                : 'rounded-full border border-[var(--destructive)]/30 bg-[var(--destructive)]/10 px-1.5 py-0.5 text-[10px]'
+            }
+          >
+            {t('page {{page}}', { page: item.page })}
+            {item.verified ? '' : ` · ${item.problem}`}
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
+function EvidencePanel({ evidence }: { evidence: { id: string; page: number; quote: string; verified: boolean; problem: string }[] }) {
+  const { t } = useTranslation()
+  if (!evidence.length) return null
+  return (
+    <details className="mt-3 rounded-xl border border-[var(--border)] p-3 text-xs">
+      <summary className="cursor-pointer font-medium">
+        {t('Source evidence ({{count}})', { count: evidence.length })}
+      </summary>
+      <ul className="mt-2 grid gap-2">
+        {evidence.map(item => (
+          <li key={item.id} className="flex gap-2">
+            <span
+              className={
+                item.verified
+                  ? 'mt-0.5 shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px]'
+                  : 'mt-0.5 shrink-0 rounded-full border border-[var(--destructive)]/30 bg-[var(--destructive)]/10 px-1.5 py-0.5 text-[10px]'
+              }
+            >
+              {t('page {{page}}', { page: item.page })}
+            </span>
+            <span className="min-w-0">
+              <q className="block">{item.quote}</q>
+              {!item.verified && (
+                <span className="text-[var(--destructive)]">{item.problem}</span>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+function LessonsPanel({
+  course,
+  busy,
+  can,
+  run,
+  evidence,
+}: {
+  course: Course
+  busy: string
+  can: (action: string) => boolean
+  run: (label: string, action: () => Promise<unknown>) => Promise<void>
+  evidence: Map<string, { id: string; page: number; quote: string; verified: boolean; problem: string }>
+}) {
+  const { t } = useTranslation()
+  const lessons = course.revision.lessons
+  if (!lessons.length) return null
+  return (
+    <section aria-labelledby="lessons" className="mt-10">
+      <h2 id="lessons" className="mb-3 text-[13.5px] font-semibold">
+        {t('Lesson drafts')}
+      </h2>
+      <p className="mb-3 text-xs text-[var(--muted-foreground)]">
+        {t(
+          'A generated lesson is a draft with a citation on every section. Approving one lesson does not publish the course.'
+        )}
+      </p>
+      <ul className="grid gap-4">
+        {lessons.map(lesson => (
+          <LessonCard
+            key={lesson.id}
+            courseId={course.id}
+            lesson={lesson}
+            busy={busy}
+            can={can}
+            run={run}
+            evidence={evidence}
+          />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function LessonCard({
+  courseId,
+  lesson,
+  busy,
+  can,
+  run,
+  evidence,
+}: {
+  courseId: string
+  lesson: Lesson
+  busy: string
+  can: (action: string) => boolean
+  run: (label: string, action: () => Promise<unknown>) => Promise<void>
+  evidence: Map<string, { id: string; page: number; quote: string; verified: boolean; problem: string }>
+}) {
+  const { t } = useTranslation()
+  const [editing, setEditing] = useState(false)
+  const [title, setTitle] = useState(lesson.title)
+  const [bodies, setBodies] = useState(() => Object.fromEntries(lesson.blocks.map(block => [block.id, block.body])))
+  const [summary, setSummary] = useState(lesson.summary)
+
+  return (
+    <li className="rounded-xl border border-[var(--border)] p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={`rounded-full border px-2 py-0.5 text-[11px] ${toneClass(
+            lesson.state === 'approved'
+              ? 'approved'
+              : lesson.state === 'rejected'
+                ? 'error'
+                : lesson.state === 'stale'
+                  ? 'error'
+                  : 'review'
+          )}`}
+        >
+          {t(lessonStateLabel(lesson.state))}
+        </span>
+        <h3 className="min-w-0 flex-1 text-sm font-semibold">{lesson.title}</h3>
+        {can('approve_lesson') && lesson.state === 'needs_review' && (
+          <>
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => void run(`approve-${lesson.id}`, () => approveLesson(courseId, lesson.id))}
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--foreground)] px-2.5 py-1 text-xs font-medium text-[var(--background)] disabled:opacity-40"
+            >
+              <Check size={12} /> {t('Approve lesson')}
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => void run(`reject-${lesson.id}`, () => rejectLesson(courseId, lesson.id))}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs disabled:opacity-40"
+            >
+              <X size={12} /> {t('Reject')}
+            </button>
+          </>
+        )}
+        {can('edit_lessons') && lesson.state !== 'approved' && (
+          <button
+            type="button"
+            onClick={() => setEditing(value => !value)}
+            className="rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs"
+          >
+            {editing ? t('Cancel') : t('Edit')}
+          </button>
+        )}
+      </div>
+
+      {lesson.warnings.length > 0 && (
+        <ul role="alert" className="mt-2 grid gap-1">
+          {lesson.warnings.map((warning, index) => (
+            <li key={`${warning.code}-${index}`} className="text-xs text-[var(--destructive)]">
+              {t('Cannot support a claim')}: {warning.detail || warning.code}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <ol className="mt-3 grid gap-3">
+        {lesson.blocks.map(block => (
+          <li key={block.id}>
+            <p className="text-xs font-medium">{block.heading}</p>
+            {editing ? (
+              <textarea
+                aria-label={t('Section text')}
+                className="mt-1 min-h-20 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 py-1.5 text-sm"
+                value={bodies[block.id] ?? ''}
+                onChange={event => setBodies(current => ({ ...current, [block.id]: event.target.value }))}
+              />
+            ) : (
+              <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed">{block.body}</p>
+            )}
+            <CitationChips ids={block.evidence_ids} evidence={evidence} />
+          </li>
+        ))}
+      </ol>
+
+      {editing && (
+        <div className="mt-3 grid gap-2">
+          <input
+            aria-label={t('Lesson title')}
+            className="h-9 rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm"
+            value={title}
+            onChange={event => setTitle(event.target.value)}
+          />
+          <textarea
+            aria-label={t('Lesson summary')}
+            className="min-h-16 rounded-lg border border-[var(--border)] bg-transparent px-2 py-1.5 text-sm"
+            value={summary}
+            onChange={event => setSummary(event.target.value)}
+          />
+          <button
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() =>
+              void run(`save-${lesson.id}`, async () => {
+                await updateLesson(courseId, lesson.id, {
+                  title,
+                  summary,
+                  blocks: lesson.blocks.map(block => ({
+                    id: block.id,
+                    heading: block.heading,
+                    body: bodies[block.id] ?? block.body,
+                    evidence_ids: block.evidence_ids,
+                  })),
+                })
+                setEditing(false)
+              })
+            }
+            className="w-fit rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-40"
+          >
+            {t('Save lesson')}
+          </button>
+        </div>
+      )}
+    </li>
+  )
+}
+
+function PublishedPreview({ modules }: { modules: LearnerModule[] }) {
+  const { t } = useTranslation()
+  if (!modules.length) {
+    return (
+      <p className="text-sm text-[var(--muted-foreground)]">
+        {t('The published revision has no approved lesson yet.')}
+      </p>
+    )
+  }
+  return (
+    <div className="grid gap-4">
+      {modules.map(publishedModule => (
+        <article key={publishedModule.id} className="rounded-xl border border-emerald-500/30 p-4">
+          <h3 className="text-sm font-semibold">{publishedModule.title}</h3>
+          <p className="mt-1 text-xs text-[var(--muted-foreground)]">{publishedModule.purpose}</p>
+          {publishedModule.lesson.blocks.map(block => (
+            <section key={block.id} className="mt-3">
+              <h4 className="text-xs font-medium">{block.heading}</h4>
+              <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed">{block.body}</p>
+            </section>
+          ))}
+          <details className="mt-3 text-xs">
+            <summary className="cursor-pointer">{t('Further reading from the source')}</summary>
+            <ul className="mt-2 grid gap-1">
+              {publishedModule.citations.map(citation => (
+                <li key={citation.id}>
+                  <span className="text-[var(--muted-foreground)]">
+                    {t('page {{page}}', { page: citation.page })}:
+                  </span>{' '}
+                  <q>{citation.quote}</q>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </article>
+      ))}
+    </div>
+  )
+}
+
+function JobHistory({ course }: { course: Course }) {
+  const { t } = useTranslation()
+  if (!course.jobs.length) return null
+  return (
+    <details className="mt-10 rounded-xl border border-[var(--border)] p-3 text-xs">
+      <summary className="cursor-pointer font-medium">{t('Generation history')}</summary>
+      <ul className="mt-2 grid gap-1">
+        {course.jobs.map(job => (
+          <li key={job.id} className="flex flex-wrap gap-2">
+            <span className="font-mono">{job.kind}</span>
+            <span>{job.state}</span>
+            <span className="text-[var(--muted-foreground)]">{job.stage}</span>
+            {job.error_code && <span className="text-[var(--destructive)]">{job.error_code}</span>}
+            <span className="text-[var(--muted-foreground)]">
+              {new Date(job.created_at * 1000).toLocaleString()}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
