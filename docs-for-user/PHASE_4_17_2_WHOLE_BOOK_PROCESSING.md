@@ -431,7 +431,10 @@ verified in this phase and none is claimed.**
 
 ## 32. Commit, merge, push and remote verification
 
-Recorded in a follow-up documentation commit together with the end-commit hash:
-branch `feat/phase-4.17.2-whole-book`, fast-forward into `main`, pushed to
-`origin` only, `main` = `origin/main` verified afterwards, upstream sentinel
-re-checked and left untouched.
+| End commit | `65461eaa334b5ec561f965dec5b3732cf50a8165` |
+| Branch | `feat/phase-4.17.2-whole-book`, fast-forwarded into `main` |
+| Push | `origin` only; `main` = `origin/main` verified afterwards |
+| Upstream push sentinel | `https://invalid.invalid/DO-NOT-PUSH.git`, unchanged |
+
+The end-commit hash is recorded by a follow-up documentation commit, because a
+commit cannot contain its own id.
