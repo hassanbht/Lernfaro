@@ -116,6 +116,10 @@ existing educational loop rather than new media:
    credibility risk is "written, tested, never driven".
 2. **AI Course Factory completion** (4.19) — turns a book into a reviewable course;
    reuses drafting, provenance and approval machinery that already exists.
+   *Status 2026-11-01:* whole-book processing landed in 4.17.2 — every page has an
+   outcome, structure is detected and reviewable, and modules map to sections.
+   Still open on this item: multi-source courses, chunks used as retrieval units,
+   and browser evidence for the new review panel.
 3. **Adaptive Learning depth** (4.20) — flashcards/FSRS on top of the existing
    scheduler authority; low new surface, high daily value.
 4. **Interactive classroom** (4.17) — high visibility, but depends on a media provider

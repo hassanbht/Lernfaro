@@ -30,6 +30,9 @@ from deeptutor.learning.course_factory.models import Evidence, SourcePin
 
 MAX_PAGES = 24
 MAX_PAGE_CHARS = 12000
+#: Upper bound on a whole-book read, matching ``SourcePin.page_count``. A guard
+#: against a corrupt page count, not a processing limit.
+MAX_BOOK_PAGES = 20000
 MIN_QUOTE_CHARS = 12
 MAX_QUOTE_CHARS = 300
 
@@ -310,6 +313,46 @@ def read_pages(pin: SourcePin, pages: list[int]) -> dict[int, PageText]:
     return bounded
 
 
+def read_page_texts(pin: SourcePin, pages: list[int]) -> dict[int, PageText]:
+    """Native text of many pages, batched, for whole-book processing.
+
+    Deliberately different from :func:`read_pages`, which is the *citation*
+    path: that one refuses a page with no extractable text and caps a request at
+    ``MAX_PAGES``, because a citation must name real text. Here a page with no
+    text is data - it has to come back empty so the caller can record it as
+    ``blank`` or ``no_text`` - and 24 pages is a per-request limit of the PDF
+    boundary, so this loops over batches instead of treating it as the end of
+    the book.
+
+    The digest is verified once, before the first batch: re-hashing the file per
+    batch would read a large book many times over for no extra safety.
+
+    Raises ``SourceError`` when the document changed or cannot be read at all;
+    per-page isolation is the caller's job.
+    """
+
+    wanted = sorted({int(page) for page in pages})
+    if not wanted:
+        return {}
+    if len(wanted) > MAX_BOOK_PAGES:
+        raise SourceError(PAGE_OUT_OF_RANGE, "That is more pages than a document can have.")
+    if any(not 1 <= page <= pin.page_count for page in wanted):
+        raise SourceError(PAGE_OUT_OF_RANGE, "That page does not exist in the document.")
+    path = ensure_unchanged(pin)
+    source_pages = _source_pages()
+    texts: dict[int, PageText] = {}
+    for start in range(0, len(wanted), MAX_PAGES):
+        batch = wanted[start : start + MAX_PAGES]
+        try:
+            native = source_pages.native_page_texts(path, batch)
+        except Exception as exc:
+            raise SourceError(SOURCE_UNREADABLE, "That PDF could not be read.") from exc
+        for page in batch:
+            value = str(native.get(page, "") or "")[:MAX_PAGE_CHARS]
+            texts[page] = PageText(page=page, text=value)
+    return texts
+
+
 def verify_evidence(evidence: Evidence, pin: SourcePin) -> Evidence:
     """Check one citation against the stored source and record the verdict.
 
@@ -361,6 +404,7 @@ def source_key(pin: SourcePin) -> tuple[str, str]:
 
 
 __all__ = [
+    "MAX_BOOK_PAGES",
     "MAX_PAGES",
     "PREPARING",
     "READY",
@@ -380,6 +424,7 @@ __all__ = [
     "SourceError",
     "ensure_unchanged",
     "pin_source",
+    "read_page_texts",
     "read_pages",
     "source_key",
     "squash",

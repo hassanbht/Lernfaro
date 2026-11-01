@@ -126,11 +126,86 @@ export interface GenerationJob {
   finished_at: number
 }
 
+export type PageState = 'pending' | 'extracted' | 'blank' | 'no_text' | 'failed'
+
+export interface PageCounts {
+  extracted: number
+  blank: number
+  no_text: number
+  failed: number
+  pending: number
+}
+
+/** What happened to every page of one pinned document. Counts only, no text. */
+export interface DocumentSummary {
+  kb_ref: string
+  document_key: string
+  source_digest: string
+  page_count: number
+  counts: PageCounts
+  complete: boolean
+  readable_pages: number
+  readable_ratio: number
+  unreadable_pages: number[]
+  unreadable_count: number
+  batches: number
+}
+
+export type SectionDetection = 'bookmark' | 'toc' | 'heading' | 'page_sequence'
+export type SectionReview = 'detected' | 'reviewed' | 'excluded'
+
+/** One part of the book, in PDF pages, with the evidence that found it. */
+export interface BookSection {
+  id: string
+  parent_id: string
+  title: string
+  level: number
+  start_page: number
+  end_page: number
+  detection: SectionDetection
+  confidence: 'high' | 'low'
+  review: SectionReview
+  structure_revision: number
+  kb_ref: string
+  document_key: string
+}
+
+export interface StructureSummary {
+  sections: BookSection[]
+  unclassified_pages: number[]
+  page_count: number
+}
+
+export interface CoverageReport {
+  processing: {
+    documents: Record<string, DocumentSummary & { readable_ratio: number }>
+    page_count: number
+    accounted: number
+    complete: boolean
+    ratio: number
+  }
+  educational: {
+    sections_considered: number
+    sections_covered: number
+    sections_excluded: number
+    ratio: number
+    covered_section_ids: string[]
+    sections_without_evidence: string[]
+  }
+}
+
 export interface Course {
   id: string
   title: string
   state: string
   sources: CourseSource[]
+  /** Per-source page accounting; empty until extraction has started. */
+  documents: DocumentSummary[]
+  structure: StructureSummary
+  structure_state: 'none' | 'detected' | 'needs_review' | 'approved'
+  structure_revision: number
+  /** Processing and educational coverage are separate numbers on purpose. */
+  coverage: CoverageReport
   current_revision: number
   published_revision: number
   revision: CourseRevision
@@ -318,6 +393,21 @@ export const approveLesson = (id: string, lessonId: string) =>
 
 export const rejectLesson = (id: string, lessonId: string) =>
   request<Course>(`/courses/${encodeURIComponent(id)}/lessons/${encodeURIComponent(lessonId)}/reject`, json({}))
+
+export const extractPages = (id: string, body: { request_id?: string; max_batches?: number } = {}) =>
+  request<Course>(`/courses/${encodeURIComponent(id)}/extract`, json(body))
+
+export const detectBookStructure = (id: string, force = false) =>
+  request<Course>(
+    `/courses/${encodeURIComponent(id)}/structure/detect${force ? '?force=true' : ''}`,
+    json({})
+  )
+
+export const updateBookStructure = (id: string, sections: Partial<BookSection>[]) =>
+  request<Course>(`/courses/${encodeURIComponent(id)}/structure`, json({ sections }, 'PATCH'))
+
+export const approveBookStructure = (id: string) =>
+  request<Course>(`/courses/${encodeURIComponent(id)}/structure/approve`, json({}))
 
 export const discardSupersededLessons = (id: string) =>
   request<Course>(`/courses/${encodeURIComponent(id)}/lessons/discard-superseded`, json({}))

@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { LearningErrorState, LearningShell } from '@/components/learning/LearningShell'
+import { BookStructurePanel } from '@/components/course-factory/BookStructurePanel'
 import {
   approveLesson,
   approveOutline,
@@ -150,6 +151,16 @@ export function CourseReview({ courseId }: { courseId: string }) {
       </p>
 
       <SourcePanel course={course} />
+
+      {/* The book comes before the course: what was read, where its chapters
+          are, and how much of them the outline actually uses. */}
+      <BookStructurePanel
+        key={`${course.id}:${course.structure_revision}:${course.documents?.length ?? 0}`}
+        course={course}
+        busy={busy}
+        can={can}
+        run={run}
+      />
 
       {revision.status_reason && (
         <p

@@ -28,10 +28,14 @@ import time
 import uuid
 from typing import Any
 
+from deeptutor.learning.course_factory import document as doc
 from deeptutor.learning.course_factory import generator as gen
 from deeptutor.learning.course_factory import sources as src
+from deeptutor.learning.course_factory import structure as struct
 from deeptutor.learning.course_factory.models import (
+    BookSection,
     Course,
+    DocumentManifest,
     CourseGenerationJob,
     CourseOutline,
     CourseRevision,
@@ -112,12 +116,357 @@ def _resolve_source_pin(course: Course) -> SourcePin:
     return course.sources[0]
 
 
-def _source_pages_for(pin: SourcePin, modules: int) -> dict[int, str]:
-    """Pages read for generation: the head of the document, bounded."""
+#: How much source text one outline request may carry. It bounds the request,
+#: never the book: a page is trimmed, a page is never dropped.
+MAX_OUTLINE_CHARS = 120_000
+#: Pages one lesson may read. Enough to cover a chapter, small enough that a
+#: lesson prompt stays a lesson prompt.
+MAX_LESSON_PAGES = 8
+#: Ceiling on extraction batches one call may run, so a corrupt file cannot
+#: hold a request open indefinitely.
+MAX_EXTRACTION_BATCHES = 400
+MAX_PAGES_PER_SECTION_PICK = 3
 
-    last = max(1, min(pin.page_count, modules))
-    pages = src.read_pages(pin, list(range(1, last + 1)))
-    return {page: item.text for page, item in pages.items()}
+
+def _pin_texts(pin: SourcePin, pages: list[int]) -> dict[int, str]:
+    return {page: item.text for page, item in src.read_page_texts(pin, pages).items()}
+
+
+def _spread(items: list[int], limit: int) -> list[int]:
+    """Evenly sample ``items``, always keeping the first and the last.
+
+    Sampling - rather than slicing - is the difference between "the book" and
+    "its opening pages": the last page is always in the selection, so a late
+    chapter can always be reached.
+    """
+
+    if limit <= 0:
+        return []
+    if len(items) <= limit:
+        return list(items)
+    if limit == 1:
+        return [items[0]]
+    step = (len(items) - 1) / (limit - 1)
+    return sorted({items[round(index * step)] for index in range(limit)})
+
+
+def _section_pages(sections: list[BookSection], limit: int) -> list[int]:
+    """Representative pages of the selected sections, spread across the book."""
+
+    if not sections or limit <= 0:
+        return []
+    per_section = max(1, min(MAX_PAGES_PER_SECTION_PICK, limit // max(1, len(sections)) + 1))
+    picked: list[int] = []
+    for section in sections:
+        span = section.end_page - section.start_page + 1
+        candidates = [section.start_page]
+        if span >= 2:
+            candidates.append(section.start_page + span // 2)
+        if span >= 3:
+            candidates.append(section.end_page)
+        picked.extend(list(dict.fromkeys(candidates))[:per_section])
+    return _spread(sorted(set(picked)), limit)
+
+
+def _outline_pages(pin: SourcePin, sections: list[BookSection]) -> dict[int, str]:
+    """Source text for an outline request, over the whole selected book.
+
+    The page count is a function of the *book*, not of the module limit: at most
+    ``MAX_OUTLINE_MODULES * 2`` representative pages, one or more per section,
+    with the last page of the book always included.
+    """
+
+    pages = _section_pages(sections, gen.MAX_OUTLINE_MODULES * 2)
+    if not pages:
+        pages = _spread(list(range(1, pin.page_count + 1)), gen.MAX_OUTLINE_MODULES * 2)
+    texts = _pin_texts(pin, pages)
+    per_page = max(600, MAX_OUTLINE_CHARS // max(1, len(texts)))
+    return {page: value[:per_page] for page, value in texts.items()}
+
+
+def _module_sections(course: Course, pin: SourcePin, module: "OutlineModule") -> list[BookSection]:
+    """The sections a module was built from, falling back to its evidence pages."""
+
+    sections = course.sections_of(pin)
+    known = {section.id: section for section in sections}
+    chosen = [known[section_id] for section_id in module.section_ids if section_id in known]
+    if chosen:
+        return chosen
+    evidence = {item.id: item for item in course.current().evidence}
+    pages = {
+        evidence[item].page
+        for item in module.evidence_ids
+        if item in evidence
+    } | {
+        evidence[item].page
+        for objective in module.objectives
+        for item in objective.evidence_ids
+        if item in evidence
+    } | {
+        evidence[item].page
+        for concept in module.concepts
+        for item in concept.evidence_ids
+        if item in evidence
+    }
+    if pages:
+        covering = [section for section in sections if any(section.covers(page) for page in pages)]
+        if covering:
+            return covering
+    return sections
+
+
+def _lesson_pages(pin: SourcePin, course: Course, module: "OutlineModule") -> dict[int, str]:
+    """The module's own material - not the first N pages of the document."""
+
+    sections = _module_sections(course, pin, module)
+    pages = _section_pages(sections, MAX_LESSON_PAGES)
+    if not pages:
+        pages = _spread(list(range(1, pin.page_count + 1)), MAX_LESSON_PAGES)
+    return _pin_texts(pin, pages)
+
+
+def extract_pages(
+    store: CourseStore | None = None, course_id: str = "", *, max_batches: int = 4
+) -> Course:
+    """Advance whole-book extraction by a bounded number of batches, then persist.
+
+    Persisting between calls is what makes this resumable: the manifest is part
+    of the course, so a second call continues from the pages still pending and a
+    process that dies loses at most one batch.
+    """
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    if not course.sources:
+        raise CourseFactoryUnavailable("source_missing", "This course has no source document.")
+    budget = max(1, int(max_batches))
+    manifests: list[DocumentManifest] = []
+    for index, pin in enumerate(course.sources):
+        existing = course.document_for(pin)
+        if budget <= 0:
+            manifests.append(existing if existing is not None else doc.start(pin))
+            continue
+        try:
+            manifest, used = doc.extract(pin, existing, max_batches=budget)
+        except src.SourceError as exc:
+            raise CourseFactoryUnavailable(exc.code, str(exc)) from exc
+        manifests.append(manifest)
+        budget -= max(used, 1) if used else 0
+
+    def apply(current: Course) -> tuple[Course, None]:
+        merged = list(manifests)
+        # Manifests of a source this call did not reach are kept as they were.
+        for pin in current.sources:
+            if not any(
+                item.kb_ref == pin.kb_ref
+                and item.document_key == pin.document_key
+                and item.source_digest == pin.source_digest
+                for item in merged
+            ):
+                existing = current.document_for(pin)
+                merged.append(existing if existing is not None else doc.start(pin))
+        return current.model_copy(update={"documents": merged}), None
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+def _ensure_extracted(store: CourseStore, course: Course) -> Course:
+    """Extract until every page of every source has an outcome, or refuse."""
+
+    spent = 0
+    while True:
+        manifests = [course.document_for(pin) for pin in course.sources]
+        if manifests and all(item is not None and item.complete for item in manifests):
+            return course
+        if spent >= MAX_EXTRACTION_BATCHES:
+            raise CourseFactoryUnavailable(
+                "source_incomplete",
+                "The source document could not be fully processed. Try again later.",
+            )
+        course = extract_pages(store, course.id, max_batches=8)
+        spent += 8
+
+
+def detect_structure(
+    store: CourseStore | None = None, course_id: str = "", *, force: bool = False
+) -> Course:
+    """Propose the book's structure from its own evidence.
+
+    Idempotent by design: an existing structure - especially an owner-corrected
+    one - is kept unless ``force`` says to detect again, because reprocessing a
+    book must not silently throw away manual corrections.
+    """
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    if not course.sources:
+        raise CourseFactoryUnavailable("source_missing", "This course has no source document.")
+    if course.sections and not force:
+        return course
+    course = _ensure_extracted(store, course)
+    revision = course.structure_revision + 1
+    sections: list[BookSection] = []
+    state = "detected"
+    for pin in course.sources:
+        try:
+            texts = _pin_texts(pin, list(range(1, pin.page_count + 1)))
+        except src.SourceError as exc:
+            raise CourseFactoryUnavailable(exc.code, str(exc)) from exc
+        found = struct.detect(pin, texts, title=pin.title)
+        found = [item.model_copy(update={"structure_revision": revision}) for item in found]
+        if any(item.confidence == "low" and item.detection != "page_sequence" for item in found):
+            state = "needs_review"
+        sections.extend(found)
+
+    def apply(current: Course) -> tuple[Course, None]:
+        return (
+            current.model_copy(
+                update={
+                    "sections": sections,
+                    "structure_revision": revision,
+                    "structure_state": state,
+                }
+            ),
+            None,
+        )
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+def update_structure(
+    store: CourseStore | None = None, course_id: str = "", *, payload: list[dict[str, Any]]
+) -> Course:
+    """Owner correction of section titles, ranges, nesting and exclusions."""
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    if not course.sections:
+        raise CourseFactoryConflict(
+            "structure_required", "Detect the book structure before editing it."
+        )
+    pin = _resolve_source_pin(course)
+    revision = course.structure_revision + 1
+    try:
+        edited = struct.apply_edits(
+            course.sections_of(pin), payload, page_count=pin.page_count, revision=revision
+        )
+    except struct.StructureError as exc:
+        raise CourseFactoryError(exc.code, str(exc)) from exc
+    others = [item for item in course.sections if item not in course.sections_of(pin)]
+
+    def apply(current: Course) -> tuple[Course, None]:
+        return (
+            current.model_copy(
+                update={
+                    "sections": [*edited, *others],
+                    "structure_revision": revision,
+                    "structure_state": "needs_review",
+                }
+            ),
+            None,
+        )
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+def approve_structure(
+    store: CourseStore | None = None, course_id: str = ""
+) -> Course:
+    """Owner action: record that a human confirmed the structure."""
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    if not course.sections:
+        raise CourseFactoryConflict(
+            "structure_required", "Detect the book structure before approving it."
+        )
+    _require_sources_complete(course)
+    approved = struct.approve(course.sections, revision=max(1, course.structure_revision))
+
+    def apply(current: Course) -> tuple[Course, None]:
+        return current.model_copy(update={"sections": approved, "structure_state": "approved"}), None
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+def _require_sources_complete(course: Course) -> None:
+    manifests = [course.document_for(pin) for pin in course.sources]
+    if not manifests or any(item is None or not item.complete for item in manifests):
+        raise CourseFactoryError(
+            "source_incomplete",
+            "The source document has not been fully processed yet.",
+        )
+
+
+def coverage(course: Course) -> dict[str, Any]:
+    """Processing and educational coverage, reported separately and never merged.
+
+    Processing coverage asks whether every page has an outcome. Educational
+    coverage asks whether the outline actually draws on the selected sections. A
+    page that was read is not thereby taught, so one number cannot answer both.
+    """
+
+    documents: dict[str, Any] = {}
+    total_pages = 0
+    accounted = 0
+    for manifest in course.documents:
+        counts = manifest.counts()
+        settled = sum(counts.values()) - counts["pending"]
+        readable = counts["extracted"] + counts["blank"]
+        documents[f"{manifest.kb_ref}:{manifest.document_key}"] = {
+            "page_count": manifest.page_count,
+            "accounted": settled,
+            "pending": counts["pending"],
+            "extracted": counts["extracted"],
+            "blank": counts["blank"],
+            "no_text": counts["no_text"],
+            "failed": counts["failed"],
+            "complete": manifest.complete,
+            "readable_ratio": round(readable / manifest.page_count, 4)
+            if manifest.page_count
+            else 0.0,
+            "unreadable_pages": manifest.unreadable[:20],
+            "unreadable_count": len(manifest.unreadable),
+        }
+        total_pages += manifest.page_count
+        accounted += settled
+    revision = course.current()
+    verified = [item for item in revision.evidence if item.verified]
+    considered = [item for item in course.sections if item.review != "excluded"]
+    covered = [
+        section
+        for section in considered
+        if any(
+            (item.kb_ref, item.document_key) == (section.kb_ref, section.document_key)
+            and section.covers(item.page)
+            for item in verified
+        )
+    ]
+    return {
+        "processing": {
+            "documents": documents,
+            "page_count": total_pages,
+            "accounted": accounted,
+            "complete": bool(course.documents)
+            and len(course.documents) == len(course.sources)
+            and all(item.complete for item in course.documents),
+            "ratio": round(accounted / total_pages, 4) if total_pages else 0.0,
+        },
+        "educational": {
+            "sections_considered": len(considered),
+            "sections_covered": len(covered),
+            "sections_excluded": sum(1 for item in course.sections if item.review == "excluded"),
+            "ratio": round(len(covered) / len(considered), 4) if considered else 0.0,
+            "covered_section_ids": [item.id for item in covered],
+            "sections_without_evidence": [
+                item.id for item in considered if item not in covered
+            ][:50],
+        },
+    }
 
 
 def _revision(course: Course) -> CourseRevision:
@@ -271,6 +620,7 @@ def _normalize_modules(
     raw_modules: Any,
     *,
     evidence_bucket: list[Evidence],
+    sections: list[BookSection] | None = None,
 ) -> list[OutlineModule]:
     if not isinstance(raw_modules, list) or not raw_modules:
         raise CourseGenerationFailed(
@@ -331,6 +681,19 @@ def _normalize_modules(
             # A module with no objective and no concept has nothing to teach and
             # nothing to cite; dropping it is better than showing an empty shell.
             continue
+        cited_ids = (
+            set(evidence_ids)
+            | {item for objective in objectives for item in objective.evidence_ids}
+            | {item for concept in concepts for item in concept.evidence_ids}
+        )
+        cited_pages = {
+            item.page for item in evidence_bucket if item.id in cited_ids
+        }
+        module_sections = [
+            section.id
+            for section in (sections or [])
+            if any(section.covers(page) for page in cited_pages)
+        ]
         modules.append(
             OutlineModule(
                 id=module_id,
@@ -340,6 +703,7 @@ def _normalize_modules(
                 objectives=objectives,
                 concepts=concepts,
                 evidence_ids=evidence_ids,
+                section_ids=module_sections,
             )
         )
     if not modules:
@@ -456,19 +820,32 @@ def generate_outline(
                 "language_not_approved", "That language is not approved for this generator."
             )
         store.update_job(job.id, state="running", stage="reading_source")
-        pages = _source_pages_for(pin, gen.MAX_OUTLINE_MODULES)
-        store.update_job(job.id, stage="generating")
+        course = _ensure_extracted(store, course)
+        if not course.sections:
+            course = detect_structure(store, course.id)
+        sections = struct.selected(course.sections_of(pin))
+        pages = _outline_pages(pin, sections)
+        store.update_job(
+            job.id,
+            stage="generating",
+            progress={"pages": len(pages), "sections": len(sections)},
+        )
         raw = _run(generator.outline(gen.OutlineRequest(
             language=language,
             guidance=_clean(guidance, MAX_GUIDANCE),
             source_title=pin.title,
             pages=pages,
-            module_count=min(len(pages), gen.MAX_OUTLINE_MODULES),
+            module_count=max(
+                1,
+                min(len(sections) or gen.MAX_OUTLINE_MODULES, gen.MAX_OUTLINE_MODULES),
+            ),
         )))
         data = _parse_json(raw)
         store.update_job(job.id, stage="validating")
         bucket: list[Evidence] = []
-        modules = _normalize_modules(pin, data.get("modules"), evidence_bucket=bucket)
+        modules = _normalize_modules(
+            pin, data.get("modules"), evidence_bucket=bucket, sections=sections
+        )
         edges = _normalize_prerequisites(data.get("prerequisites"), modules)
         cycle = _prerequisite_cycle(modules, edges)
         if cycle:
@@ -801,6 +1178,20 @@ def approve_outline(
 
     store = _base_store(store)
     course = store.load(course_id)
+    _require_sources_complete(course)
+    if not course.sections:
+        raise CourseFactoryConflict(
+            "structure_required", "Detect the book structure before approving the outline."
+        )
+    report = coverage(course)
+    if (
+        report["educational"]["sections_considered"]
+        and report["educational"]["sections_covered"] == 0
+    ):
+        raise CourseFactoryError(
+            "coverage_incomplete",
+            "This outline does not draw on any part of the selected source.",
+        )
     revision = _revision(course)
     if revision.state == "outline_approved":
         return course
@@ -951,11 +1342,18 @@ def generate_lessons(
                 "Course generation is not enabled in this deployment.",
             )
         store.update_job(job.id, state="running", stage="reading_source")
-        pages = _source_pages_for(pin, max(len(wanted), 1))
+        course = _ensure_extracted(store, course)
+        if not course.sections:
+            course = detect_structure(store, course.id)
         lessons: list[Lesson] = []
         bucket: list[Evidence] = list(revision.evidence)
         for module in wanted:
-            store.update_job(job.id, stage="generating", progress={"module": module.title})
+            pages = _lesson_pages(pin, course, module)
+            store.update_job(
+                job.id,
+                stage="generating",
+                progress={"module": module.title, "pages": len(pages)},
+            )
             raw = _run(generator.lesson(gen.LessonRequest(
                 language=revision.language,
                 source_title=pin.title,
@@ -1441,6 +1839,14 @@ def public_course(course: Course, *, jobs: list[CourseGenerationJob] | None = No
     payload["superseded_lessons"] = sum(
         1 for lesson in revision.lessons if lesson.state == "superseded"
     )
+    pin = course.sources[0] if course.sources else None
+    payload["documents"] = [doc.summary(manifest) for manifest in course.documents]
+    payload["structure_state"] = course.structure_state
+    payload["structure_revision"] = course.structure_revision
+    payload["structure"] = struct.payload(
+        course.sections, pin.page_count if pin is not None else 0
+    )
+    payload["coverage"] = coverage(course)
     payload["pending_evidence_problems"] = [
         {"id": item.id, "page": item.page, "problem": item.problem}
         for item in revision.evidence
@@ -1455,6 +1861,16 @@ def allowed_actions(course: Course) -> list[str]:
 
     revision = course.current()
     actions: list[str] = []
+    complete = bool(course.documents) and all(
+        manifest.complete for manifest in course.documents
+    )
+    if course.sources and not complete:
+        actions.append("extract_pages")
+    if complete and not course.sections:
+        actions.append("detect_structure")
+    if course.sections and course.structure_state != "approved":
+        actions.append("edit_structure")
+        actions.append("approve_structure")
     if revision.state in ("draft",) and course.sources:
         actions.append("generate_outline")
     if revision.state in ("draft", "outline_needs_review", "outline_approved"):
@@ -1562,6 +1978,10 @@ __all__ = [
     "CourseGenerationFailed",
     "allowed_actions",
     "approve_lesson",
+    "approve_structure",
+    "coverage",
+    "detect_structure",
+    "extract_pages",
     "approve_outline",
     "create_course",
     "delete_course",
@@ -1577,4 +1997,5 @@ __all__ = [
     "revise",
     "update_lesson",
     "update_outline",
+    "update_structure",
 ]

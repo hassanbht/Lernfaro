@@ -286,7 +286,7 @@ class DeterministicCourseGenerator:
         modules = []
         previous_concept = ""
         prerequisites = []
-        for page, text in sorted(request.pages.items())[: request.module_count]:
+        for page, text in _spread_pages(request.pages, request.module_count):
             sentences = _sentences(text)
             if not sentences:
                 continue
@@ -336,7 +336,7 @@ class DeterministicCourseGenerator:
 
     async def lesson(self, request: LessonRequest) -> str:
         blocks = []
-        for page, text in sorted(request.pages.items())[:MAX_LESSON_BLOCKS]:
+        for page, text in _spread_pages(request.pages, MAX_LESSON_BLOCKS):
             sentences = _sentences(text)
             if not sentences:
                 continue
@@ -358,6 +358,34 @@ class DeterministicCourseGenerator:
             ],
         }
         return json.dumps(payload, ensure_ascii=False)
+
+
+def _spread_pages(pages: dict[int, str], limit: int):
+    """Up to ``limit`` pages, spread across everything that was supplied.
+
+    The test generator used to take ``sorted(pages)[:limit]``, which quietly
+    made it a head-of-document reader even once the service had learned to send
+    a whole book. Sampling keeps the last page in reach, so a fixture with unique
+    text on its final page can prove that page reaches the generator.
+    """
+
+    ordered = sorted(pages.items())
+    if limit <= 0 or not ordered:
+        return []
+    if len(ordered) <= limit:
+        return ordered
+    if limit == 1:
+        return ordered[:1]
+    step = (len(ordered) - 1) / (limit - 1)
+    seen: set[int] = set()
+    picked = []
+    for index in range(limit):
+        position = round(index * step)
+        if position in seen:
+            continue
+        seen.add(position)
+        picked.append(ordered[position])
+    return picked
 
 
 def _sentences(text: str) -> list[str]:

@@ -44,6 +44,15 @@ LessonState = Literal[
 
 JobKind = Literal["outline", "lessons"]
 
+#: A page's extraction outcome. ``blank`` and ``no_text`` are outcomes, not
+#: failures: a blank page is accounted for, and a page that draws artwork but
+#: carries no native text is a scan this product does not OCR.
+PageState = Literal["pending", "extracted", "blank", "no_text", "failed"]
+
+#: Structure review, separate from course review: the book's shape is confirmed
+#: before anything is generated from it.
+StructureState = Literal["none", "detected", "needs_review", "approved"]
+
 JobState = Literal["queued", "running", "succeeded", "failed", "cancelled", "interrupted"]
 
 #: The course-level status the UI shows. It is derived from the current
@@ -145,6 +154,10 @@ class OutlineModule(BaseModel):
     objectives: list[OutlineObjective] = Field(default_factory=list)
     concepts: list[OutlineConcept] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
+    #: The detected sections this module was built from. Lesson generation reads
+    #: these pages rather than the head of the document, which is what stops the
+    #: module count from deciding which pages exist.
+    section_ids: list[str] = Field(default_factory=list)
 
 
 class CourseOutline(BaseModel):
@@ -230,6 +243,13 @@ class Course(BaseModel):
     title: str = Field(default="", max_length=200)
     state: CourseState = "created"
     sources: list[SourcePin] = Field(default_factory=list)
+    #: Per-source page accounting, keyed by the pinned digest. Persisted between
+    #: batches so a large book resumes instead of restarting.
+    documents: list[DocumentManifest] = Field(default_factory=list)
+    #: The book's shape. Empty until structure detection has run.
+    sections: list[BookSection] = Field(default_factory=list)
+    structure_revision: int = 0
+    structure_state: StructureState = "none"
     current_revision: int = 1
     published_revision: int = 0
     revisions: list[CourseRevision] = Field(default_factory=list)
@@ -255,6 +275,27 @@ class Course(BaseModel):
         except KeyError:  # pragma: no cover - defensive
             return None
 
+    def document_for(self, pin: SourcePin) -> DocumentManifest | None:
+        return next(
+            (
+                item
+                for item in self.documents
+                if item.kb_ref == pin.kb_ref
+                and item.document_key == pin.document_key
+                and item.source_digest == pin.source_digest
+            ),
+            None,
+        )
+
+    def sections_of(self, pin: SourcePin) -> list[BookSection]:
+        return [
+            item
+            for item in self.sections
+            if item.kb_ref == pin.kb_ref
+            and item.document_key == pin.document_key
+            and item.source_digest == pin.source_digest
+        ]
+
     def source_for(self, kb_ref: str, document_key: str) -> SourcePin | None:
         return next(
             (
@@ -264,6 +305,118 @@ class Course(BaseModel):
             ),
             None,
         )
+
+
+class PageRecord(BaseModel):
+    """One page of one pinned document, with what happened to it.
+
+    ``attempts`` is stored rather than inferred, so retry policy survives a
+    restart without a second bookkeeping field.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    page: int = Field(ge=1, le=20000)
+    state: PageState = "pending"
+    chars: int = 0
+    attempts: int = 0
+    reason: str = Field(default="", max_length=60)
+
+
+class DocumentManifest(BaseModel):
+    """Every page of a pinned document, and the outcome of each one.
+
+    Completion is derived from this list, never from a job having returned: a
+    document is complete when no page is still ``pending``. It is *not* the same
+    as fully readable - a book with scanned pages is complete and partly
+    unreadable, and the caller is told which pages those are.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kb_ref: str
+    document_key: str
+    source_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    page_count: int = Field(ge=1, le=20000)
+    pages: list[PageRecord] = Field(default_factory=list)
+    batches: int = 0
+    created_at: float = Field(default_factory=time.time)
+    updated_at: float = Field(default_factory=time.time)
+
+    @property
+    def pending(self) -> list[int]:
+        return [row.page for row in self.pages if row.state == "pending"]
+
+    @property
+    def complete(self) -> bool:
+        return not self.pending and len(self.pages) == self.page_count
+
+    @property
+    def unreadable(self) -> list[int]:
+        return [row.page for row in self.pages if row.state in ("no_text", "failed")]
+
+    def page(self, number: int) -> PageRecord | None:
+        return next((row for row in self.pages if row.page == number), None)
+
+    def counts(self) -> dict[str, int]:
+        tally = {"extracted": 0, "blank": 0, "no_text": 0, "failed": 0, "pending": 0}
+        for row in self.pages:
+            tally[row.state] = tally.get(row.state, 0) + 1
+        return tally
+
+
+class PageSpan(BaseModel):
+    """Where one page's text sits inside a multi-page chunk."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    page: int = Field(ge=1, le=20000)
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+
+
+class BookSection(BaseModel):
+    """A detected (or owner-corrected) part of the book, in PDF pages.
+
+    ``detection`` and ``confidence`` are categorical on purpose: the product can
+    say *how* a boundary was found and whether it needs review, but must not
+    dress a heuristic up as a measured probability.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=60)
+    kb_ref: str
+    document_key: str
+    source_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    parent_id: str = ""
+    title: str = Field(default="", max_length=200)
+    level: int = Field(default=1, ge=1, le=4)
+    start_page: int = Field(ge=1, le=20000)
+    end_page: int = Field(ge=1, le=20000)
+    detection: Literal["bookmark", "toc", "heading", "page_sequence"] = "page_sequence"
+    confidence: Literal["high", "low"] = "low"
+    review: Literal["detected", "reviewed", "excluded"] = "detected"
+    structure_revision: int = Field(default=1, ge=1)
+
+    def covers(self, page: int) -> bool:
+        return self.start_page <= page <= self.end_page
+
+
+class SourceChunk(BaseModel):
+    """A deterministic slice of one section, traceable to every page it uses."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    kb_ref: str
+    document_key: str
+    source_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    section_id: str
+    ordinal: int = Field(ge=0)
+    pages: list[int] = Field(default_factory=list)
+    spans: list[PageSpan] = Field(default_factory=list)
+    chars: int = 0
 
 
 class CourseGenerationJob(BaseModel):
@@ -293,8 +446,15 @@ __all__ = [
     "CourseGenerationJob",
     "CourseOutline",
     "CourseRevision",
+    "BookSection",
     "CourseState",
+    "DocumentManifest",
     "Evidence",
+    "PageRecord",
+    "PageSpan",
+    "PageState",
+    "SourceChunk",
+    "StructureState",
     "JobKind",
     "JobState",
     "Lesson",

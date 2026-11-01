@@ -66,6 +66,17 @@ class LessonsGenerateRequest(_Strict):
     module_ids: list[str] = Field(default_factory=list, max_length=24)
 
 
+class PageExtractRequest(_Strict):
+    #: Bounded on purpose: one request advances the book by a few batches and
+    #: persists, so the UI polls rather than holding a request open for a book.
+    request_id: str = Field(default="", max_length=160)
+    max_batches: int = Field(default=4, ge=1, le=40)
+
+
+class StructureUpdateRequest(_Strict):
+    sections: list[dict[str, Any]] = Field(default_factory=list, max_length=400)
+
+
 class LessonUpdateRequest(_Strict):
     title: str = Field(default="", max_length=200)
     summary: str = Field(default="", max_length=2000)
@@ -363,6 +374,39 @@ async def publish(course_id: str, body: ApproveRequest) -> dict[str, Any]:
 async def revise(course_id: str) -> dict[str, Any]:
     course = await _run(service.revise, _store(), _check(course_id))
     return await _run(service.get_course, _store(), course.id)
+
+
+@router.post("/courses/{course_id}/extract")
+async def extract_pages(course_id: str, body: PageExtractRequest) -> dict[str, Any]:
+    """Advance whole-book page extraction by a bounded number of batches."""
+
+    await _run(
+        service.extract_pages, _store(), _check(course_id), max_batches=body.max_batches
+    )
+    return await _run(service.get_course, _store(), _check(course_id))
+
+
+@router.post("/courses/{course_id}/structure/detect")
+async def detect_structure(course_id: str, force: bool = False) -> dict[str, Any]:
+    await _run(service.detect_structure, _store(), _check(course_id), force=force)
+    return await _run(service.get_course, _store(), _check(course_id))
+
+
+@router.patch("/courses/{course_id}/structure")
+async def update_structure(course_id: str, body: StructureUpdateRequest) -> dict[str, Any]:
+    await _run(
+        service.update_structure,
+        _store(),
+        _check(course_id),
+        payload=body.sections,
+    )
+    return await _run(service.get_course, _store(), _check(course_id))
+
+
+@router.post("/courses/{course_id}/structure/approve")
+async def approve_structure(course_id: str) -> dict[str, Any]:
+    await _run(service.approve_structure, _store(), _check(course_id))
+    return await _run(service.get_course, _store(), _check(course_id))
 
 
 @router.get("/courses/{course_id}/learner")

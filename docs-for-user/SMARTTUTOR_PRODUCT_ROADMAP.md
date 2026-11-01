@@ -139,8 +139,20 @@ document that is not usable yet is reported as `preparing` instead of vanishing
 from the source list (with index state kept separate, so a failed embedding run no
 longer hides a perfectly readable PDF), and editing an outline no longer deletes
 lesson drafts, which are preserved and marked superseded until an explicit discard.
-Still open: automated browser coverage, German layout verification, whole-book
-sectioning, and a live generation provider.
+Still open: automated browser coverage, German layout verification, multi-source
+generation, and a live generation provider.
+
+**Implemented so far (Phase 4.17.2, 2026-11-01).** Whole-book processing. Every
+page of a PDF gets an explicit outcome in a persisted manifest - extracted, blank,
+scanned or failed - read in bounded batches that resume where they stopped, so a
+book is no longer described by its first twelve pages and a 24-page read limit is
+no longer mistaken for the end of the document. The book's chapters come from its
+own bookmarks first, then page headings, then one honest whole-document section,
+and the detected structure is editable, excludable and never overwritten by
+reprocessing. Modules map to sections, so a late chapter's lesson reads the late
+chapter. Coverage is reported as two separate numbers, because reading every page
+is not the same claim as teaching every section. Still open: multi-source courses,
+chunks as retrieval units, and browser evidence for the new review panel.
 
 **AI Question Drafting is not a Course Factory.** It drafts individual questions from 1–3
 selected pages, one batch at a time, with a human approving each question. It has no
