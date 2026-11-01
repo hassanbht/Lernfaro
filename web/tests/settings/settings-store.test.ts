@@ -473,13 +473,10 @@ test('RESPONSE_LANGUAGE_OPTIONS covers the supported response languages exactly 
     assert.ok(isResponseLanguage(value), `${value} must be a valid ResponseLanguage`)
     assert.ok(option_label(options, value).length > 0, 'every option has a label')
   }
-<<<<<<< HEAD
   assert.equal(values[0], 'en', 'English is the first option')
   for (const expected of ['zh', 'zh-tw', 'ja', 'ar', 'ms', 'fa']) {
     assert.ok(values.includes(expected as (typeof values)[number]))
   }
-=======
->>>>>>> upstream/main
 })
 
 function option_label(

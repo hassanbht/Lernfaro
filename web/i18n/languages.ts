@@ -89,14 +89,13 @@ export function normalizeLanguage(value: unknown): AppLanguage {
   if (base === "fr" || code === "french") return "fr";
   if (base === "uk" || base === "ua" || code === "ukrainian") return "uk";
   if (base === "pl" || code === "polish" || code === "polski") return "pl";
-<<<<<<< HEAD
-  if (base === "en" || code === "english") return "en";
-
-  return DEFAULT_LANGUAGE;
   if (base === "pt" || code === "portuguese" || code === "português") return "pt";
   if (base === "vi" || code === "vietnamese" || code === "tiếng việt") return "vi";
   if (base === "ja" || base === "jp" || code === "japanese") return "ja";
   if (base === "tr" || code === "turkish" || code === "türkçe") return "tr";
+  if (base === "en" || code === "english") return "en";
+
+  return DEFAULT_LANGUAGE;
 }
 
 /** Model output can use more languages than the app UI locale supports. */
