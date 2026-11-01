@@ -345,5 +345,5 @@ reviewed for meaning, not model output.
 | `main` = `origin/main` | yes, after push |
 | Origin URL | `https://hassanbht@github.com/hassanbht/SmartTutor.git` |
 
-The hash below is recorded by a follow-up documentation commit, because a commit
-cannot contain its own id.
+The end-commit hash is recorded by a follow-up documentation commit, because a
+commit cannot contain its own id.
