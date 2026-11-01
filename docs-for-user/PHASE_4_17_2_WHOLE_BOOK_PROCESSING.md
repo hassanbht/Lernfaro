@@ -346,6 +346,19 @@ overwritten; overlap and range refusals; approval; exclusion; deterministic chun
 with page spans; section-bounded chunks; coverage separation; approval refused on
 an unprocessed source; two accounts with the same filename staying separate.
 
+Broader backend sweep — the whole learning suite:
+
+```
+.venv-e2e/Scripts/python.exe -m pytest deeptutor/learning/tests -q
+→ 1 failed, 1095 passed, 1 warning in 97.19s
+```
+
+The one failure is `test_assessment.py::test_old_submission_retry_cannot_overwrite_newer_answer`,
+which is **pre-existing and flaky**: it passed on one run and failed on the next
+at this HEAD, and it fails the same way in a clean worktree at `35ab3ef7a`
+(`1 failed, 20 passed`). It is in assessment submission handling, which this
+phase did not touch, and it is not counted as a pass.
+
 ## 26. Typecheck, lint, i18n, build
 
 | Check | Result |
@@ -383,8 +396,13 @@ screenshot and is not described as visual verification.
 ## 28. Baseline failures versus new failures
 
 * Both i18n gates fail before and after; measured in §26.
-* No new test failure was introduced: the three suites were already green at
-  `35ab3ef7a` and remain green.
+* No new test failure was introduced: the three course-factory suites were already
+  green at `35ab3ef7a` and remain green (89 passed).
+* `test_assessment.py::test_old_submission_retry_cannot_overwrite_newer_answer`
+  fails intermittently in the wider learning suite. Reproduced at `35ab3ef7a` in
+  a separate worktree, so it is a pre-existing flake in assessment submission
+  ordering, not a regression here. It is recorded rather than repaired, because
+  fixing it is outside this phase's scope and would need its own investigation.
 * Five tests in the new file failed on first run. All five were mistakes in the
   tests (stale `course` objects after a reload, one comprehension that treated an
   id as evidence, two missing directories, and a fixture whose every page began
