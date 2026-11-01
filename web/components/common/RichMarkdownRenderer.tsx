@@ -28,6 +28,7 @@ import {
   useInlineFileCardContext,
 } from "@/components/common/InlineFileCard";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
+import { rehypeDirAuto } from "@/lib/rehype-dir-auto";
 import {
   extractMarkdownText as extractText,
   hasRenderableDetailsBody,
@@ -106,6 +107,7 @@ function scrollAnchorIntoView(target: HTMLElement): void {
 
 export default function RichMarkdownRenderer({
   content,
+  learningTextSize,
   className = "",
   variant = "default",
   enableMath = false,
@@ -226,7 +228,7 @@ export default function RichMarkdownRenderer({
         {children}
       </div>
     ),
-    pre: ({ children }: any) => <>{children}</>,
+    pre: ({ children }: any) => <div dir="ltr">{children}</div>,
     code: ({ node, children }: any) => (
       <code className="rounded bg-[var(--muted)] px-1 py-0.5 font-mono text-[0.95em] text-[var(--foreground)]/90">
         {String(children).replace(/\n$/, "")}
@@ -407,7 +409,7 @@ export default function RichMarkdownRenderer({
     ),
     th: ({ node, ...props }: any) => (
       <th
-        className={`border-b border-[var(--border)] text-left font-semibold text-[var(--foreground)] ${cellPad}`}
+        className={`border-b border-[var(--border)] text-start font-semibold text-[var(--foreground)] ${cellPad}`}
         {...props}
       />
     ),
@@ -426,7 +428,7 @@ export default function RichMarkdownRenderer({
     tr: ({ node, ...props }: any) => (
       <tr className="transition-colors hover:bg-[var(--muted)]/60" {...props} />
     ),
-    pre: ({ children }: any) => <>{children}</>,
+    pre: ({ children }: any) => <div dir="ltr">{children}</div>,
     code: ({ node, className: blockClassName, children, ...props }: any) => {
       const raw = String(children).replace(/\n$/, "");
       const langMatch = /language-([A-Za-z0-9_+#.-]+)/.exec(
@@ -438,7 +440,7 @@ export default function RichMarkdownRenderer({
 
       if (lang === "mermaid" && enableMermaid) {
         return (
-          <div {...lineProps}>
+          <div className="learning-text-excluded" {...lineProps}>
             <LazyMermaid chart={raw} className={gap} />
           </div>
         );
@@ -457,7 +459,7 @@ export default function RichMarkdownRenderer({
             : convertSequenceFenceToMermaid(raw);
         if (converted) {
           return (
-            <div {...lineProps}>
+            <div className="learning-text-excluded" {...lineProps}>
               <LazyMermaid chart={converted} className={gap} />
             </div>
           );
@@ -476,7 +478,7 @@ export default function RichMarkdownRenderer({
         const ggbPayloadId = metaMatch?.[1]?.trim() || undefined;
         const ggbTitle = metaMatch?.[2]?.trim() || undefined;
         return (
-          <div {...lineProps}>
+          <div className="learning-text-excluded" {...lineProps}>
             <GeogebraOpenCTA
               script={raw}
               payloadId={ggbPayloadId}
@@ -492,7 +494,7 @@ export default function RichMarkdownRenderer({
       // theme instead of the washed-out fallback panel.
       if (isMultiline && enableCode) {
         return (
-          <div {...lineProps}>
+          <div className="learning-text-excluded" {...lineProps}>
             <LazyCodeBlock raw={raw} lang={lang || "text"} className={gap} />
           </div>
         );
@@ -522,6 +524,7 @@ export default function RichMarkdownRenderer({
 
       return (
         <code
+          dir="ltr"
           className="md-inline-code rounded bg-[var(--muted)] px-1.5 py-0.5 font-mono text-[0.875em] text-[var(--foreground)]"
           {...props}
         >
@@ -633,7 +636,7 @@ export default function RichMarkdownRenderer({
     },
     blockquote: ({ node, ...props }: any) => (
       <blockquote
-        className={`${gap} border-l-[3px] border-[var(--muted-foreground)] pl-4 italic text-[var(--muted-foreground)] [&>p]:mb-1`}
+        className={`${gap} border-s-[3px] border-[var(--muted-foreground)] ps-4 italic text-[var(--muted-foreground)] [&>p]:mb-1`}
         {...lineAttr(node)}
         {...props}
       />
@@ -704,10 +707,11 @@ export default function RichMarkdownRenderer({
   // clickable file links (no-op outside a chat message — fileCtx is null).
   const fileCtx = useInlineFileCardContext();
   const fileLinkPlugin = useMemo(
-    () => makeFileLinkRemarkPlugin(
-      fileCtx?.files ?? [],
-      fileCtx?.unresolvedRelativeLinksAsText,
-    ),
+    () =>
+      makeFileLinkRemarkPlugin(
+        fileCtx?.files ?? [],
+        fileCtx?.unresolvedRelativeLinksAsText,
+      ),
     [fileCtx?.files, fileCtx?.unresolvedRelativeLinksAsText],
   );
   const remarkPlugins = useMemo(() => {
@@ -723,11 +727,21 @@ export default function RichMarkdownRenderer({
     if (enableMath && plugins.rehypeKatex) p.push(plugins.rehypeKatex as never);
     // After rehype-raw, so the local pass sees the same tree the reader does.
     if (enableMath && plugins.rehypeKatexMath) p.push(plugins.rehypeKatexMath as never);
+    p.push(rehypeDirAuto);
     return p;
   }, [allowHtml, enableMath, plugins.rehypeRaw, plugins.rehypeKatex, plugins.rehypeKatexMath]);
 
   return (
-    <div className={`${rootClasses} ${className}`}>
+    <div
+      className={`${rootClasses} ${className} ${learningTextSize && !isTrace ? "learning-text" : ""}`}
+      style={
+        learningTextSize && !isTrace
+          ? ({
+              "--learning-text-base": `${learningTextSize}px`,
+            } as React.CSSProperties)
+          : undefined
+      }
+    >
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}

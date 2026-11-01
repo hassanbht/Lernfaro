@@ -22,13 +22,18 @@ from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
 # Interface locales the web bundles ship. `fa-IR` and `de-AT` are region-qualified
 # on purpose: they are distinct products (Persian RTL; Austrian German), and a
 # bare `de`/`fa` would make the stored preference ambiguous.
-UiLanguage = Literal["en", "zh", "fr", "de", "uk", "pl", "fa-IR", "de-AT"]
+# `pt`, `vi`, `ja` and `tr` arrive with upstream v1.7.1.
+UiLanguage = Literal[
+    "en", "zh", "fr", "de", "uk", "pl", "fa-IR", "de-AT", "pt", "vi", "ja", "tr"
+]
 
 DEFAULT_UI_SETTINGS: dict[str, Any] = {
-    # "snow" is the pure-white neutral theme, shown as "Default" in the UI.
-    "theme": "snow",
+    # "system" follows the OS. "snow" is the pure-white Default palette.
+    "theme": "system",
     "language": "en",
     "response_language": "en",
+    "content_font_scale": 100,
+    "content_line_spacing": "normal",
     # When true, TTS verbalizes LaTeX (fractions, powers, Greek). Dollar
     # delimiters are stripped either way so the voice never says "dollar".
     "voice_math_speak": True,
@@ -47,14 +52,22 @@ _RESPONSE_LANGUAGE_ALIASES: dict[str, str] = {
     "korean": "ko",
     "spanish": "es",
     "french": "fr",
+    "français": "fr",
+    "francais": "fr",
     "german": "de",
     "russian": "ru",
     "portuguese": "pt",
+    "português": "pt",
+    "turkish": "tr",
+    "türkçe": "tr",
     "italian": "it",
     "arabic": "ar",
     "polish": "pl",
     "malay": "ms",
     "bahasa melayu": "ms",
+    "vietnamese": "vi",
+    "tiếng việt": "vi",
+    "tieng viet": "vi",
 }
 
 
@@ -95,12 +108,14 @@ def _normalize_language(language: Any, default: str = "en") -> str:
     Normalize language codes:
     - en/english -> en
     - zh/chinese/cn -> zh
-    - fr/french -> fr
+    - fr/french/français -> fr
     - de/german/deutsch -> de
     - de-AT/austrian/österreichisch -> de-AT
     - fa/persian/farsi -> fa-IR
     - uk/ukrainian/ua -> uk
     - pl/polish/polski -> pl
+    - vi/vietnamese/tiếng việt -> vi
+    - ja/jp/japanese -> ja
 
     An unknown code falls back to ``default`` rather than raising, so this is
     also the gate that decides which languages exist at all: a locale shipped
@@ -116,7 +131,7 @@ def _normalize_language(language: Any, default: str = "en") -> str:
             return "en"
         if s == "chinese" or base in {"zh", "cn"}:
             return "zh"
-        if s == "french" or base == "fr":
+        if s in {"french", "français", "francais"} or base == "fr":
             return "fr"
         # Checked before the generic German branch so an Austrian preference
         # cannot silently collapse back into `de`. A German region other than
@@ -131,6 +146,14 @@ def _normalize_language(language: Any, default: str = "en") -> str:
             return "uk"
         if s in {"polish", "polski"} or base == "pl":
             return "pl"
+        if s in {"portuguese", "português"} or base == "pt":
+            return "pt"
+        if s in {"vietnamese", "tiếng việt", "tieng viet"} or base == "vi":
+            return "vi"
+        if s in {"turkish", "türkçe"} or base == "tr":
+            return "tr"
+        if s == "japanese" or base in {"ja", "jp"}:
+            return "ja"
 
     # Fall back to default
     if isinstance(default, str):
@@ -186,6 +209,20 @@ def resolve_languages(saved: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
+def resolve_display_settings(saved: Mapping[str, Any]) -> dict[str, Any]:
+    """Read bounded learning typography, including legacy or malformed files."""
+    scale = saved.get("content_font_scale")
+    spacing = saved.get("content_line_spacing")
+    return {
+        "content_font_scale": scale
+        if type(scale) is int and scale in (90, 100, 110, 125, 150)
+        else 100,
+        "content_line_spacing": spacing
+        if isinstance(spacing, str) and spacing in ("compact", "normal", "relaxed")
+        else "normal",
+    }
+
+
 def get_ui_settings() -> dict[str, Any]:
     """
     Read UI settings from interface.json with defaults.
@@ -199,7 +236,12 @@ def get_ui_settings() -> dict[str, Any]:
         try:
             with open(settings_file, encoding="utf-8") as f:
                 saved = json.load(f) or {}
-            return {**DEFAULT_UI_SETTINGS, **saved, **resolve_languages(saved)}
+            return {
+                **DEFAULT_UI_SETTINGS,
+                **saved,
+                **resolve_languages(saved),
+                **resolve_display_settings(saved),
+            }
         except Exception:
             # On any parse error, fall back to defaults (safe)
             return DEFAULT_UI_SETTINGS.copy()

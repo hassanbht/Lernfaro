@@ -31,6 +31,10 @@ const BUNDLE_LOADERS: Record<AppLanguage, () => Promise<Record<string, string>>>
   de: () => import("@/locales/de/app.json").then((m) => m.default),
   uk: () => import("@/locales/uk/app.json").then((m) => m.default),
   pl: () => import("@/locales/pl/app.json").then((m) => m.default),
+  pt: () => import("@/locales/pt/app.json").then((m) => m.default),
+  vi: () => import("@/locales/vi/app.json").then((m) => m.default),
+  ja: () => import("@/locales/ja/app.json").then((m) => m.default),
+  tr: () => import("@/locales/tr/app.json").then((m) => m.default),
 };
 
 export function initI18n(language?: unknown) {
@@ -46,9 +50,11 @@ export function initI18n(language?: unknown) {
     fallbackLng: "en",
     // Use a single default namespace to keep lookups simple.
     // We intentionally keep keySeparator disabled so keys like "Generating..." remain valid.
+    // nsSeparator too: keys like "Query:" or "http://localhost:8080" would otherwise split as ns:key.
     defaultNS: "app",
     ns: ["app"],
     keySeparator: false,
+    nsSeparator: false,
     interpolation: {
       escapeValue: false,
     },

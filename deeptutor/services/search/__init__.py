@@ -204,7 +204,7 @@ def web_search(
         spec = search_provider_spec(provider_name)
         if spec is not None and not spec.soft_fallback:
             raise ValueError(
-                f"{provider_name} requires {missing} (profile.{missing} in Settings > Catalog)."
+                f"{provider_name} requires {missing} (profile.{missing} in Settings > Search)."
             )
         if not _approved(SEARCH_FALLBACK_PROVIDER, None):
             raise ValueError(

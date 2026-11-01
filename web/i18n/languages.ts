@@ -15,6 +15,10 @@ export const APP_LANGUAGES = [
   { code: "de", labelKey: "language.german" },
   { code: "uk", labelKey: "language.ukrainian" },
   { code: "pl", labelKey: "language.polish" },
+  { code: "pt", labelKey: "language.portuguese" },
+  { code: "vi", labelKey: "language.vietnamese" },
+  { code: "ja", labelKey: "language.japanese" },
+  { code: "tr", labelKey: "language.turkish" },
 ] as const;
 
 export type AppLanguage = (typeof APP_LANGUAGES)[number]["code"];
@@ -85,7 +89,35 @@ export function normalizeLanguage(value: unknown): AppLanguage {
   if (base === "fr" || code === "french") return "fr";
   if (base === "uk" || base === "ua" || code === "ukrainian") return "uk";
   if (base === "pl" || code === "polish" || code === "polski") return "pl";
+<<<<<<< HEAD
   if (base === "en" || code === "english") return "en";
 
   return DEFAULT_LANGUAGE;
+  if (base === "pt" || code === "portuguese" || code === "português") return "pt";
+  if (base === "vi" || code === "vietnamese" || code === "tiếng việt") return "vi";
+  if (base === "ja" || base === "jp" || code === "japanese") return "ja";
+  if (base === "tr" || code === "turkish" || code === "türkçe") return "tr";
 }
+
+/** Model output can use more languages than the app UI locale supports. */
+export type ResponseLanguage =
+  | "en"
+  | "zh"
+  | "zh-tw"
+  | "ja"
+  | "ko"
+  | "es"
+  | "fr"
+  | "de"
+  | "ru"
+  | "pt"
+  | "it"
+  | "ar"
+  | "pl"
+  | "uk"
+  | "ms"
+  // Persian. Bare `fa` on purpose: the *interface* locale is `fa-IR`, but the
+  // answer language is a model-output choice and must stay independent of it.
+  | "fa"
+  | "vi"
+  | "tr";

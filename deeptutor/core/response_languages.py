@@ -20,6 +20,8 @@ SUPPORTED_RESPONSE_LANGUAGES: tuple[str, ...] = (
     # language base, so a Persian reader can keep an English UI and still get
     # Persian answers.
     "fa",
+    "vi",
+    "tr",
 )
 
 

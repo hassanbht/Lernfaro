@@ -64,6 +64,8 @@ def _canonical_record(
             "disabled": False,
             "avatar": "",
             "token_version": 0,
+            "must_change_password": False,
+            "must_change_password": False,
         }
     if not isinstance(value, dict):
         return None
@@ -83,6 +85,7 @@ def _canonical_record(
         "avatar": str(value.get("avatar") or ""),
         "preset": preset,
         "token_version": int(value.get("token_version") or 0),
+        "must_change_password": bool(value.get("must_change_password", False)),
     }
     if "book_permission" in value:
         record["book_permission"] = canonical_book_permission(value.get("book_permission"))
@@ -277,6 +280,7 @@ def list_user_info(  # nosec B107 - empty defaults mean "no env fallback supplie
             "disabled": bool(record.get("disabled", False)),
             "avatar": str(record.get("avatar") or ""),
             "preset": str(record.get("preset") or "standard"),
+            "must_change_password": bool(record.get("must_change_password", False)),
             "book_permission": public_permission_dict(
                 normalize_book_permission(record.get("book_permission"))
             ),
@@ -464,6 +468,26 @@ def bump_token_version(username: str) -> bool:
         if record is None:
             return False
         record["token_version"] = int(record.get("token_version") or 0) + 1
+        _write_users(users)
+    return True
+
+
+def set_must_change_password(username: str, required: bool) -> bool:
+    """Flag an account as still using an administrator-assigned password.
+
+    Set when an admin provisions the account, cleared once the owner proves
+    they know the password and picks a new one. It is an advisory prompt for the
+    UI, not an authorization boundary: the token version above is what actually
+    invalidates a session.
+    """
+    if not USERS_FILE.exists():
+        return False
+    with _USERS_WRITE_LOCK:
+        users = load_users()
+        record = users.get(username)
+        if record is None:
+            return False
+        record["must_change_password"] = bool(required)
         _write_users(users)
     return True
 

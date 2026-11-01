@@ -25,6 +25,8 @@ _LANGUAGE_LABELS: dict[str, str] = {
     "pl": "Polski",
     "ms": "Bahasa Melayu",
     "fa": "فارسی",
+    "vi": "Tiếng Việt",
+    "tr": "Türkçe",
 }
 
 
