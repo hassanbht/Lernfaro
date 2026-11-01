@@ -446,6 +446,16 @@ no claim about Persian output quality is made.
 
 ## 19. Git delivery
 
-Recorded after delivery: end commit, branch, push target, `main`/`origin/main`
-equality, upstream sentinel, and the exact staged path list. See the delivery
-confirmation appended below at commit time.
+| | Verified |
+|---|---|
+| End commit | `dbcd34895a4e756900182b982e45c3515a18142c` |
+| Feature branch | `feat/phase-4.17-course-factory`, fast-forwarded into `main` (no merge commit) |
+| Push target | `origin` only (`https://hassanbht@github.com/hassanbht/SmartTutor.git`) |
+| `main` = `origin/main` | yes, after push |
+| Upstream push sentinel | still `https://invalid.invalid/DO-NOT-PUSH.git`; nothing was pushed there |
+| Force-push / reset / clean / stash | none used |
+| Staging | exact paths only, verified with `git diff --cached --stat` before commit |
+| Scratch removed | `.venv-e2e/`, `.cf17-home/`, `.cf17-server.log`, the temporary `i18n` worktree |
+
+One follow-up documentation commit records these hashes, because a commit
+cannot contain its own id.
