@@ -6322,5 +6322,7 @@
   "The selected pages are too long to draft from. Choose fewer pages.": "Die ausgewählten Seiten sind für Entwürfe zu lang. Wähle weniger Seiten.",
   "AI question drafting is not available. You can still write questions yourself.": "KI-Fragenentwürfe sind nicht verfügbar. Du kannst Fragen weiterhin selbst schreiben.",
   "Something went wrong. Please try again.": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
-  "AI-drafted, reviewed and approved by you. Not independently verified.": "Von KI entworfen, von dir geprüft und freigegeben. Nicht unabhängig überprüft."
+  "AI-drafted, reviewed and approved by you. Not independently verified.": "Von KI entworfen, von dir geprüft und freigegeben. Nicht unabhängig überprüft.",
+  "language.portuguese": "Portugiesisch",
+  "language.turkish": "Türkçe"
 }

@@ -6322,5 +6322,9 @@
   "The selected pages are too long to draft from. Choose fewer pages.": "صفحه‌های انتخاب‌شده برای تهیه پیش‌نویس بیش از حد طولانی‌اند. صفحه‌های کمتری انتخاب کنید.",
   "AI question drafting is not available. You can still write questions yourself.": "تهیه پیش‌نویس پرسش با هوش مصنوعی در دسترس نیست. همچنان می‌توانید خودتان پرسش بنویسید.",
   "Something went wrong. Please try again.": "مشکلی پیش آمد. لطفاً دوباره تلاش کنید.",
-  "AI-drafted, reviewed and approved by you. Not independently verified.": "پیش‌نویس‌شده با هوش مصنوعی، بازبینی و تأییدشده توسط شما. به‌طور مستقل تأیید نشده است."
+  "AI-drafted, reviewed and approved by you. Not independently verified.": "پیش‌نویس‌شده با هوش مصنوعی، بازبینی و تأییدشده توسط شما. به‌طور مستقل تأیید نشده است.",
+  "language.japanese": "ژاپنی",
+  "language.portuguese": "پرتغالی",
+  "language.turkish": "Türkçe",
+  "language.vietnamese": "ویتنامی"
 }
