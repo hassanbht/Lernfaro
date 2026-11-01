@@ -34,7 +34,13 @@ RevisionState = Literal[
     "stale",
 ]
 
-LessonState = Literal["draft", "needs_review", "approved", "rejected", "stale"]
+#: ``superseded`` is set when the outline this lesson was built from changed in a
+#: way that left the lesson without a module. The lesson is kept — its text,
+#: citations and any owner edits survive — but it is no longer part of the
+#: course: it cannot be approved into publication and never reaches a learner.
+LessonState = Literal[
+    "draft", "needs_review", "approved", "rejected", "stale", "superseded"
+]
 
 JobKind = Literal["outline", "lessons"]
 
@@ -186,6 +192,11 @@ class Lesson(BaseModel):
     warnings: list[LessonWarning] = Field(default_factory=list)
     approved_at: float = 0.0
     updated_at: float = Field(default_factory=time.time)
+    #: When and why this lesson stopped belonging to the current outline.
+    #: ``superseded_reason`` is a stable code (``module_removed`` today), never
+    #: free text, so the UI can localize it.
+    superseded_at: float = 0.0
+    superseded_reason: str = Field(default="", max_length=60)
 
 
 class CourseRevision(BaseModel):

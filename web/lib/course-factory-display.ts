@@ -41,6 +41,51 @@ const LESSON_LABELS: Record<string, string> = {
   approved: 'Approved',
   rejected: 'Rejected',
   stale: 'Stale',
+  // Kept for reference after an outline change; not part of the course.
+  superseded: 'From an earlier outline',
+}
+
+/**
+ * Why a document cannot be used yet, as a translation key.
+ *
+ * Every code the server can return maps to one sentence; an unknown code falls
+ * back to a neutral one rather than echoing a raw identifier at the reader.
+ */
+const SOURCE_REASONS: Record<string, string> = {
+  source_unavailable: 'This document is not available to your account yet.',
+  source_unreadable: 'This document cannot be read yet.',
+  page_out_of_range: 'This document has no readable pages.',
+  quote_too_short: 'The document has too little text on this page.',
+  not_registered: 'This document is still being registered.',
+  missing: 'Its document folder cannot be read right now.',
+  unavailable: 'Its document list cannot be read right now.',
+  remote: 'It is hosted remotely, so its documents cannot be listed here.',
+  agent: 'It is a connected agent, not a document collection.',
+}
+
+export function sourceReasonLabel(reason: string): string {
+  return SOURCE_REASONS[reason] ?? 'This document is not ready yet.'
+}
+
+/**
+ * The index state, phrased so a failure is never mistaken for success.
+ *
+ * Course Factory reads page text, so a document with a failed index is still
+ * usable - and the reader is told exactly that instead of being blocked.
+ */
+export function indexStateLabel(indexing: string): string {
+  switch (indexing) {
+    case 'ready':
+      return 'Search index ready'
+    case 'processing':
+      return 'Search index still building'
+    case 'needs_reindex':
+      return 'Search index needs rebuilding'
+    case 'error':
+      return 'Search index failed — the pages are still readable here'
+    default:
+      return 'Search index state unknown'
+  }
 }
 
 export function courseTone(state: string): CourseTone {

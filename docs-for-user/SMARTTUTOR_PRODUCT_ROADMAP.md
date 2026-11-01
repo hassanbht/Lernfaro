@@ -131,6 +131,17 @@ and whole-book sectioning, batch question generation over a lesson, a course-lev
 review inbox, and re-pinning a changed source. See
 `PHASE_4_17_AI_COURSE_FACTORY.md` and `CARRY_FORWARD_FINDINGS.md`.
 
+**Implemented so far (Phase 4.17.1, 2026-11-01).** The Course Factory journey is
+now browser-verified end to end on the deterministic test generator — pick a PDF,
+propose an outline, approve it, draft lessons, approve each one, publish, then read
+it as a learner — including Persian RTL. Two reliability gaps are closed: a
+document that is not usable yet is reported as `preparing` instead of vanishing
+from the source list (with index state kept separate, so a failed embedding run no
+longer hides a perfectly readable PDF), and editing an outline no longer deletes
+lesson drafts, which are preserved and marked superseded until an explicit discard.
+Still open: automated browser coverage, German layout verification, whole-book
+sectioning, and a live generation provider.
+
 **AI Question Drafting is not a Course Factory.** It drafts individual questions from 1–3
 selected pages, one batch at a time, with a human approving each question. It has no
 curriculum, no lesson structure, no concept graph and no course approval.

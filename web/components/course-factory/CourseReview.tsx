@@ -17,6 +17,7 @@ import { LearningErrorState, LearningShell } from '@/components/learning/Learnin
 import {
   approveLesson,
   approveOutline,
+  discardSupersededLessons,
   generateLessons,
   generateOutline,
   getCourse,
@@ -142,6 +143,11 @@ export function CourseReview({ courseId }: { courseId: string }) {
       }
     >
       {error && <LearningErrorState message={error} onRetry={() => void refresh()} />}
+
+      {/* The spinner is not the only way to know something is happening. */}
+      <p aria-live="polite" role="status" className="sr-only">
+        {busy ? t('Working…') : ''}
+      </p>
 
       <SourcePanel course={course} />
 
@@ -276,22 +282,39 @@ function ActionBar({
   if (!buttons.length) return null
   return (
     <div className="mt-4 flex flex-wrap gap-2">
-      {buttons.map(button => (
-        <button
-          key={button.key}
-          type="button"
-          disabled={Boolean(busy)}
-          onClick={() => void run(button.key, button.action)}
-          className={
-            button.primary
-              ? 'inline-flex items-center gap-1.5 rounded-lg bg-[var(--foreground)] px-3 py-1.5 text-sm font-medium text-[var(--background)] disabled:opacity-40'
-              : 'inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-40'
-          }
-        >
-          {busy === button.key ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-          {button.label}
-        </button>
-      ))}
+      {buttons.map(button =>
+        button.key === 'publish' ? (
+          <ConfirmAction
+            key={button.key}
+            label={button.label}
+            confirmLabel={t('Publish now')}
+            question={t(
+              'Publishing shows this revision to learners. Approving is not publishing — this is the step that makes it visible.'
+            )}
+            busy={Boolean(busy)}
+            onConfirm={() => void run(button.key, button.action)}
+          />
+        ) : (
+          <button
+            key={button.key}
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => void run(button.key, button.action)}
+            className={
+              button.primary
+                ? 'inline-flex items-center gap-1.5 rounded-lg bg-[var(--foreground)] px-3 py-1.5 text-sm font-medium text-[var(--background)] disabled:opacity-40'
+                : 'inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-40'
+            }
+          >
+            {busy === button.key ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <Sparkles size={14} />
+            )}
+            {button.label}
+          </button>
+        )
+      )}
     </div>
   )
 }
@@ -663,6 +686,8 @@ function LessonsPanel({
 }) {
   const { t } = useTranslation()
   const lessons = course.revision.lessons
+  const current = lessons.filter(lesson => lesson.state !== 'superseded')
+  const superseded = lessons.filter(lesson => lesson.state === 'superseded')
   if (!lessons.length) return null
   return (
     <section aria-labelledby="lessons" className="mt-10">
@@ -675,7 +700,7 @@ function LessonsPanel({
         )}
       </p>
       <ul className="grid gap-4">
-        {lessons.map(lesson => (
+        {current.map(lesson => (
           <LessonCard
             key={lesson.id}
             courseId={course.id}
@@ -687,7 +712,147 @@ function LessonsPanel({
           />
         ))}
       </ul>
+      {superseded.length > 0 && (
+        <SupersededLessons
+          course={course}
+          lessons={superseded}
+          busy={busy}
+          can={can}
+          run={run}
+        />
+      )}
     </section>
+  )
+}
+
+
+function SupersededLessons({
+  course,
+  lessons,
+  busy,
+  can,
+  run,
+}: {
+  course: Course
+  lessons: Lesson[]
+  busy: string
+  can: (action: string) => boolean
+  run: (label: string, action: () => Promise<unknown>) => Promise<void>
+}) {
+  const { t } = useTranslation()
+  return (
+    <section
+      aria-labelledby="superseded-lessons"
+      className="mt-6 rounded-xl border border-dashed border-[var(--border)] p-4"
+    >
+      <h3 id="superseded-lessons" className="text-[13px] font-semibold">
+        {t('Kept from an earlier outline ({{count}})', { count: lessons.length })}
+      </h3>
+      <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+        {t(
+          'These lessons described modules that are no longer in the outline. They are kept so nothing you wrote was thrown away, and they are never part of what a learner sees.'
+        )}
+      </p>
+      <ul className="mt-3 grid gap-3">
+        {lessons.map(lesson => (
+          <li key={lesson.id} className="rounded-lg border border-[var(--border)] p-3 text-sm">
+            <details>
+              <summary className="cursor-pointer text-xs font-medium">
+                {lesson.title}
+                <span className="ms-2 rounded-full border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--muted-foreground)]">
+                  {t(lessonStateLabel(lesson.state))}
+                </span>
+              </summary>
+              {lesson.summary && (
+                <p className="mt-2 text-xs text-[var(--muted-foreground)]">{lesson.summary}</p>
+              )}
+              <ol className="mt-2 grid gap-2">
+                {lesson.blocks.map(block => (
+                  <li key={block.id}>
+                    <p className="text-xs font-medium">{block.heading}</p>
+                    <p className="mt-0.5 whitespace-pre-wrap text-xs leading-relaxed">
+                      {block.body}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          </li>
+        ))}
+      </ul>
+      {can('discard_superseded_lessons') && (
+        <div className="mt-3">
+          <ConfirmAction
+            label={t('Discard these drafts')}
+            confirmLabel={t('Discard permanently')}
+            question={t(
+              'This deletes the preserved drafts and their text. It cannot be undone, and only an approved earlier revision would still hold the published copy.'
+            )}
+            busy={Boolean(busy)}
+            onConfirm={() => void run('discard-superseded', () => discardSupersededLessons(course.id))}
+          />
+        </div>
+      )}
+    </section>
+  )
+}
+
+
+function ConfirmAction({
+  label,
+  confirmLabel,
+  question,
+  busy,
+  onConfirm,
+}: {
+  label: string
+  confirmLabel: string
+  question: string
+  busy: boolean
+  onConfirm: () => void
+}) {
+  const { t } = useTranslation()
+  const [asking, setAsking] = useState(false)
+  if (!asking) {
+    return (
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => setAsking(true)}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-40"
+      >
+        <Sparkles size={14} />
+        {label}
+      </button>
+    )
+  }
+  return (
+    <span
+      role="group"
+      aria-label={label}
+      className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-sm"
+    >
+      <span className="text-xs">{question}</span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          setAsking(false)
+          onConfirm()
+        }}
+        className="rounded-md bg-[var(--foreground)] px-2.5 py-1 text-xs font-medium text-[var(--background)] disabled:opacity-40"
+      >
+        {confirmLabel}
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => setAsking(false)}
+        className="rounded-md border border-[var(--border)] px-2.5 py-1 text-xs disabled:opacity-40"
+      >
+        {t('Cancel')}
+      </button>
+    </span>
   )
 }
 
@@ -749,7 +914,9 @@ function LessonCard({
             </button>
           </>
         )}
-        {can('edit_lessons') && lesson.state !== 'approved' && (
+        {can('edit_lessons') &&
+          lesson.state !== 'approved' &&
+          lesson.state !== 'superseded' && (
           <button
             type="button"
             onClick={() => setEditing(value => !value)}

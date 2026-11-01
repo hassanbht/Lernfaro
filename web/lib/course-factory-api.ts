@@ -76,7 +76,13 @@ export interface LessonWarning {
   detail: string
 }
 
-export type LessonState = 'draft' | 'needs_review' | 'approved' | 'rejected' | 'stale'
+export type LessonState =
+  | 'draft'
+  | 'needs_review'
+  | 'approved'
+  | 'rejected'
+  | 'stale'
+  | 'superseded'
 
 export interface Lesson {
   id: string
@@ -90,6 +96,8 @@ export interface Lesson {
   review_prompts: string[]
   warnings: LessonWarning[]
   approved_at: number
+  superseded_at: number
+  superseded_reason: string
 }
 
 export interface CourseRevision {
@@ -130,6 +138,8 @@ export interface Course {
   has_unpublished_changes: boolean
   jobs: GenerationJob[]
   allowed_actions: string[]
+  /** Drafts kept for reference after an outline change; never learner-visible. */
+  superseded_lessons: number
   pending_evidence_problems: { id: string; page: number; problem: string }[]
   created_at: number
   updated_at: number
@@ -169,12 +179,46 @@ export interface PublishedCourse {
   modules: LearnerModule[]
 }
 
+export type SourceStatus = 'ready' | 'preparing' | 'unreadable'
+
+/**
+ * One candidate document, with an explicit readiness state.
+ *
+ * `status` is the whole answer, and it is reported rather than inferred: a
+ * document that is still being registered arrives as `preparing` with a reason
+ * code instead of disappearing from the list. `indexing` is the knowledge
+ * base's own index state and is deliberately separate - a failed embedding run
+ * does not make the pages unreadable here, and is not shown as success either.
+ */
 export interface SourceOption {
   kb_ref: string
   kb_name: string
   document_key: string
   title: string
   page_count: number
+  status: SourceStatus
+  reason: string
+  indexing: string
+}
+
+export interface UnavailableKnowledgeBase {
+  kb_ref: string
+  kb_name: string
+  reason: string
+  indexing?: string
+}
+
+export interface SourceOptions {
+  sources: SourceOption[]
+  unavailable_knowledge_bases: UnavailableKnowledgeBase[]
+  ready: number
+  preparing: number
+}
+
+/** The cheap readiness probe polled while a document is still arriving. */
+export interface PendingSources {
+  pdf_count: number
+  unavailable_knowledge_bases: UnavailableKnowledgeBase[]
 }
 
 export interface GenerationStatus {
@@ -221,7 +265,15 @@ const json = (body: unknown, method = 'POST'): RequestInit => ({
 })
 
 export const generationStatus = () => request<GenerationStatus>('/status')
-export const sourceOptions = () => request<{ sources: SourceOption[] }>('/sources')
+export const sourceOptions = () => request<SourceOptions>('/sources')
+
+/**
+ * Manifest-only readiness probe: no digest, no PDF parse.
+ *
+ * Polled with a bounded number of attempts; it is never the source of truth for
+ * whether a document can be used, only for whether anything changed.
+ */
+export const pendingSources = () => request<PendingSources>('/sources/pending')
 export const listCourses = () => request<{ courses: Course[]; count: number }>('/courses')
 export const getCourse = (id: string) => request<Course>(`/courses/${encodeURIComponent(id)}`)
 export const deleteCourse = (id: string) =>
@@ -266,6 +318,9 @@ export const approveLesson = (id: string, lessonId: string) =>
 
 export const rejectLesson = (id: string, lessonId: string) =>
   request<Course>(`/courses/${encodeURIComponent(id)}/lessons/${encodeURIComponent(lessonId)}/reject`, json({}))
+
+export const discardSupersededLessons = (id: string) =>
+  request<Course>(`/courses/${encodeURIComponent(id)}/lessons/discard-superseded`, json({}))
 
 export const publishCourse = (id: string) =>
   request<Course>(`/courses/${encodeURIComponent(id)}/publish`, json({}))

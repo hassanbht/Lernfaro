@@ -124,6 +124,24 @@ def _revision(course: Course) -> CourseRevision:
     return course.current()
 
 
+def _active_lessons(revision: CourseRevision) -> list[Lesson]:
+    """Lessons that still belong to this revision's outline.
+
+    A superseded lesson is kept for reference - its text, citations and any
+    owner edits survive an outline change - but it is not part of the course any
+    more: it never blocks publication and never reaches a learner.
+    """
+
+    return [lesson for lesson in revision.lessons if lesson.state != "superseded"]
+
+
+def _revision_complete(revision: CourseRevision) -> bool:
+    """Whether every lesson that still applies has been approved."""
+
+    active = _active_lessons(revision)
+    return bool(active) and all(lesson.state == "approved" for lesson in active)
+
+
 def _require_editable(course: Course) -> CourseRevision:
     revision = _revision(course)
     if revision.state in ("approved", "published", "superseded"):
@@ -738,11 +756,26 @@ def update_outline(
         draft = current.current().model_copy(
             update={"outline": outline, "state": "outline_needs_review", "status_reason": ""}
         )
-        if draft.lessons:
-            # A structural edit invalidates every draft lesson built from the
-            # previous outline, so they are dropped rather than silently
-            # describing modules that no longer exist.
-            draft = draft.model_copy(update={"lessons": []})
+        kept = {module.id for module in outline.modules}
+        lessons: list[Lesson] = []
+        for lesson in draft.lessons:
+            if lesson.state == "superseded" or lesson.module_id in kept:
+                lessons.append(lesson)
+                continue
+            # The module this lesson described is gone. Its text, citations and
+            # the owner's edits are kept and marked superseded: an outline
+            # revision must never silently destroy work someone did by hand.
+            lessons.append(
+                lesson.model_copy(
+                    update={
+                        "state": "superseded",
+                        "superseded_at": time.time(),
+                        "superseded_reason": "module_removed",
+                    }
+                )
+            )
+        if lessons != draft.lessons:
+            draft = draft.model_copy(update={"lessons": lessons})
         return (
             current.model_copy(
                 update={
@@ -790,10 +823,19 @@ def approve_outline(
                 "status_reason": "",
             }
         )
+        # Re-approving an outline whose lessons are all still approved must not
+        # strand the course: without this, preserved approved lessons would never
+        # be counted again and the revision could never be published.
+        if _revision_complete(draft):
+            draft = draft.model_copy(update={"state": "approved", "approved_at": time.time()})
         return (
             current.model_copy(
                 update={
-                    "state": "outline_approved",
+                    "state": (
+                        "ready_for_publication"
+                        if draft.state == "approved"
+                        else "outline_approved"
+                    ),
                     "revisions": _replace_revision(current, draft),
                 }
             ),
@@ -931,9 +973,15 @@ def generate_lessons(
 
         def apply(current: Course) -> tuple[Course, None]:
             draft = current.current()
-            merged = {lesson.module_id: lesson for lesson in draft.lessons}
+            # A module that is regenerated replaces its previous draft; every
+            # other lesson - including superseded ones kept for reference - is
+            # left exactly where it is.
+            regenerated = {lesson.module_id for lesson in lessons}
+            merged = {
+                item.id: item for item in draft.lessons if item.module_id not in regenerated
+            }
             for lesson in lessons:
-                merged[lesson.module_id] = lesson
+                merged[lesson.id] = lesson
             draft = draft.model_copy(
                 update={
                     "state": "lessons_needs_review",
@@ -1045,6 +1093,12 @@ def update_lesson(
             "lesson_immutable",
             "This lesson is approved. Start a new revision to change it.",
         )
+    if lesson.state == "superseded":
+        raise CourseFactoryConflict(
+            "lesson_superseded",
+            "This lesson belongs to an earlier outline. It is kept for reference "
+            "and cannot be edited.",
+        )
     blocks: list[LessonBlock] = []
     raw_blocks = payload.get("blocks")
     if not isinstance(raw_blocks, list) or not raw_blocks:
@@ -1151,9 +1205,7 @@ def approve_lesson(
                 ]
             }
         )
-        all_approved = bool(draft.lessons) and all(
-            item.state == "approved" for item in draft.lessons
-        )
+        all_approved = _revision_complete(draft)
         if all_approved:
             draft = draft.model_copy(update={"state": "approved", "approved_at": time.time()})
         return (
@@ -1231,7 +1283,7 @@ def publish(store: CourseStore | None = None, course_id: str = "", *, request_id
         )
     pin = _resolve_source_pin(course)
     verified = _reverify(store, course, revision, pin)
-    for lesson in revision.lessons:
+    for lesson in _active_lessons(revision):
         problems = _lesson_problems(lesson, verified)
         if problems:
             raise CourseFactoryError(
@@ -1293,8 +1345,15 @@ def revise(store: CourseStore | None = None, course_id: str = "") -> Course:
                 "created_at": time.time(),
                 "status_reason": "",
                 "lessons": [
-                    lesson.model_copy(update={"state": "needs_review", "approved_at": 0.0})
-                    for lesson in published.lessons
+                    lesson.model_copy(
+                        update={
+                            "state": "needs_review",
+                            "approved_at": 0.0,
+                            "superseded_at": 0.0,
+                            "superseded_reason": "",
+                        }
+                    )
+                    for lesson in _active_lessons(published)
                 ],
             }
         )
@@ -1311,6 +1370,37 @@ def revise(store: CourseStore | None = None, course_id: str = "") -> Course:
     course, _ = store.mutate(course.id, apply)
     return course
 
+
+def discard_superseded_lessons(store: CourseStore | None = None, course_id: str = "") -> Course:
+    """Owner action: delete drafts kept for reference after an outline change.
+
+    Nothing removes them implicitly. The UI has to ask first, and the revision
+    has to still be editable, because a published or approved revision is
+    evidence of what a learner was given.
+    """
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    revision = _require_editable(course)
+    if not any(lesson.state == "superseded" for lesson in revision.lessons):
+        return course
+
+    def apply(current: Course) -> tuple[Course, None]:
+        draft = current.current()
+        draft = draft.model_copy(
+            update={
+                "lessons": [
+                    lesson for lesson in draft.lessons if lesson.state != "superseded"
+                ]
+            }
+        )
+        return (
+            current.model_copy(update={"revisions": _replace_revision(current, draft)}),
+            None,
+        )
+
+    course, _ = store.mutate(course.id, apply)
+    return course
 
 def delete_course(store: CourseStore | None = None, course_id: str = "") -> None:
     store = _base_store(store)
@@ -1348,6 +1438,9 @@ def public_course(course: Course, *, jobs: list[CourseGenerationJob] | None = No
     payload["published"] = published.model_dump(mode="json") if published else None
     payload["jobs"] = [job.model_dump(mode="json") for job in (jobs or [])]
     payload["allowed_actions"] = allowed_actions(course)
+    payload["superseded_lessons"] = sum(
+        1 for lesson in revision.lessons if lesson.state == "superseded"
+    )
     payload["pending_evidence_problems"] = [
         {"id": item.id, "page": item.page, "problem": item.problem}
         for item in revision.evidence
@@ -1374,9 +1467,16 @@ def allowed_actions(course: Course) -> list[str]:
         actions.append("generate_lessons")
     if revision.state in ("lessons_needs_review", "outline_approved"):
         actions.append("edit_lessons")
-        if any(lesson.state == "needs_review" for lesson in revision.lessons):
+        if any(lesson.state == "needs_review" for lesson in _active_lessons(revision)):
             actions.append("approve_lesson")
             actions.append("reject_lesson")
+    if any(lesson.state == "superseded" for lesson in revision.lessons) and revision.state in (
+        "draft",
+        "outline_needs_review",
+        "outline_approved",
+        "lessons_needs_review",
+    ):
+        actions.append("discard_superseded_lessons")
     if revision.state == "approved" and course.published_revision != revision.number:
         actions.append("publish")
     if course.published_revision and revision.state == "published":
@@ -1465,6 +1565,7 @@ __all__ = [
     "approve_outline",
     "create_course",
     "delete_course",
+    "discard_superseded_lessons",
     "generate_lessons",
     "generate_outline",
     "get_course",

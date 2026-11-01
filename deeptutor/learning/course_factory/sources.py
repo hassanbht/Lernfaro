@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import re
+import time
 import unicodedata
 
 from deeptutor.learning import practice_authoring as authoring
@@ -31,6 +32,18 @@ MAX_PAGES = 24
 MAX_PAGE_CHARS = 12000
 MIN_QUOTE_CHARS = 12
 MAX_QUOTE_CHARS = 300
+
+#: Course Factory readiness, which is *not* index readiness. A document can be
+#: perfectly usable here while its embedding index is still running or has
+#: failed, because reading a page needs no embedding model.
+READY = "ready"
+PREPARING = "preparing"
+UNREADABLE = "unreadable"
+
+#: A file written inside this window may still be mid-write or mid-registration,
+#: so a parse failure is reported as ``preparing`` rather than as a broken
+#: document. It only classifies the message; it never permits reading.
+SETTLING_SECONDS = 30.0
 
 SOURCE_UNAVAILABLE = "source_unavailable"
 SOURCE_CHANGED = "source_changed"
@@ -97,6 +110,156 @@ def pin_source(kb_ref: str, document_key: str, *, title: str = "") -> SourcePin:
         title=title or Path(document_key).name,
         source_digest=digest,
         page_count=page_count,
+    )
+
+
+@dataclass(frozen=True)
+class SourceReadiness:
+    """What Course Factory can honestly say about one candidate document.
+
+    ``status`` is the whole answer: ``ready`` means the digest, the page count
+    and page text were all read from the stored file through the learner's own
+    access check. Anything else names a reason code, so an empty list is never
+    ambiguous — a document that exists but is not usable yet appears as
+    ``preparing`` instead of vanishing.
+    """
+
+    kb_ref: str
+    document_key: str
+    title: str
+    status: str
+    reason: str = ""
+    page_count: int = 0
+    source_digest: str = ""
+    #: The knowledge base's *index* state, reported separately so a failed or
+    #: absent embedding model is never misrepresented as ready indexing.
+    indexing: str = ""
+
+    @property
+    def usable(self) -> bool:
+        return self.status == READY
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "kb_ref": self.kb_ref,
+            "document_key": self.document_key,
+            "title": self.title,
+            "status": self.status,
+            "reason": self.reason,
+            "page_count": self.page_count,
+            "indexing": self.indexing,
+        }
+
+
+def indexing_state(kb_status: str) -> str:
+    """Map a knowledge base's own status onto a coarse index state.
+
+    ``initializing`` is folded into ``processing`` because both mean "the index
+    is not finished"; nothing is upgraded to ``ready`` here.
+    """
+
+    value = str(kb_status or "").strip().lower()
+    if value in ("processing", "initializing"):
+        return "processing"
+    if value in ("ready", "needs_reindex", "error"):
+        return value
+    return "unknown" if not value else value
+
+
+def _settling(path: Path) -> bool:
+    """Whether the file was written recently enough to still be arriving."""
+
+    try:
+        return (time.time() - path.stat().st_mtime) < SETTLING_SECONDS
+    except OSError:
+        return False
+
+
+def probe_source(kb_ref: str, document_key: str, *, indexing: str = "") -> SourceReadiness:
+    """Classify one candidate without ever claiming it is usable when it is not.
+
+    Deliberately separate from :func:`pin_source`: a probe must not raise, and it
+    must distinguish "not visible/registered yet" from "present but unreadable".
+    Neither state is ever reported as ready, and no metadata is invented.
+    """
+
+    title = Path(document_key).name
+    try:
+        path = _document_path(kb_ref, document_key)
+    except SourceError as exc:
+        return SourceReadiness(
+            kb_ref=kb_ref,
+            document_key=document_key,
+            title=title,
+            status=PREPARING,
+            reason=exc.code,
+            indexing=indexing,
+        )
+    try:
+        pin = pin_source(kb_ref, document_key)
+    except SourceError as exc:
+        return SourceReadiness(
+            kb_ref=kb_ref,
+            document_key=document_key,
+            title=title,
+            # A file that appeared moments ago is still being written, which is
+            # a wait, not a defect. An old file that cannot be pinned is broken.
+            status=PREPARING if _settling(path) else UNREADABLE,
+            reason=exc.code,
+            indexing=indexing,
+        )
+    except Exception:
+        return SourceReadiness(
+            kb_ref=kb_ref,
+            document_key=document_key,
+            title=title,
+            status=PREPARING if _settling(path) else UNREADABLE,
+            reason=SOURCE_UNREADABLE,
+            indexing=indexing,
+        )
+    try:
+        pages = read_pages(pin, [1])
+    except SourceError as exc:
+        return SourceReadiness(
+            kb_ref=kb_ref,
+            document_key=document_key,
+            title=pin.title,
+            status=PREPARING if _settling(path) else UNREADABLE,
+            reason=exc.code,
+            page_count=pin.page_count,
+            source_digest=pin.source_digest,
+            indexing=indexing,
+        )
+    except Exception:
+        return SourceReadiness(
+            kb_ref=kb_ref,
+            document_key=document_key,
+            title=pin.title,
+            status=PREPARING if _settling(path) else UNREADABLE,
+            reason=SOURCE_UNREADABLE,
+            page_count=pin.page_count,
+            source_digest=pin.source_digest,
+            indexing=indexing,
+        )
+    if not pages[1].text.strip():  # pragma: no cover - read_pages refuses empty text
+        return SourceReadiness(
+            kb_ref=kb_ref,
+            document_key=document_key,
+            title=pin.title,
+            status=UNREADABLE,
+            reason=SOURCE_UNREADABLE,
+            page_count=pin.page_count,
+            source_digest=pin.source_digest,
+            indexing=indexing,
+        )
+    return SourceReadiness(
+        kb_ref=kb_ref,
+        document_key=document_key,
+        title=pin.title,
+        status=READY,
+        page_count=pin.page_count,
+        source_digest=pin.source_digest,
+        indexing=indexing,
     )
 
 
@@ -199,6 +362,13 @@ def source_key(pin: SourcePin) -> tuple[str, str]:
 
 __all__ = [
     "MAX_PAGES",
+    "PREPARING",
+    "READY",
+    "SETTLING_SECONDS",
+    "SourceReadiness",
+    "UNREADABLE",
+    "indexing_state",
+    "probe_source",
     "MIN_QUOTE_CHARS",
     "PAGE_OUT_OF_RANGE",
     "QUOTE_NOT_FOUND",

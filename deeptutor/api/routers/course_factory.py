@@ -117,14 +117,11 @@ async def generation_status() -> dict[str, Any]:
     return course_generator.status()
 
 
-def _source_options() -> dict[str, Any]:
-    """PDFs the current account may already read.
+def _visible_kb_manifests() -> list[tuple[str, str, Any]]:
+    """Every knowledge base this account can see, with its manifest.
 
-    Deliberately not a new source registry: it enumerates through
-    ``list_visible_knowledge_bases`` and the per-KB manifest that already
-    enforce the learner's own visibility, then pins each candidate with the
-    same resolver Course Factory uses. A document that cannot be pinned is
-    dropped rather than listed and refused later.
+    Deliberately not a new source registry: visibility and inventory come from
+    the same two functions the rest of the product uses.
     """
 
     from deeptutor.multi_user.knowledge_access import (
@@ -132,40 +129,113 @@ def _source_options() -> dict[str, Any]:
         resolve_kb_manifest,
     )
 
-    options: list[dict[str, Any]] = []
+    found: list[tuple[str, str, Any]] = []
     for entry in list_visible_knowledge_bases()[:40]:
         ref = str(entry.get("kb_ref") or entry.get("id") or "")
         if not ref:
             continue
-        manifest = resolve_kb_manifest(ref, limit=120)
-        if manifest is None or not manifest.enumerable:
+        name = str(entry.get("name") or "")
+        found.append((ref, name, resolve_kb_manifest(ref, limit=120)))
+    return found
+
+
+def _source_options() -> dict[str, Any]:
+    """PDFs the account may already read, each with an explicit readiness state.
+
+    A candidate that exists but is not usable yet is reported as ``preparing``
+    (or ``unreadable``) with a reason code instead of being dropped. Dropping it
+    is what made an empty list ambiguous right after an upload: the UI could not
+    tell "you have no PDFs" from "your PDF is still arriving". Index state is
+    reported separately and never upgraded: Course Factory reads native page
+    text, so a failed embedding run does not make a document unusable here, and
+    it is never misrepresented as successful indexing either.
+    """
+
+    options: list[dict[str, Any]] = []
+    unavailable: list[dict[str, Any]] = []
+    for ref, name, manifest in _visible_kb_manifests():
+        if manifest is None:
+            # The KB is visible but its inventory cannot be read right now.
+            unavailable.append(
+                {
+                    "kb_ref": ref,
+                    "kb_name": name,
+                    "reason": "unavailable",
+                    "indexing": "unknown",
+                }
+            )
+            continue
+        index_state = sources.indexing_state(getattr(manifest, "status", ""))
+        kb_name = name or str(getattr(manifest, "name", "") or "")
+        if not manifest.enumerable:
+            # Not an empty KB: its document set is unknown, so reporting "no
+            # documents" would be a lie about it.
+            unavailable.append(
+                {
+                    "kb_ref": ref,
+                    "kb_name": kb_name,
+                    "reason": str(getattr(manifest, "unavailable", "") or "unavailable"),
+                    "indexing": index_state,
+                }
+            )
             continue
         for document in manifest.documents:
             if not str(document.name).lower().endswith(".pdf"):
                 continue
-            try:
-                pin = sources.pin_source(ref, document.name)
-            except Exception:
-                continue
-            options.append(
+            readiness = sources.probe_source(ref, document.name, indexing=index_state)
+            options.append({**readiness.as_dict(), "kb_name": kb_name})
+            if len(options) >= 60:
+                break
+    options.sort(key=lambda item: (item["status"] != sources.READY, str(item["title"]).lower()))
+    return {
+        "sources": options,
+        "unavailable_knowledge_bases": unavailable,
+        "ready": sum(1 for item in options if item["status"] == sources.READY),
+        "preparing": sum(1 for item in options if item["status"] == sources.PREPARING),
+    }
+
+
+def _document_counts() -> dict[str, Any]:
+    """Cheap readiness probe: manifests only, no digest and no PDF parse.
+
+    The UI polls this while a document is still being registered, so it has to
+    stay inexpensive even for a large knowledge base. It reports counts, never
+    metadata about a document it could not read.
+    """
+
+    total = 0
+    unavailable: list[dict[str, Any]] = []
+    for ref, name, manifest in _visible_kb_manifests():
+        if manifest is None:
+            unavailable.append({"kb_ref": ref, "kb_name": name, "reason": "unavailable"})
+            continue
+        if not manifest.enumerable:
+            unavailable.append(
                 {
-                    "kb_ref": pin.kb_ref,
-                    "kb_name": str(entry.get("name") or manifest.name or ""),
-                    "document_key": pin.document_key,
-                    "title": pin.title,
-                    "page_count": pin.page_count,
+                    "kb_ref": ref,
+                    "kb_name": name or str(getattr(manifest, "name", "") or ""),
+                    "reason": str(getattr(manifest, "unavailable", "") or "unavailable"),
                 }
             )
-            if len(options) >= 60:
-                return {"sources": options}
-    return {"sources": options}
+            continue
+        total += sum(
+            1 for document in manifest.documents if str(document.name).lower().endswith(".pdf")
+        )
+    return {"pdf_count": total, "unavailable_knowledge_bases": unavailable}
 
 
 @router.get("/sources")
 async def list_sources() -> dict[str, Any]:
-    """Documents the learner may build a course from. Metadata only."""
+    """Documents the learner may build from, with readiness. Metadata only."""
 
     return await asyncio.to_thread(_source_options)
+
+
+@router.get("/sources/pending")
+async def pending_sources() -> dict[str, Any]:
+    """Bounded-polling probe: PDFs present right now, and KBs that cannot be listed."""
+
+    return await asyncio.to_thread(_document_counts)
 
 
 @router.get("/courses")
@@ -243,6 +313,14 @@ async def generate_lessons(course_id: str, body: LessonsGenerateRequest) -> dict
     payload = await _run(service.get_course, _store(), course.id)
     payload["job"] = job.model_dump(mode="json")
     return payload
+
+
+@router.post("/courses/{course_id}/lessons/discard-superseded")
+async def discard_superseded_lessons(course_id: str) -> dict[str, Any]:
+    """Explicitly drop lesson drafts kept for reference after an outline change."""
+
+    course = await _run(service.discard_superseded_lessons, _store(), _check(course_id))
+    return await _run(service.get_course, _store(), course.id)
 
 
 @router.patch("/courses/{course_id}/lessons/{lesson_id}")

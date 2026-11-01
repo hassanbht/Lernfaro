@@ -10,39 +10,64 @@ import {
   createCourse,
   generationStatus,
   listCourses,
+  pendingSources,
   sourceOptions,
   type Course,
   type GenerationStatus,
   type SourceOption,
+  type SourceOptions,
+  type UnavailableKnowledgeBase,
 } from '@/lib/course-factory-api'
-import { courseStateLabel, courseTone, toneClass } from '@/lib/course-factory-display'
+import {
+  courseStateLabel,
+  courseTone,
+  indexStateLabel,
+  sourceReasonLabel,
+  toneClass,
+} from '@/lib/course-factory-display'
 
 const LANGUAGES = ['en', 'de', 'de-AT', 'fr', 'fa-IR', 'pl', 'uk', 'zh']
+
+/**
+ * Readiness polling budget.
+ *
+ * A document that has just been uploaded is registered and parsed by the upload
+ * pipeline, which takes a moment. Instead of sleeping an arbitrary amount once,
+ * the page polls a manifest-only probe with a hard attempt ceiling and then
+ * stops and offers an explicit retry - no endless polling, no fixed sleep, and
+ * never a list that silently looks empty.
+ */
+const MAX_POLLS = 8
+const POLL_INTERVAL_MS = 1200
 
 /** Course Factory home: what you have, and one way to start something new. */
 export function CourseFactoryPage() {
   const { t } = useTranslation()
   const [courses, setCourses] = useState<Course[]>([])
   const [status, setStatus] = useState<GenerationStatus | null>(null)
-  const [sources, setSources] = useState<SourceOption[]>([])
+  const [options, setOptions] = useState<SourceOptions | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState(false)
+  const [polls, setPolls] = useState(0)
+  const [pollingStopped, setPollingStopped] = useState(false)
 
   const refresh = useCallback(async () => {
     setLoading(true)
     try {
-      const [list, generation, options] = await Promise.all([
+      const [list, generation, sources] = await Promise.all([
         listCourses(),
         generationStatus(),
-        sourceOptions().catch(() => ({ sources: [] as SourceOption[] })),
+        sourceOptions(),
       ])
       setCourses(list.courses)
       setStatus(generation)
-      setSources(options.sources)
+      setOptions(sources)
       setError('')
+      return sources
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+      return null
     } finally {
       setLoading(false)
     }
@@ -51,6 +76,52 @@ export function CourseFactoryPage() {
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  const sources = options?.sources ?? []
+  const ready = sources.filter(source => source.status === 'ready')
+  const preparing = sources.filter(source => source.status === 'preparing')
+  const unreadable = sources.filter(source => source.status === 'unreadable')
+  const unavailable = options?.unavailable_knowledge_bases ?? []
+  // A list that is empty while a document or a knowledge base is still arriving
+  // is not an empty list, and must never be presented as one.
+  const waiting = preparing.length > 0 || (ready.length === 0 && unavailable.length > 0)
+
+  useEffect(() => {
+    if (!waiting || loading || pollingStopped) return
+    let cancelled = false
+    let attempt = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const tick = async () => {
+      attempt += 1
+      setPolls(attempt)
+      const next = await refresh()
+      if (cancelled) return
+      const stillWaiting =
+        !!next &&
+        (next.sources.some(source => source.status === 'preparing') ||
+          (next.sources.every(source => source.status !== 'ready') &&
+            next.unavailable_knowledge_bases.length > 0))
+      if (!stillWaiting) return
+      if (attempt >= MAX_POLLS) {
+        setPollingStopped(true)
+        return
+      }
+      timer = setTimeout(() => void tick(), POLL_INTERVAL_MS)
+    }
+
+    timer = setTimeout(() => void tick(), POLL_INTERVAL_MS)
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [waiting, loading, pollingStopped, refresh])
+
+  const checkAgain = () => {
+    setPollingStopped(false)
+    setPolls(0)
+    void refresh()
+  }
 
   return (
     <LearningShell
@@ -62,7 +133,8 @@ export function CourseFactoryPage() {
         <button
           type="button"
           onClick={() => void refresh()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm hover:bg-[var(--muted)]/60"
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm hover:bg-[var(--muted)]/60 disabled:opacity-40"
         >
           <RefreshCw size={14} />
           {t('Refresh')}
@@ -99,27 +171,121 @@ export function CourseFactoryPage() {
 
       {error && <LearningErrorState message={error} onRetry={() => void refresh()} />}
 
-      <CreateCoursePanel
-        sources={sources}
-        languages={status?.languages?.length ? status.languages : LANGUAGES}
-        busy={creating}
-        onCreate={async body => {
-          setCreating(true)
-          try {
-            const course = await createCourse(body)
-            window.location.assign(`/course-factory/${encodeURIComponent(course.id)}`)
-          } catch (err) {
-            setError(err instanceof Error ? err.message : String(err))
-            setCreating(false)
-          }
-        }}
-      />
+      <section
+        aria-labelledby="course-factory-new"
+        aria-busy={loading || Boolean(creating)}
+        className="rounded-xl border border-[var(--border)] p-4"
+      >
+        <h2 id="course-factory-new" className="flex items-center gap-2 text-[13.5px] font-semibold">
+          <Plus size={16} /> {t('New course from a document')}
+        </h2>
+
+        {/* Readiness is announced, not implied: a screen reader hears the same
+            thing the spinner is saying. */}
+        <div aria-live="polite" className="mt-2 grid gap-2 text-sm">
+          {loading && !options && (
+            <p role="status" className="text-[var(--muted-foreground)]">
+              {t('Reading your knowledge bases…')}
+            </p>
+          )}
+
+          {preparing.length > 0 && (
+            <p role="status" className="flex items-start gap-2 text-[var(--muted-foreground)]">
+              <Loader2 size={15} className="mt-0.5 shrink-0 animate-spin" />
+              {pollingStopped
+                ? t('{{count}} document is still being prepared. Check again in a moment.', {
+                    count: preparing.length,
+                  })
+                : t(
+                    '{{count}} document is still being prepared. Reading its pages can take a few seconds.',
+                    { count: preparing.length }
+                  )}
+            </p>
+          )}
+
+          {preparing.map(source => (
+            <p key={`${source.kb_ref}:${source.document_key}`} className="text-xs">
+              <span className="font-medium">{source.title}</span>
+              <span className="text-[var(--muted-foreground)]">
+                {' · '}
+                {t(sourceReasonLabel(source.reason))}
+              </span>
+            </p>
+          ))}
+
+          {unreadable.length > 0 && (
+            <div className="rounded-lg border border-[var(--destructive)]/30 bg-[var(--destructive)]/10 p-2 text-xs">
+              <p className="font-medium">
+                {t('{{count}} document cannot be read here.', { count: unreadable.length })}
+              </p>
+              <ul className="mt-1 grid gap-0.5">
+                {unreadable.map(source => (
+                  <li key={`${source.kb_ref}:${source.document_key}`}>
+                    {source.title} · {t(sourceReasonLabel(source.reason))}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {ready.length === 0 && unavailable.length > 0 && (
+            <p role="status" className="text-[var(--muted-foreground)]">
+              {t(
+                'A knowledge base is not ready to be listed yet, so this is not an empty library. It may still be finishing its first upload.'
+              )}
+            </p>
+          )}
+        </div>
+
+        {ready.length > 0 ? (
+          <CreateCoursePanel
+            sources={ready}
+            languages={status?.languages?.length ? status.languages : LANGUAGES}
+            busy={creating}
+            onCreate={async body => {
+              setCreating(true)
+              try {
+                const course = await createCourse(body)
+                window.location.assign(`/course-factory/${encodeURIComponent(course.id)}`)
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err))
+                setCreating(false)
+              }
+            }}
+          />
+        ) : (
+          <div className="mt-3 text-sm text-[var(--muted-foreground)]">
+            {preparing.length === 0 && unreadable.length === 0 && unavailable.length === 0 && (
+              <p>
+                {t(
+                  'No readable PDF was found in your knowledge bases. Add a PDF to a knowledge base first — Course Factory only uses documents you can already open.'
+                )}
+              </p>
+            )}
+            {(preparing.length > 0 || unavailable.length > 0) && (
+              <button
+                type="button"
+                onClick={checkAgain}
+                disabled={loading}
+                className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--foreground)] hover:bg-[var(--muted)]/60 disabled:opacity-40"
+              >
+                <RefreshCw size={14} />
+                {pollingStopped
+                  ? t('Check again')
+                  : polls > 0
+                    ? t('Checking again… ({{done}}/{{max}})', { done: polls, max: MAX_POLLS })
+                    : t('Check again')}
+              </button>
+            )}
+          </div>
+        )}
+      </section>
 
       <section aria-labelledby="course-factory-list" className="mt-10">
         <h2 id="course-factory-list" className="mb-3 text-[13.5px] font-semibold">
           {t('Your courses')}
         </h2>
-        {loading ? (
+        {loading && courses.length === 0 ? (
           <p role="status" className="text-sm text-[var(--muted-foreground)]">
             {t('Loading…')}
           </p>
@@ -191,93 +357,84 @@ function CreateCoursePanel({
   const chosen = sources.find(source => `${source.kb_ref}\u0000${source.document_key}` === selected)
 
   return (
-    <section
-      aria-labelledby="course-factory-new"
-      className="rounded-xl border border-[var(--border)] p-4"
-    >
-      <h2 id="course-factory-new" className="flex items-center gap-2 text-[13.5px] font-semibold">
-        <Plus size={16} /> {t('New course from a document')}
-      </h2>
-      {sources.length === 0 ? (
-        <p className="mt-2 text-sm text-[var(--muted-foreground)]">
-          {t(
-            'No readable PDF was found in your knowledge bases. Add a PDF to a knowledge base first — Course Factory only uses documents you can already open.'
-          )}
+    <div className="mt-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="text-xs">
+          <span className="mb-1 block text-[var(--muted-foreground)]">{t('Source document')}</span>
+          <select
+            className="dt-select h-9 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm"
+            value={selected}
+            onChange={event => setSelected(event.target.value)}
+          >
+            <option value="">{t('Choose a PDF')}</option>
+            {sources.map(source => (
+              <option
+                key={`${source.kb_ref}:${source.document_key}`}
+                value={`${source.kb_ref}\u0000${source.document_key}`}
+              >
+                {source.title} · {t('{{count}} pages', { count: source.page_count })}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-xs">
+          <span className="mb-1 block text-[var(--muted-foreground)]">{t('Course title')}</span>
+          <input
+            className="h-9 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm"
+            value={title}
+            onChange={event => setTitle(event.target.value)}
+            placeholder={chosen?.title ?? t('Optional')}
+          />
+        </label>
+        <label className="text-xs">
+          <span className="mb-1 block text-[var(--muted-foreground)]">{t('Intended level')}</span>
+          <input
+            className="h-9 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm"
+            value={level}
+            onChange={event => setLevel(event.target.value)}
+            placeholder={t('Only if you want to state it')}
+          />
+        </label>
+        <label className="text-xs">
+          <span className="mb-1 block text-[var(--muted-foreground)]">{t('Language')}</span>
+          <select
+            className="dt-select h-9 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm"
+            value={language}
+            onChange={event => setLanguage(event.target.value)}
+          >
+            {languages.map(code => (
+              <option key={code} value={code}>
+                {code}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {/* The index state is shown, not assumed: a document whose search index
+          failed is still readable page by page, and the reader is told so. */}
+      {chosen && chosen.indexing !== 'ready' && (
+        <p className="mt-2 text-xs text-[var(--muted-foreground)]">
+          {t(indexStateLabel(chosen.indexing))}
         </p>
-      ) : (
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <label className="text-xs">
-            <span className="mb-1 block text-[var(--muted-foreground)]">{t('Source document')}</span>
-            <select
-              className="dt-select h-9 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm"
-              value={selected}
-              onChange={event => setSelected(event.target.value)}
-            >
-              <option value="">{t('Choose a PDF')}</option>
-              {sources.map(source => (
-                <option
-                  key={`${source.kb_ref}:${source.document_key}`}
-                  value={`${source.kb_ref}\u0000${source.document_key}`}
-                >
-                  {source.title} · {t('{{count}} pages', { count: source.page_count })}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-xs">
-            <span className="mb-1 block text-[var(--muted-foreground)]">{t('Course title')}</span>
-            <input
-              className="h-9 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm"
-              value={title}
-              onChange={event => setTitle(event.target.value)}
-              placeholder={chosen?.title ?? t('Optional')}
-            />
-          </label>
-          <label className="text-xs">
-            <span className="mb-1 block text-[var(--muted-foreground)]">{t('Intended level')}</span>
-            <input
-              className="h-9 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm"
-              value={level}
-              onChange={event => setLevel(event.target.value)}
-              placeholder={t('Only if you want to state it')}
-            />
-          </label>
-          <label className="text-xs">
-            <span className="mb-1 block text-[var(--muted-foreground)]">{t('Language')}</span>
-            <select
-              className="dt-select h-9 w-full rounded-lg border border-[var(--border)] bg-transparent px-2 text-sm"
-              value={language}
-              onChange={event => setLanguage(event.target.value)}
-            >
-              {languages.map(code => (
-                <option key={code} value={code}>
-                  {code}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
       )}
-      {sources.length > 0 && (
-        <button
-          type="button"
-          disabled={!chosen || busy}
-          onClick={() => {
-            if (!chosen) return
-            void onCreate({
-              kb_ref: chosen.kb_ref,
-              document_key: chosen.document_key,
-              title: title.trim(),
-              language,
-              level: level.trim(),
-            })
-          }}
-          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[var(--foreground)] px-3 py-1.5 text-sm font-medium text-[var(--background)] disabled:opacity-40"
-        >
-          {busy && <Loader2 size={14} className="animate-spin" />}
-          {t('Create course')}
-        </button>
-      )}
-    </section>
+      <button
+        type="button"
+        disabled={!chosen || busy}
+        onClick={() => {
+          if (!chosen) return
+          void onCreate({
+            kb_ref: chosen.kb_ref,
+            document_key: chosen.document_key,
+            title: title.trim(),
+            language,
+            level: level.trim(),
+          })
+        }}
+        className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[var(--foreground)] px-3 py-1.5 text-sm font-medium text-[var(--background)] disabled:opacity-40"
+      >
+        {busy && <Loader2 size={14} className="animate-spin" />}
+        {t('Create course')}
+      </button>
+    </div>
   )
 }
