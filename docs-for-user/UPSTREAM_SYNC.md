@@ -159,6 +159,48 @@ exposure, or a provider/licensing choice no policy covers.
   upstream's versions, and `web/lib/rehype-katex-math.ts` stays as a no-op-safe pass.
 
 ## 5. Data and migrations
+### Decisions recorded at the v1.7.1 integration (2026-11-01)
+
+Target: upstream `main` at `f7aed0744` (tag `v1.7.1`), which is also the tip of
+upstream `main`. The merge base was `1ea7df155`, exactly the recorded baseline,
+so this merge integrated 357 upstream commits over 27 product commits. 590 files
+changed (75,759 additions, 10,402 deletions); 31 files conflicted.
+
+- **Identity.** Upstream added `must_change_password` (an admin-assigned password
+  is still in use) and the product already had `token_version` (bump to
+  invalidate issued tokens). Both fields are now on every record and both
+  functions exist. They answer different questions: `token_version` is the
+  authorization boundary, `must_change_password` is a UI prompt. `set_password`
+  still bumps the token version, so a password change still invalidates sessions.
+- **Locale catalogs.** Merged as JSON by key against the merge base
+  (`scripts`-free three-way merge), not as text. `fa-IR`, `de-AT` and their keys
+  are kept; upstream's `pt`, `vi`, `ja` and `tr` are added everywhere they belong
+  (`APP_LANGUAGES`, `UiLanguage`, `SUPPORTED_RESPONSE_LANGUAGES`,
+  `_LANGUAGE_LABELS`, `BUNDLE_LOADERS`, `ResponseLanguage`). Persian keeps the
+  bare `fa` *answer* language independent of the `fa-IR` interface locale.
+- **Bundle loading.** Kept the product's `BUNDLE_LOADERS` map (one lazy loader per
+  locale) instead of upstream's chain of `if` statements, and added the four new
+  locales to it.
+- **RTL.** `ChatMessageList`'s generated-file cards adopt upstream's wrapper
+  structure, with `text-left` converted to the logical `text-start`. The product's
+  RTL block in `globals.css` and upstream's new `.learning-text` typography block
+  both remain.
+- **Videogen.** Adopted upstream's `_submit_path()` / `_status_url()` hooks and
+  the poll budget. The base `_submit_path()` reads the class `SUBMIT_PATH`
+  attribute so the product's `openrouter_video` adapter keeps working unchanged;
+  upstream's `xai` adapter is registered alongside it. No egress policy changed.
+- **RAG page text.** Kept the product's `native_page_texts()` boundary (the index
+  and the lesson reader must agree on page text) and adopted upstream's
+  furniture/list indexing. Furniture-only pages are no longer re-indexed from the
+  text layer, so a printed page number cannot become a chunk.
+- **Safe errors.** `routers/knowledge.py` keeps `_safe_detail(exc)` rather than
+  upstream's `str(exc)`; provider and parser messages must not reach the client.
+- **README.** The product's Docker/installation section is kept (it documents
+  `smarttutor:local` and that the upstream image is reference-only); upstream
+  moved most of that detail to docs.deeptutor.info.
+- **Router index.** Regenerated with `scripts/build_router_index.py` (63 routers,
+  778 routes) rather than hand-merged.
+
 
 Before accepting changes to models, storage, workspace paths or notebooks:
 
