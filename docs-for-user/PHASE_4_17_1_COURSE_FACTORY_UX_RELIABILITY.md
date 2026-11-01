@@ -341,5 +341,9 @@ reviewed for meaning, not model output.
 | Staging | exact paths only, verified with `git diff --cached --stat` |
 | Scratch removed | `.cf171-home`, `.cf171-server.log`, `.cf171-web.log`, `.cf171-src`, `.tmp-*`, `.venv-e2e` |
 
-The end commit hash is recorded in a follow-up documentation commit, because a
-commit cannot contain its own id.
+| End commit | `3c75dd6b34bafbb7d0052b7822ee2fa30293968f` |
+| `main` = `origin/main` | yes, after push |
+| Origin URL | `https://hassanbht@github.com/hassanbht/SmartTutor.git` |
+
+The hash below is recorded by a follow-up documentation commit, because a commit
+cannot contain its own id.
