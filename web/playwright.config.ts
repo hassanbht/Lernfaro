@@ -29,6 +29,13 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
     },
     {
+      // Opt-in suite against a real backend (see docs-for-user/PHASE_4_16_6_E2E_CLOSURE.md).
+      // Every test skips unless E2E_LIVE_API and E2E_LIVE_WEB are set.
+      name: "live-e2e",
+      testMatch: "**/*.live.ts",
+      use: { ...devices["Desktop Chrome"] },
+    },
+    {
       name: "critical-turns",
       testMatch: "**/e2e/turn-lifecycle.audit.ts",
       use: { ...devices["Desktop Chrome"] },

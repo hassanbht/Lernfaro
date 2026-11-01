@@ -148,6 +148,29 @@ def test_native_typescript_chat_engine_is_refused_in_production(
     assert ("chat_engine_unreviewed" in _codes()) is refused
 
 
+@pytest.mark.parametrize(
+    ("provider", "refused"),
+    [
+        ("deterministic-test-fake", True),
+        (" Deterministic-Test-Fake ", True),
+        ("", False),
+        ("configured-llm", False),
+    ],
+)
+def test_test_only_question_drafting_generator_is_refused_in_production(
+    secure_settings: dict, monkeypatch: pytest.MonkeyPatch, provider: str, refused: bool
+) -> None:
+    """The deterministic generator the browser E2E suite uses never ships.
+
+    `deeptutor/learning/tests/test_test_only_generators.py` proves the same
+    switch at the feature layer; this proves the process refuses to start with
+    it configured.
+    """
+
+    monkeypatch.setenv("DEEPTUTOR_QUESTION_DRAFTING_PROVIDER", provider)
+    assert ("question_drafting_provider_invalid" in _codes()) is refused
+
+
 def test_malformed_approval_entries_are_refused(
     secure_settings: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
