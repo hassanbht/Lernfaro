@@ -26,7 +26,12 @@ from typing import Any, Callable, Iterator, TypeVar
 
 from pydantic import ValidationError
 
-from deeptutor.learning.course_factory.models import Course, CourseGenerationJob
+from deeptutor.learning.course_factory.models import (
+    ChunkManifest,
+    Course,
+    CourseGenerationJob,
+    SourceChunk,
+)
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -114,6 +119,46 @@ class CourseStore:
                     );
                     CREATE INDEX IF NOT EXISTS idx_course_jobs_course
                         ON jobs(course_id, created_at DESC);
+
+                    -- Retrieval units, keyed by an immutable source version.
+                    -- The digest is part of the key, so a replaced document
+                    -- writes a new set and historical citations keep resolving.
+                    CREATE TABLE IF NOT EXISTS chunks (
+                        chunk_id TEXT PRIMARY KEY,
+                        owner_scope TEXT NOT NULL DEFAULT '',
+                        kb_ref TEXT NOT NULL,
+                        document_key TEXT NOT NULL,
+                        source_digest TEXT NOT NULL,
+                        section_id TEXT NOT NULL,
+                        ordinal INTEGER NOT NULL,
+                        chunker_version INTEGER NOT NULL,
+                        extraction_fingerprint TEXT NOT NULL DEFAULT '',
+                        structure_revision INTEGER NOT NULL DEFAULT 0,
+                        pages_json TEXT NOT NULL,
+                        spans_json TEXT NOT NULL,
+                        chars INTEGER NOT NULL DEFAULT 0,
+                        text TEXT NOT NULL,
+                        created_at REAL NOT NULL,
+                        UNIQUE(kb_ref, document_key, source_digest, section_id, ordinal, chunker_version)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_chunks_section
+                        ON chunks(owner_scope, kb_ref, document_key, source_digest, chunker_version,
+                                  section_id, ordinal);
+
+                    CREATE TABLE IF NOT EXISTS chunk_manifests (
+                        kb_ref TEXT NOT NULL,
+                        document_key TEXT NOT NULL,
+                        source_digest TEXT NOT NULL,
+                        chunker_version INTEGER NOT NULL,
+                        owner_scope TEXT NOT NULL DEFAULT '',
+                        extraction_fingerprint TEXT NOT NULL DEFAULT '',
+                        structure_revision INTEGER NOT NULL DEFAULT 0,
+                        expected_chunks INTEGER NOT NULL DEFAULT 0,
+                        persisted_chunks INTEGER NOT NULL DEFAULT 0,
+                        complete INTEGER NOT NULL DEFAULT 0,
+                        updated_at REAL NOT NULL,
+                        PRIMARY KEY (kb_ref, document_key, source_digest, chunker_version)
+                    );
                     """
                 )
                 conn.commit()
@@ -414,6 +459,208 @@ class CourseStore:
                 recovered.append(job)
             conn.commit()
         return recovered
+
+    # ---- chunks ----------------------------------------------------------
+
+    def put_chunks(
+        self,
+        chunks: list[SourceChunk],
+        *,
+        chunker_version: int,
+        extraction_fingerprint: str,
+        structure_revision: int,
+    ) -> int:
+        """Insert chunks, ignoring ones already stored for this identity.
+
+        Idempotent by primary key: a repeated job delivery writes nothing, and a
+        changed source version writes a separate set because its digest is part
+        of the key.
+        """
+
+        if not chunks:
+            return 0
+        scope = str(self._root.resolve())
+        now = time.time()
+        inserted = 0
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for chunk in chunks:
+                    cursor = conn.execute(
+                        "INSERT OR IGNORE INTO chunks (chunk_id, owner_scope, kb_ref, document_key,"
+                        " source_digest, section_id, ordinal, chunker_version, extraction_fingerprint,"
+                        " structure_revision, pages_json, spans_json, chars, text, created_at)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            chunk.id,
+                            scope,
+                            chunk.kb_ref,
+                            chunk.document_key,
+                            chunk.source_digest,
+                            chunk.section_id,
+                            chunk.ordinal,
+                            chunker_version,
+                            extraction_fingerprint,
+                            structure_revision,
+                            json.dumps(list(chunk.pages)),
+                            json.dumps([[span.page, span.start, span.end] for span in chunk.spans]),
+                            chunk.chars,
+                            chunk.text,
+                            now,
+                        ),
+                    )
+                    inserted += cursor.rowcount if cursor.rowcount > 0 else 0
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        return inserted
+
+    def chunks_for_source(
+        self,
+        *,
+        kb_ref: str,
+        document_key: str,
+        source_digest: str,
+        chunker_version: int | None = None,
+    ) -> list[SourceChunk]:
+        """Every stored chunk of one source version, in section and document order."""
+
+        scope = str(self._root.resolve())
+        query = (
+            "SELECT * FROM chunks WHERE owner_scope = ? AND kb_ref = ? AND document_key = ?"
+            " AND source_digest = ?"
+        )
+        params: list[Any] = [scope, kb_ref, document_key, source_digest]
+        if chunker_version is not None:
+            query += " AND chunker_version = ?"
+            params.append(chunker_version)
+        query += " ORDER BY section_id, ordinal"
+        with self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [
+            SourceChunk(
+                id=row["chunk_id"],
+                kb_ref=row["kb_ref"],
+                document_key=row["document_key"],
+                source_digest=row["source_digest"],
+                section_id=row["section_id"],
+                ordinal=row["ordinal"],
+                pages=json.loads(row["pages_json"]),
+                spans=[
+                    {"page": item[0], "start": item[1], "end": item[2]}
+                    for item in json.loads(row["spans_json"])
+                ],
+                chars=row["chars"],
+                text=row["text"],
+            )
+            for row in rows
+        ]
+
+    def count_chunks(
+        self,
+        *,
+        kb_ref: str,
+        document_key: str,
+        source_digest: str,
+        chunker_version: int,
+    ) -> int:
+        scope = str(self._root.resolve())
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS total FROM chunks WHERE owner_scope = ? AND kb_ref = ?"
+                " AND document_key = ? AND source_digest = ? AND chunker_version = ?",
+                (scope, kb_ref, document_key, source_digest, chunker_version),
+            ).fetchone()
+        return int(row["total"]) if row else 0
+
+    def save_chunk_manifest(self, manifest: ChunkManifest) -> ChunkManifest:
+        scope = str(self._root.resolve())
+        stored = manifest.model_copy(update={"updated_at": time.time()})
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    "INSERT INTO chunk_manifests (kb_ref, document_key, source_digest,"
+                    " chunker_version, owner_scope, extraction_fingerprint, structure_revision,"
+                    " expected_chunks, persisted_chunks, complete, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    " ON CONFLICT(kb_ref, document_key, source_digest, chunker_version) DO UPDATE SET"
+                    " extraction_fingerprint = excluded.extraction_fingerprint,"
+                    " structure_revision = excluded.structure_revision,"
+                    " expected_chunks = excluded.expected_chunks,"
+                    " persisted_chunks = excluded.persisted_chunks,"
+                    " complete = excluded.complete,"
+                    " updated_at = excluded.updated_at",
+                    (
+                        stored.kb_ref,
+                        stored.document_key,
+                        stored.source_digest,
+                        stored.chunker_version,
+                        scope,
+                        stored.extraction_fingerprint,
+                        stored.structure_revision,
+                        stored.expected_chunks,
+                        stored.persisted_chunks,
+                        1 if stored.complete else 0,
+                        stored.updated_at,
+                    ),
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        return stored
+
+    def chunk_manifest(
+        self,
+        *,
+        kb_ref: str,
+        document_key: str,
+        source_digest: str,
+        chunker_version: int,
+    ) -> ChunkManifest | None:
+        scope = str(self._root.resolve())
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM chunk_manifests WHERE owner_scope = ? AND kb_ref = ?"
+                " AND document_key = ? AND source_digest = ? AND chunker_version = ?",
+                (scope, kb_ref, document_key, source_digest, chunker_version),
+            ).fetchone()
+        if row is None:
+            return None
+        return ChunkManifest(
+            kb_ref=row["kb_ref"],
+            document_key=row["document_key"],
+            source_digest=row["source_digest"],
+            chunker_version=row["chunker_version"],
+            extraction_fingerprint=row["extraction_fingerprint"],
+            structure_revision=row["structure_revision"],
+            expected_chunks=row["expected_chunks"],
+            persisted_chunks=row["persisted_chunks"],
+            complete=bool(row["complete"]),
+            updated_at=row["updated_at"],
+        )
+
+    def count_chunks_by_section(
+        self,
+        *,
+        kb_ref: str,
+        document_key: str,
+        source_digest: str,
+        chunker_version: int,
+    ) -> dict[str, int]:
+        """Persisted chunk count per section: the retrieval-coverage input."""
+
+        scope = str(self._root.resolve())
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT section_id, COUNT(*) AS total FROM chunks WHERE owner_scope = ?"
+                " AND kb_ref = ? AND document_key = ? AND source_digest = ? AND chunker_version = ?"
+                " GROUP BY section_id",
+                (scope, kb_ref, document_key, source_digest, chunker_version),
+            ).fetchall()
+        return {row["section_id"]: int(row["total"]) for row in rows}
 
     @staticmethod
     def _job_from_row(row: sqlite3.Row) -> CourseGenerationJob:

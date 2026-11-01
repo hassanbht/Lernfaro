@@ -6,6 +6,10 @@ character span each contributing page occupies in the chunk. Two runs over the
 same digest, section and text produce byte-identical chunks, which is what lets
 a resumed job reuse its earlier output instead of duplicating it.
 
+``CHUNKER_VERSION`` is part of the identity, not metadata: when the splitting
+rule changes, the old chunks stay valid for the revisions that cite them and a
+new chunk set is written beside them, keyed by the new version.
+
 Sizes reuse the reader's own convention rather than inventing new ones: a
 "section" there is ~2,800 characters (about one dense printed page) and never
 longer than 4,200 even without a paragraph break, so a chunk here feels the same
@@ -22,13 +26,24 @@ from deeptutor.learning.course_factory.models import BookSection, PageSpan, Sour
 CHUNK_TARGET_CHARS = 2800
 CHUNK_HARD_CHARS = 4200
 MAX_PAGES_PER_CHUNK = 4
+#: Bumped when the splitting rule changes. Historical chunks keep their version.
+CHUNKER_VERSION = 1
+#: Ceiling on stored chunk text, so one pathological paragraph cannot bloat a row.
+MAX_CHUNK_TEXT = 20_000
 
 
-def chunk_id(source_digest: str, section_id: str, ordinal: int) -> str:
-    """Stable id: same digest, section and ordinal always name the same chunk."""
+def chunk_id(
+    source_digest: str, document_key: str, section_id: str, ordinal: int, version: int = CHUNKER_VERSION
+) -> str:
+    """Stable id: same document version, section, ordinal and rule always agree.
+
+    ``document_key`` is part of the hash as well as the digest, because two
+    documents can legitimately hold identical bytes; identity must not silently
+    merge them.
+    """
 
     digest = hashlib.sha256(
-        f"{source_digest}:{section_id}:{ordinal}".encode("utf-8")
+        f"{source_digest}:{document_key}:{section_id}:{ordinal}:v{version}".encode("utf-8")
     ).hexdigest()[:12]
     return f"chk_{digest}_{ordinal:04d}"
 
@@ -65,6 +80,7 @@ def build(
     target_chars: int = CHUNK_TARGET_CHARS,
     hard_chars: int = CHUNK_HARD_CHARS,
     max_pages: int = MAX_PAGES_PER_CHUNK,
+    version: int = CHUNKER_VERSION,
 ) -> list[SourceChunk]:
     """Cut one section's page texts into chunks, keeping every page mapping.
 
@@ -92,7 +108,7 @@ def build(
         ordinal = len(chunks)
         chunks.append(
             SourceChunk(
-                id=chunk_id(pin.source_digest, section.id, ordinal),
+                id=chunk_id(pin.source_digest, pin.document_key, section.id, ordinal, version),
                 kb_ref=pin.kb_ref,
                 document_key=pin.document_key,
                 source_digest=pin.source_digest,
@@ -101,6 +117,7 @@ def build(
                 pages=list(dict.fromkeys(pages)),
                 spans=spans,
                 chars=len(body),
+                text=body[:MAX_CHUNK_TEXT],
             )
         )
         buffer, spans, pages, size = [], [], [], 0
@@ -158,8 +175,10 @@ def summarise(chunks: list[SourceChunk]) -> dict[str, int]:
 
 
 __all__ = [
+    "CHUNKER_VERSION",
     "CHUNK_HARD_CHARS",
     "CHUNK_TARGET_CHARS",
+    "MAX_CHUNK_TEXT",
     "MAX_PAGES_PER_CHUNK",
     "build",
     "build_all",

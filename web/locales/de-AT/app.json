@@ -6458,5 +6458,15 @@
   "Educational coverage": "Inhaltliche Abdeckung",
   "{{covered}} of {{total}} sections are used by the outline": "{{covered}} von {{total}} Abschnitten werden vom Entwurf verwendet",
   "{{count}} excluded": "{{count}} ausgeschlossen",
-  "Reading every page is not the same as teaching every section.": "Jede Seite zu lesen ist nicht dasselbe wie jeden Abschnitt zu vermitteln."
+  "Reading every page is not the same as teaching every section.": "Jede Seite zu lesen ist nicht dasselbe wie jeden Abschnitt zu vermitteln.",
+  "Which book passages support this lesson": "Welche Buchstellen diese Lektion stützen",
+  "Loading evidence…": "Belege werden geladen…",
+  "{{chunks}} chunks · {{pages}} pages in this lesson’s evidence pack": "{{chunks}} Textabschnitte · {{pages}} Seiten im Belegpaket dieser Lektion",
+  "This lesson has no recorded evidence pack.": "Für diese Lektion ist kein Belegpaket gespeichert.",
+  "{{count}} chunks were left out to stay within the budget.": "{{count}} Textabschnitte blieben aus Platzgründen ausgeschlossen.",
+  "This lesson has no citations.": "Diese Lektion hat keine Belege.",
+  "Section {{section}} · {{count}} stored chunks": "Abschnitt {{section}} · {{count}} gespeicherte Textabschnitte",
+  "No stored chunk supports this citation.": "Kein gespeicherter Textabschnitt stützt diesen Beleg.",
+  "Citation verified against the stored document": "Beleg gegen das gespeicherte Dokument geprüft",
+  "This citation does not match the stored document": "Dieser Beleg stimmt nicht mit dem gespeicherten Dokument überein"
 }

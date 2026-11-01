@@ -264,22 +264,27 @@ def test_outline_reads_across_the_book_not_the_first_twelve_pages(course, store)
 
 
 def test_module_count_does_not_decide_how_many_pages_are_read(course, store):
-    """The old bug in one assertion: 12 modules must not mean 12 pages."""
+    """The old bug in one assertion: 12 modules must not mean 12 pages.
+
+    Since 4.17.3 the outline is built from retrieved chunks rather than sampled
+    pages, so the assertion is against the evidence pack that was actually sent.
+    """
 
     course = _outlined(store, course.id)
     outline = course.current().outline
-    pin = course.sources[0]
-    sections = course.sections_of(pin)
+    pack = service._retrieval_pack(
+        store, course, sections=service._selected_sections(course), query=""
+    )
 
     assert len(outline.modules) <= gen.MAX_OUTLINE_MODULES
-    read = service._outline_pages(pin, sections)
-    assert len(read) > len(outline.modules)
-    assert max(read) > gen.MAX_OUTLINE_MODULES
+    assert len(pack.pages) > len(outline.modules)
+    assert max(page.page for page in pack.pages) > gen.MAX_OUTLINE_MODULES
+    assert len({page.section_id for page in pack.pages}) > 1
 
 
 def test_a_late_lesson_is_built_from_its_own_chapter(course, store):
     course = _outlined(store, course.id)
-    service.approve_outline(store, course.id)
+    _approve_outline(store, course.id)
     course = service.generate_lessons(store, course.id, request_id="req-lessons")[0]
 
     revision = course.current()
@@ -534,3 +539,16 @@ def pdf_pin_factory(tmp_path, monkeypatch):
         return sources.pin_source("kb1", "unit.pdf")
 
     return build
+
+
+def _approve_outline(store, course_id, **kwargs):
+    """Structure review is a server-side prerequisite since Phase 4.17.3.
+
+    These tests used to approve an outline with the structure still marked
+    ``needs_review``; the product now refuses that, so the tests say so.
+    """
+
+    course = store.load(course_id)
+    if course.sections and course.structure_state != "approved":
+        service.approve_structure(store, course_id)
+    return service.approve_outline(store, course_id, **kwargs)

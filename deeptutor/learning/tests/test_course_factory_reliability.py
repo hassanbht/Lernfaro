@@ -90,7 +90,7 @@ def outlined(course, store, fake):
 
 
 def _to_lessons(store: CourseStore, course_id: str):
-    service.approve_outline(store, course_id)
+    _approve_outline(store, course_id)
     return service.generate_lessons(store, course_id, request_id="req-lessons")[0]
 
 
@@ -413,7 +413,7 @@ def test_removing_the_last_unreviewed_module_leaves_a_publishable_revision(
     )
     # Only approved lessons remain active, so approving the outline completes it.
     assert edited.current().state == "outline_needs_review"
-    reapproved = service.approve_outline(store, course.id)
+    reapproved = _approve_outline(store, course.id)
     assert reapproved.current().state == "approved"
     assert reapproved.state == "ready_for_publication"
     assert service.publish(store, course.id).state == "published"
@@ -518,3 +518,16 @@ def test_preserved_drafts_are_never_visible_to_another_account(outlined, store, 
     assert other.list_courses() == []
     with pytest.raises(CourseNotFound):
         other.load(course.id)
+
+
+def _approve_outline(store, course_id, **kwargs):
+    """Structure review is a server-side prerequisite since Phase 4.17.3.
+
+    These tests used to approve an outline with the structure still marked
+    ``needs_review``; the product now refuses that, so the tests say so.
+    """
+
+    course = store.load(course_id)
+    if course.sections and course.structure_state != "approved":
+        service.approve_structure(store, course_id)
+    return service.approve_outline(store, course_id, **kwargs)

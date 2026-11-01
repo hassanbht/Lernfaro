@@ -91,7 +91,7 @@ def outlined(course, store, fake):
 
 
 def _to_lessons(store: CourseStore, course_id: str):
-    service.approve_outline(store, course_id)
+    _approve_outline(store, course_id)
     return service.generate_lessons(store, course_id, request_id="req-lessons")[0]
 
 
@@ -328,12 +328,12 @@ def test_a_prerequisite_cycle_is_refused(outlined, store):
 
 
 def test_approving_the_outline_is_an_explicit_owner_action(outlined, store):
-    approved = service.approve_outline(store, outlined.id)
+    approved = _approve_outline(store, outlined.id)
     assert approved.state == "outline_approved"
     assert approved.current().approved_at > 0
     assert "generate_lessons" in service.allowed_actions(approved)
     # Approving twice is a no-op, not a second approval event.
-    assert service.approve_outline(store, outlined.id).current().approved_at == (
+    assert _approve_outline(store, outlined.id).current().approved_at == (
         approved.current().approved_at
     )
 
@@ -724,6 +724,12 @@ def test_the_http_boundary_carries_a_course_from_creation_to_publication(
     assert outlined.json()["revision"]["state"] == "outline_needs_review"
     assert outlined.json()["job"]["state"] == "succeeded"
 
+    # Structure review is a server-side prerequisite: the boundary refuses the
+    # outline until the owner has confirmed the detected structure.
+    reviewed = client.post(f"{BASE}/courses/{course_id}/structure/approve")
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["structure_state"] == "approved"
+
     approved = client.post(f"{BASE}/courses/{course_id}/outline/approve", json={})
     assert approved.status_code == 200
     assert approved.json()["state"] == "outline_approved"
@@ -782,3 +788,16 @@ def test_http_learner_view_refuses_an_unpublished_course(client, pdf):
     ).json()["id"]
     response = client.get(f"{BASE}/courses/{course_id}/learner")
     assert response.status_code == 404
+
+
+def _approve_outline(store, course_id, **kwargs):
+    """Structure review is a server-side prerequisite since Phase 4.17.3.
+
+    These tests used to approve an outline with the structure still marked
+    ``needs_review``; the product now refuses that, so the tests say so.
+    """
+
+    course = store.load(course_id)
+    if course.sections and course.structure_state != "approved":
+        service.approve_structure(store, course_id)
+    return service.approve_outline(store, course_id, **kwargs)

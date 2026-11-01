@@ -151,8 +151,19 @@ own bookmarks first, then page headings, then one honest whole-document section,
 and the detected structure is editable, excludable and never overwritten by
 reprocessing. Modules map to sections, so a late chapter's lesson reads the late
 chapter. Coverage is reported as two separate numbers, because reading every page
-is not the same claim as teaching every section. Still open: multi-source courses,
-chunks as retrieval units, and browser evidence for the new review panel.
+is not the same claim as teaching every section. Still open: a source picker in the UI, semantic retrieval, and browser evidence
+for the review surfaces.
+
+**Implemented so far (Phase 4.17.3, 2026-11-01).** Persistent evidence retrieval.
+Chunks are now stored against an immutable source version and verified by count,
+and generation reads them instead of sampling pages: every selected section is
+searched, the best hits are interleaved so a late chapter cannot be starved by an
+early one, and each request records which chunks supplied it. Requests carry the
+document with every page, so one course can combine several PDFs without confusing
+their page numbers, and a lesson can show exactly which passages of which book
+support it. Coverage reports processing, stored chunks, retrievability and
+representation as four separate numbers. Still open: a UI for adding a second
+document, semantic (not just lexical) retrieval, and browser/vitest evidence.
 
 **AI Question Drafting is not a Course Factory.** It drafts individual questions from 1–3
 selected pages, one batch at a time, with a human approving each question. It has no

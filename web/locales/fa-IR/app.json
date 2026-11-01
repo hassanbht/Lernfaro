@@ -6460,5 +6460,15 @@
   "Educational coverage": "پوشش آموزشی",
   "{{covered}} of {{total}} sections are used by the outline": "{{covered}} از {{total}} بخش در طرح درس استفاده شده است",
   "{{count}} excluded": "{{count}} کنارگذاشته‌شده",
-  "Reading every page is not the same as teaching every section.": "خواندن هر صفحه با آموزش دادن هر بخش یکی نیست."
+  "Reading every page is not the same as teaching every section.": "خواندن هر صفحه با آموزش دادن هر بخش یکی نیست.",
+  "Which book passages support this lesson": "کدام بخش‌های کتاب این درس را پشتیبانی می‌کنند",
+  "Loading evidence…": "در حال بارگذاری شواهد…",
+  "{{chunks}} chunks · {{pages}} pages in this lesson’s evidence pack": "{{chunks}} قطعه متن · {{pages}} صفحه در بسته شواهد این درس",
+  "This lesson has no recorded evidence pack.": "برای این درس بسته شواهدی ثبت نشده است.",
+  "{{count}} chunks were left out to stay within the budget.": "{{count}} قطعه متن برای رعایت محدودیت حذف شد.",
+  "This lesson has no citations.": "این درس هیچ ارجاعی ندارد.",
+  "Section {{section}} · {{count}} stored chunks": "بخش {{section}} · {{count}} قطعه متن ذخیره‌شده",
+  "No stored chunk supports this citation.": "هیچ قطعه ذخیره‌شده‌ای این ارجاع را پشتیبانی نمی‌کند.",
+  "Citation verified against the stored document": "ارجاع با سند ذخیره‌شده بررسی شد",
+  "This citation does not match the stored document": "این ارجاع با سند ذخیره‌شده مطابقت ندارد"
 }

@@ -77,6 +77,11 @@ class StructureUpdateRequest(_Strict):
     sections: list[dict[str, Any]] = Field(default_factory=list, max_length=400)
 
 
+class AddSourceRequest(_Strict):
+    kb_ref: str = Field(min_length=1, max_length=200)
+    document_key: str = Field(min_length=1, max_length=500)
+
+
 class LessonUpdateRequest(_Strict):
     title: str = Field(default="", max_length=200)
     summary: str = Field(default="", max_length=2000)
@@ -407,6 +412,37 @@ async def update_structure(course_id: str, body: StructureUpdateRequest) -> dict
 async def approve_structure(course_id: str) -> dict[str, Any]:
     await _run(service.approve_structure, _store(), _check(course_id))
     return await _run(service.get_course, _store(), _check(course_id))
+
+
+@router.post("/courses/{course_id}/sources", status_code=201)
+async def add_source(course_id: str, body: AddSourceRequest) -> dict[str, Any]:
+    """Add one more authorized PDF. Each document keeps its own identity."""
+
+    course = await _run(
+        service.add_source,
+        _store(),
+        _check(course_id),
+        kb_ref=body.kb_ref,
+        document_key=body.document_key,
+    )
+    return await _run(service.get_course, _store(), course.id)
+
+
+@router.post("/courses/{course_id}/chunks")
+async def persist_chunks(course_id: str) -> dict[str, Any]:
+    """Store this source version's chunk set. Idempotent, so retrying is safe."""
+
+    await _run(service.persist_chunks, _store(), _check(course_id))
+    return await _run(service.get_course, _store(), _check(course_id))
+
+
+@router.get("/courses/{course_id}/lessons/{lesson_id}/evidence")
+async def lesson_evidence(course_id: str, lesson_id: str) -> dict[str, Any]:
+    """Resolve a lesson's citations to their document, page and stored chunks."""
+
+    store = _store()
+    course = await _run(store.load, _check(course_id))
+    return await _run(service.lesson_evidence, store, course, lesson_id=_check(lesson_id))
 
 
 @router.get("/courses/{course_id}/learner")

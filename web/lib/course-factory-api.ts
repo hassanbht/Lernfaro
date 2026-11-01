@@ -111,6 +111,10 @@ export interface CourseRevision {
   approved_at: number
   published_at: number
   status_reason: string
+  /** The structure revision this revision was built and approved against. */
+  structure_revision: number
+  /** Which chunks supplied the outline and each lesson. Ids only, never text. */
+  evidence_packs: EvidencePackRecord[]
 }
 
 export interface GenerationJob {
@@ -192,6 +196,41 @@ export interface CoverageReport {
     covered_section_ids: string[]
     sections_without_evidence: string[]
   }
+  /** Stored chunk sets, per source version. Separate from pages and citations. */
+  chunks: {
+    sources: Record<
+      string,
+      {
+        known: boolean
+        chunker_version?: number
+        expected?: number
+        persisted?: number
+        complete?: boolean
+        sections_with_chunks?: number
+        sections_without_chunks?: number
+        section_ids_without_chunks?: string[]
+      }
+    >
+    complete: boolean
+  }
+  /** Whether each selected section can supply evidence at all. */
+  retrieval: {
+    selected_sections: number
+    searchable_sections: number
+    sections_without_chunks: number
+    section_ids_without_chunks: string[]
+    ratio: number
+  }
+  /** Per-section representation, computed from verified citations. */
+  representation: {
+    section_id: string
+    document_key: string
+    title: string
+    start_page: number
+    end_page: number
+    state: 'represented' | 'not_represented'
+    has_chunks: boolean
+  }[]
 }
 
 export interface Course {
@@ -223,6 +262,8 @@ export interface Course {
 
 export interface LearnerCitation {
   id: string
+  document: string
+  source: string
   page: number
   quote: string
 }
@@ -252,6 +293,45 @@ export interface PublishedCourse {
   language: string
   published_at: number
   modules: LearnerModule[]
+}
+
+/** One durable record of what retrieval supplied to one generation request. */
+export interface EvidencePackRecord {
+  id: string
+  module_id: string
+  chunk_ids: string[]
+  section_ids: string[]
+  sections_without_evidence: string[]
+  sources: { kb_ref: string; document_key: string; source_digest: string; title: string }[]
+  chars: number
+  pages: number
+  reduced: boolean
+  omitted_chunks: number
+  created_at: number
+}
+
+/** One citation resolved to its document, section, page and stored chunks. */
+export interface EvidenceCitation {
+  block_id: string
+  evidence_id: string
+  document: string
+  source_title: string
+  page: number
+  quote: string
+  verified: boolean
+  problem: string
+  section_id: string
+  chunk_ids: string[]
+}
+
+export interface LessonEvidence {
+  lesson_id: string
+  module_id: string
+  title: string
+  state: string
+  citations: EvidenceCitation[]
+  pack: EvidencePackRecord | null
+  sources: { kb_ref: string; document_key: string; title: string; digest: string }[]
 }
 
 export type SourceStatus = 'ready' | 'preparing' | 'unreadable'
@@ -420,6 +500,20 @@ export const reviseCourse = (id: string) =>
 
 export const learnerCourse = (id: string) =>
   request<PublishedCourse>(`/courses/${encodeURIComponent(id)}/learner`)
+
+/** Store this source version's chunk set. Idempotent, so retrying is safe. */
+export const persistSourceChunks = (id: string) =>
+  request<Course>(`/courses/${encodeURIComponent(id)}/chunks`, json({}))
+
+/** Add one more authorized PDF; each document keeps its own page numbers. */
+export const addCourseSource = (id: string, body: { kb_ref: string; document_key: string }) =>
+  request<Course>(`/courses/${encodeURIComponent(id)}/sources`, json(body))
+
+/** Which document, page and chunk each citation of this lesson came from. */
+export const lessonEvidence = (id: string, lessonId: string) =>
+  request<LessonEvidence>(
+    `/courses/${encodeURIComponent(id)}/lessons/${encodeURIComponent(lessonId)}/evidence`
+  )
 
 /** A request id the server can treat as idempotent across a double click. */
 export function newRequestId(prefix: string): string {

@@ -6763,5 +6763,15 @@
   "Educational coverage": "Educational coverage",
   "{{covered}} of {{total}} sections are used by the outline": "{{covered}} of {{total}} sections are used by the outline",
   "{{count}} excluded": "{{count}} excluded",
-  "Reading every page is not the same as teaching every section.": "Reading every page is not the same as teaching every section."
+  "Reading every page is not the same as teaching every section.": "Reading every page is not the same as teaching every section.",
+  "Which book passages support this lesson": "Which book passages support this lesson",
+  "Loading evidence…": "Loading evidence…",
+  "{{chunks}} chunks · {{pages}} pages in this lesson’s evidence pack": "{{chunks}} chunks · {{pages}} pages in this lesson’s evidence pack",
+  "This lesson has no recorded evidence pack.": "This lesson has no recorded evidence pack.",
+  "{{count}} chunks were left out to stay within the budget.": "{{count}} chunks were left out to stay within the budget.",
+  "This lesson has no citations.": "This lesson has no citations.",
+  "Section {{section}} · {{count}} stored chunks": "Section {{section}} · {{count}} stored chunks",
+  "No stored chunk supports this citation.": "No stored chunk supports this citation.",
+  "Citation verified against the stored document": "Citation verified against the stored document",
+  "This citation does not match the stored document": "This citation does not match the stored document"
 }

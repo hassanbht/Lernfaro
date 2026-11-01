@@ -212,6 +212,40 @@ class Lesson(BaseModel):
     superseded_reason: str = Field(default="", max_length=60)
 
 
+class SourceIdentity(BaseModel):
+    """Who a piece of evidence belongs to: one pinned document at one digest."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kb_ref: str
+    document_key: str
+    source_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    title: str = Field(default="", max_length=200)
+
+
+class EvidencePackRecord(BaseModel):
+    """What retrieval supplied to one generation request, durably recorded.
+
+    It stores chunk ids and section ids, never chunk text: the evidence itself
+    lives in the chunk store against the source version, so a record cannot
+    drift from it and cannot leak source text into a payload.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=80)
+    module_id: str = Field(default="", max_length=80)
+    chunk_ids: list[str] = Field(default_factory=list)
+    section_ids: list[str] = Field(default_factory=list)
+    sections_without_evidence: list[str] = Field(default_factory=list)
+    sources: list[SourceIdentity] = Field(default_factory=list)
+    chars: int = 0
+    pages: int = 0
+    reduced: bool = False
+    omitted_chunks: int = 0
+    created_at: float = Field(default_factory=time.time)
+
+
 class CourseRevision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -226,6 +260,12 @@ class CourseRevision(BaseModel):
     published_at: float = 0.0
     superseded_by: int = 0
     status_reason: str = ""
+    #: The structure revision this revision was approved against. Publishing
+    #: refuses when the book's structure has moved on since.
+    structure_revision: int = 0
+    #: One record per generation request: which chunks supplied the outline and
+    #: each lesson. Empty for revisions created before retrieval existed.
+    evidence_packs: list[EvidencePackRecord] = Field(default_factory=list)
 
     def evidence_map(self) -> dict[str, Evidence]:
         return {item.id: item for item in self.evidence}
@@ -417,6 +457,48 @@ class SourceChunk(BaseModel):
     pages: list[int] = Field(default_factory=list)
     spans: list[PageSpan] = Field(default_factory=list)
     chars: int = 0
+    #: The chunk's own text. Stored so retrieval never has to re-read a PDF, and
+    #: so a persisted chunk is a complete retrieval unit rather than a pointer
+    #: into a document that might have changed.
+    text: str = Field(default="", max_length=20000)
+
+
+class SourcePage(BaseModel):
+    """One page of one retrieved chunk, qualified by its document.
+
+    A page number alone is not an identity - two books both have a page 7 - so
+    every page that reaches a generator carries its document and its version.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kb_ref: str
+    document_key: str
+    page: int = Field(ge=1, le=20000)
+    text: str = Field(default="", max_length=20000)
+    section_id: str = Field(default="", max_length=60)
+    source_title: str = Field(default="", max_length=200)
+
+
+class ChunkManifest(BaseModel):
+    """Durable checkpoint: how many chunks one source version should have.
+
+    ``complete`` is derived from persisted against expected, so a failed batch
+    can never leave a manifest claiming the chunk set exists.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kb_ref: str
+    document_key: str
+    source_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    chunker_version: int = Field(default=1, ge=1)
+    extraction_fingerprint: str = Field(default="", max_length=64)
+    structure_revision: int = Field(default=0, ge=0)
+    expected_chunks: int = 0
+    persisted_chunks: int = 0
+    complete: bool = False
+    updated_at: float = Field(default_factory=time.time)
 
 
 class CourseGenerationJob(BaseModel):
@@ -449,7 +531,11 @@ __all__ = [
     "BookSection",
     "CourseState",
     "DocumentManifest",
+    "ChunkManifest",
     "Evidence",
+    "EvidencePackRecord",
+    "SourceIdentity",
+    "SourcePage",
     "PageRecord",
     "PageSpan",
     "PageState",

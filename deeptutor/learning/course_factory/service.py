@@ -22,24 +22,29 @@ The rules this module enforces, in order of how easily they are got wrong:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
 import uuid
 from typing import Any
 
+from deeptutor.learning.course_factory import chunks as chunker
 from deeptutor.learning.course_factory import document as doc
 from deeptutor.learning.course_factory import generator as gen
+from deeptutor.learning.course_factory import retrieval
 from deeptutor.learning.course_factory import sources as src
 from deeptutor.learning.course_factory import structure as struct
 from deeptutor.learning.course_factory.models import (
     BookSection,
     Course,
     DocumentManifest,
+    ChunkManifest,
     CourseGenerationJob,
     CourseOutline,
     CourseRevision,
     Evidence,
+    EvidencePackRecord,
     Lesson,
     LessonBlock,
     LessonWarning,
@@ -47,6 +52,7 @@ from deeptutor.learning.course_factory.models import (
     OutlineModule,
     OutlineObjective,
     PrerequisiteSuggestion,
+    SourceChunk,
     SourcePin,
 )
 from deeptutor.learning.course_factory.store import CourseStore
@@ -116,113 +122,201 @@ def _resolve_source_pin(course: Course) -> SourcePin:
     return course.sources[0]
 
 
-#: How much source text one outline request may carry. It bounds the request,
-#: never the book: a page is trimmed, a page is never dropped.
-MAX_OUTLINE_CHARS = 120_000
-#: Pages one lesson may read. Enough to cover a chapter, small enough that a
-#: lesson prompt stays a lesson prompt.
-MAX_LESSON_PAGES = 8
-#: Ceiling on extraction batches one call may run, so a corrupt file cannot
-#: hold a request open indefinitely.
+def _source_title(course: Course) -> str:
+    titles = [pin.title for pin in course.sources if pin.title]
+    return " + ".join(titles[:2]) or course.title
+
+
+#: Ceiling on extraction batches one call may run, so a corrupt file cannot hold
+#: a request open indefinitely.
 MAX_EXTRACTION_BATCHES = 400
-MAX_PAGES_PER_SECTION_PICK = 3
+#: Documents one course may combine. A course is a book-length teaching unit;
+#: more than a handful of sources stops being one course.
+MAX_SOURCES = 4
 
 
 def _pin_texts(pin: SourcePin, pages: list[int]) -> dict[int, str]:
     return {page: item.text for page, item in src.read_page_texts(pin, pages).items()}
 
 
-def _spread(items: list[int], limit: int) -> list[int]:
-    """Evenly sample ``items``, always keeping the first and the last.
+def _selected_sections(course: Course) -> list[BookSection]:
+    """Every section a generation may draw on, in document then page order."""
 
-    Sampling - rather than slicing - is the difference between "the book" and
-    "its opening pages": the last page is always in the selection, so a late
-    chapter can always be reached.
-    """
-
-    if limit <= 0:
-        return []
-    if len(items) <= limit:
-        return list(items)
-    if limit == 1:
-        return [items[0]]
-    step = (len(items) - 1) / (limit - 1)
-    return sorted({items[round(index * step)] for index in range(limit)})
+    return struct.selected(course.sections)
 
 
-def _section_pages(sections: list[BookSection], limit: int) -> list[int]:
-    """Representative pages of the selected sections, spread across the book."""
-
-    if not sections or limit <= 0:
-        return []
-    per_section = max(1, min(MAX_PAGES_PER_SECTION_PICK, limit // max(1, len(sections)) + 1))
-    picked: list[int] = []
-    for section in sections:
-        span = section.end_page - section.start_page + 1
-        candidates = [section.start_page]
-        if span >= 2:
-            candidates.append(section.start_page + span // 2)
-        if span >= 3:
-            candidates.append(section.end_page)
-        picked.extend(list(dict.fromkeys(candidates))[:per_section])
-    return _spread(sorted(set(picked)), limit)
-
-
-def _outline_pages(pin: SourcePin, sections: list[BookSection]) -> dict[int, str]:
-    """Source text for an outline request, over the whole selected book.
-
-    The page count is a function of the *book*, not of the module limit: at most
-    ``MAX_OUTLINE_MODULES * 2`` representative pages, one or more per section,
-    with the last page of the book always included.
-    """
-
-    pages = _section_pages(sections, gen.MAX_OUTLINE_MODULES * 2)
-    if not pages:
-        pages = _spread(list(range(1, pin.page_count + 1)), gen.MAX_OUTLINE_MODULES * 2)
-    texts = _pin_texts(pin, pages)
-    per_page = max(600, MAX_OUTLINE_CHARS // max(1, len(texts)))
-    return {page: value[:per_page] for page, value in texts.items()}
-
-
-def _module_sections(course: Course, pin: SourcePin, module: "OutlineModule") -> list[BookSection]:
+def _module_sections(course: Course, module: "OutlineModule") -> list[BookSection]:
     """The sections a module was built from, falling back to its evidence pages."""
 
-    sections = course.sections_of(pin)
-    known = {section.id: section for section in sections}
+    known = {section.id: section for section in course.sections}
     chosen = [known[section_id] for section_id in module.section_ids if section_id in known]
     if chosen:
         return chosen
     evidence = {item.id: item for item in course.current().evidence}
-    pages = {
-        evidence[item].page
-        for item in module.evidence_ids
-        if item in evidence
-    } | {
-        evidence[item].page
-        for objective in module.objectives
-        for item in objective.evidence_ids
-        if item in evidence
-    } | {
-        evidence[item].page
-        for concept in module.concepts
-        for item in concept.evidence_ids
+    pairs = {
+        (evidence[item].document_key, evidence[item].page)
+        for item in (
+            module.evidence_ids
+            + [i for objective in module.objectives for i in objective.evidence_ids]
+            + [i for concept in module.concepts for i in concept.evidence_ids]
+        )
         if item in evidence
     }
-    if pages:
-        covering = [section for section in sections if any(section.covers(page) for page in pages)]
-        if covering:
-            return covering
-    return sections
+    covering = [
+        section
+        for section in course.sections
+        if section.review != "excluded"
+        and any(
+            section.document_key == document and section.covers(page)
+            for document, page in pairs
+        )
+    ]
+    return covering or _selected_sections(course)
 
 
-def _lesson_pages(pin: SourcePin, course: Course, module: "OutlineModule") -> dict[int, str]:
-    """The module's own material - not the first N pages of the document."""
+def _module_query(module: "OutlineModule") -> str:
+    """What the module is about, as retrieval text. Never a page range."""
 
-    sections = _module_sections(course, pin, module)
-    pages = _section_pages(sections, MAX_LESSON_PAGES)
-    if not pages:
-        pages = _spread(list(range(1, pin.page_count + 1)), MAX_LESSON_PAGES)
-    return _pin_texts(pin, pages)
+    parts = [module.title, module.purpose]
+    parts.extend(objective.text for objective in module.objectives)
+    parts.extend(concept.name for concept in module.concepts)
+    return " ".join(part for part in parts if part)
+
+
+def _fingerprint(manifest: DocumentManifest) -> str:
+    """One hash over every page outcome: changes when extraction changes."""
+
+    seed = "|".join(
+        f"{row.page}:{row.state}:{row.chars}"
+        for row in sorted(manifest.pages, key=lambda row: row.page)
+    )
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
+
+
+def _persist_source_chunks(store: CourseStore, course: Course, pin: SourcePin) -> dict[str, int]:
+    """Chunk one source version, insert idempotently, then verify the count.
+
+    A crash between insert and manifest leaves stored chunks behind; the next
+    call rebuilds the same deterministic set, `INSERT OR IGNORE` writes nothing,
+    and the manifest only claims completeness once the count matches.
+    """
+
+    manifest = course.document_for(pin)
+    if manifest is None or not manifest.complete:
+        raise CourseFactoryError(
+            "source_incomplete", "The source document has not been fully processed yet."
+        )
+    sections = course.sections_of(pin)
+    if not sections:
+        raise CourseFactoryConflict(
+            "structure_required", "Detect the book structure before preparing evidence."
+        )
+    built: list[SourceChunk] = []
+    for section in sections:
+        if section.review == "excluded":
+            continue
+        texts = _pin_texts(pin, list(range(section.start_page, section.end_page + 1)))
+        built.extend(chunker.build(pin, section, texts))
+    inserted = store.put_chunks(
+        built,
+        chunker_version=chunker.CHUNKER_VERSION,
+        extraction_fingerprint=_fingerprint(manifest),
+        structure_revision=course.structure_revision,
+    )
+    expected = len(built)
+    persisted = store.count_chunks(
+        kb_ref=pin.kb_ref,
+        document_key=pin.document_key,
+        source_digest=pin.source_digest,
+        chunker_version=chunker.CHUNKER_VERSION,
+    )
+    store.save_chunk_manifest(
+        ChunkManifest(
+            kb_ref=pin.kb_ref,
+            document_key=pin.document_key,
+            source_digest=pin.source_digest,
+            chunker_version=chunker.CHUNKER_VERSION,
+            extraction_fingerprint=_fingerprint(manifest),
+            structure_revision=course.structure_revision,
+            expected_chunks=expected,
+            persisted_chunks=persisted,
+            complete=persisted >= expected and expected > 0,
+        )
+    )
+    return {"expected": expected, "persisted": persisted, "inserted": inserted}
+
+
+def ensure_chunks(store: CourseStore | None, course: Course) -> Course:
+    """Make sure every source version has its chunk set stored, then return.
+
+    Chunks belong to the source version, not to the course document, so they are
+    stored beside it and verified by count rather than hoped for.
+    """
+
+    store = _base_store(store)
+    for pin in course.sources:
+        existing = store.chunk_manifest(
+            kb_ref=pin.kb_ref,
+            document_key=pin.document_key,
+            source_digest=pin.source_digest,
+            chunker_version=chunker.CHUNKER_VERSION,
+        )
+        persisted = store.count_chunks(
+            kb_ref=pin.kb_ref,
+            document_key=pin.document_key,
+            source_digest=pin.source_digest,
+            chunker_version=chunker.CHUNKER_VERSION,
+        )
+        if existing is not None and existing.complete and existing.expected_chunks == persisted:
+            continue
+        _persist_source_chunks(store, course, pin)
+    return course
+
+
+def _require_chunks(store: CourseStore, course: Course) -> None:
+    """Every source version must have a complete, count-verified chunk set."""
+
+    for pin in course.sources:
+        manifest = store.chunk_manifest(
+            kb_ref=pin.kb_ref,
+            document_key=pin.document_key,
+            source_digest=pin.source_digest,
+            chunker_version=chunker.CHUNKER_VERSION,
+        )
+        persisted = store.count_chunks(
+            kb_ref=pin.kb_ref,
+            document_key=pin.document_key,
+            source_digest=pin.source_digest,
+            chunker_version=chunker.CHUNKER_VERSION,
+        )
+        if manifest is None or not manifest.complete or manifest.expected_chunks != persisted:
+            raise CourseFactoryConflict(
+                "chunks_incomplete",
+                "This source's chunks have not been fully stored yet. Retry in a moment.",
+            )
+
+
+def _retrieval_pack(
+    store: CourseStore,
+    course: Course,
+    *,
+    sections: list[BookSection],
+    query: str,
+) -> retrieval.EvidencePack:
+    """Retrieve evidence for one request, and refuse rather than send nothing."""
+
+    pack = retrieval.retrieve(
+        store,
+        pins=course.sources,
+        sections=sections or _selected_sections(course),
+        query=query,
+    )
+    if not pack.pages or not pack.sections_with_evidence:
+        raise CourseFactoryError(
+            "retrieval_empty",
+            "No source evidence could be retrieved for this part of the course.",
+        )
+    return pack
 
 
 def extract_pages(
@@ -402,12 +496,43 @@ def _require_sources_complete(course: Course) -> None:
         )
 
 
-def coverage(course: Course) -> dict[str, Any]:
-    """Processing and educational coverage, reported separately and never merged.
+def _require_sources_unchanged(course: Course) -> None:
+    """Refuse to generate from a document that changed under the course.
 
-    Processing coverage asks whether every page has an outcome. Educational
-    coverage asks whether the outline actually draws on the selected sections. A
-    page that was read is not thereby taught, so one number cannot answer both.
+    Extraction and chunking are skipped once complete, so generation no longer
+    re-reads the PDF and would otherwise quote stale chunks against a file that
+    no longer matches them. The digest is cheap and decisive: check it first.
+    """
+
+    for pin in course.sources:
+        src.ensure_unchanged(pin)
+
+
+def _require_structure_reviewed(course: Course) -> None:
+    """A structure that needs review blocks approval and publication.
+
+    Generation is deliberately still allowed: a draft outline is a proposal a
+    reviewer needs *in order to* judge the detected structure, and blocking it
+    would leave them reviewing boundaries in the abstract.
+    """
+
+    if course.structure_state == "needs_review":
+        raise CourseFactoryConflict(
+            "structure_review_required",
+            "Review and approve the detected book structure before this step.",
+        )
+
+
+def coverage(course: Course, *, store: CourseStore | None = None) -> dict[str, Any]:
+    """Four measurements, because they answer four different questions.
+
+    *processing*  - does every page have a terminal outcome?
+    *chunks*      - is every selected section represented by stored chunks?
+    *retrieval*   - can each selected section supply evidence at all?
+    *representation* - does the outline actually draw on each selected section?
+
+    Reading a page is not the same claim as teaching it, and storing a chunk is
+    not the same claim as citing it, so they are never merged into one number.
     """
 
     documents: dict[str, Any] = {}
@@ -434,9 +559,10 @@ def coverage(course: Course) -> dict[str, Any]:
         }
         total_pages += manifest.page_count
         accounted += settled
+
     revision = course.current()
     verified = [item for item in revision.evidence if item.verified]
-    considered = [item for item in course.sections if item.review != "excluded"]
+    considered = [section for section in course.sections if section.review != "excluded"]
     covered = [
         section
         for section in considered
@@ -446,6 +572,76 @@ def coverage(course: Course) -> dict[str, Any]:
             for item in verified
         )
     ]
+
+    chunk_sources: dict[str, Any] = {}
+    searchable: list[str] = []
+    unsearchable: list[str] = []
+    selected_by_source: dict[tuple[str, str], list[BookSection]] = {}
+    for section in considered:
+        selected_by_source.setdefault((section.kb_ref, section.document_key), []).append(section)
+    for pin in course.sources:
+        key = (pin.kb_ref, pin.document_key)
+        expected_sections = selected_by_source.get(key, [])
+        if store is None:
+            chunk_sources[f"{pin.kb_ref}:{pin.document_key}"] = {
+                "known": False,
+                "selected_sections": len(expected_sections),
+            }
+            searchable.extend(section.id for section in expected_sections)
+            continue
+        manifest = store.chunk_manifest(
+            kb_ref=pin.kb_ref,
+            document_key=pin.document_key,
+            source_digest=pin.source_digest,
+            chunker_version=chunker.CHUNKER_VERSION,
+        )
+        persisted = store.count_chunks(
+            kb_ref=pin.kb_ref,
+            document_key=pin.document_key,
+            source_digest=pin.source_digest,
+            chunker_version=chunker.CHUNKER_VERSION,
+        )
+        by_section = store.count_chunks_by_section(
+            kb_ref=pin.kb_ref,
+            document_key=pin.document_key,
+            source_digest=pin.source_digest,
+            chunker_version=chunker.CHUNKER_VERSION,
+        )
+        with_chunks = [
+            section.id for section in expected_sections if by_section.get(section.id, 0) > 0
+        ]
+        without = [
+            section.id for section in expected_sections if not by_section.get(section.id, 0)
+        ]
+        searchable.extend(with_chunks)
+        unsearchable.extend(without)
+        chunk_sources[f"{pin.kb_ref}:{pin.document_key}"] = {
+            "known": True,
+            "chunker_version": chunker.CHUNKER_VERSION,
+            "expected": manifest.expected_chunks if manifest else 0,
+            "persisted": persisted,
+            "complete": bool(manifest and manifest.complete and manifest.expected_chunks == persisted),
+            "extraction_fingerprint": manifest.extraction_fingerprint if manifest else "",
+            "sections_with_chunks": len(with_chunks),
+            "sections_without_chunks": len(without),
+            "section_ids_without_chunks": without[:50],
+        }
+
+    representation = []
+    for section in considered:
+        represented = section in covered
+        representation.append(
+            {
+                "section_id": section.id,
+                "document_key": section.document_key,
+                "title": section.title,
+                "start_page": section.start_page,
+                "end_page": section.end_page,
+                "state": "represented" if represented else "not_represented",
+                "has_chunks": section.id in set(searchable),
+            }
+        )
+
     return {
         "processing": {
             "documents": documents,
@@ -455,6 +651,18 @@ def coverage(course: Course) -> dict[str, Any]:
             and len(course.documents) == len(course.sources)
             and all(item.complete for item in course.documents),
             "ratio": round(accounted / total_pages, 4) if total_pages else 0.0,
+        },
+        "chunks": {
+            "sources": chunk_sources,
+            "complete": bool(chunk_sources)
+            and all(item.get("known") and item.get("complete") for item in chunk_sources.values()),
+        },
+        "retrieval": {
+            "selected_sections": len(considered),
+            "searchable_sections": len(searchable),
+            "sections_without_chunks": len(unsearchable),
+            "section_ids_without_chunks": unsearchable[:50],
+            "ratio": round(len(searchable) / len(considered), 4) if considered else 0.0,
         },
         "educational": {
             "sections_considered": len(considered),
@@ -466,6 +674,7 @@ def coverage(course: Course) -> dict[str, Any]:
                 item.id for item in considered if item not in covered
             ][:50],
         },
+        "representation": representation,
     }
 
 
@@ -581,7 +790,7 @@ def _parse_json(raw: str) -> dict[str, Any]:
 
 
 def _collect_evidence(
-    pin: SourcePin, revision_evidence: list[Evidence], raw_items: Any, *, prefix: str
+    pins: list[SourcePin], revision_evidence: list[Evidence], raw_items: Any, *, prefix: str
 ) -> tuple[list[str], list[Evidence]]:
     """Verify proposed citations and append the accepted ones to the revision.
 
@@ -602,13 +811,25 @@ def _collect_evidence(
             page = int(item.get("page"))
         except (TypeError, ValueError):
             continue
+        document = str(item.get("document") or item.get("document_key") or "")
+        if document:
+            pin = next((candidate for candidate in pins if candidate.document_key == document), None)
+        else:
+            pin = pins[0] if len(pins) == 1 else None
         evidence = Evidence(
             id=f"{prefix}{index + 1}",
-            kb_ref=pin.kb_ref,
-            document_key=pin.document_key,
+            kb_ref=pin.kb_ref if pin else "",
+            document_key=pin.document_key if pin else document,
             page=page,
             quote=str(item.get("quote") or "")[: src.MAX_QUOTE_CHARS * 2],
         )
+        if pin is None:
+            # A citation naming a document this course does not hold is kept as
+            # refused evidence, so the reviewer sees what was proposed and the
+            # approval gate refuses it.
+            extra.append(evidence.model_copy(update={"problem": "unknown_document"}))
+            ids.append(evidence.id)
+            continue
         verified = src.verify_evidence(evidence, pin)
         extra.append(verified)
         ids.append(verified.id)
@@ -616,7 +837,7 @@ def _collect_evidence(
 
 
 def _normalize_modules(
-    pin: SourcePin,
+    pins: list[SourcePin],
     raw_modules: Any,
     *,
     evidence_bucket: list[Evidence],
@@ -637,7 +858,7 @@ def _normalize_modules(
         module_id = raw.get("id")
         module_id = module_id if isinstance(module_id, str) and _ID.match(module_id) else f"m{position + 1}"
         evidence_ids, extra = _collect_evidence(
-            pin, evidence_bucket, raw.get("evidence"), prefix=f"{module_id}e"
+            pins, evidence_bucket, raw.get("evidence"), prefix=f"{module_id}e"
         )
         evidence_bucket.extend(extra)
         objectives: list[OutlineObjective] = []
@@ -648,7 +869,7 @@ def _normalize_modules(
             if not text:
                 continue
             obj_evidence, obj_extra = _collect_evidence(
-                pin, evidence_bucket, item.get("evidence"), prefix=f"{module_id}o{index + 1}e"
+                pins, evidence_bucket, item.get("evidence"), prefix=f"{module_id}o{index + 1}e"
             )
             evidence_bucket.extend(obj_extra)
             objectives.append(
@@ -667,7 +888,7 @@ def _normalize_modules(
                 continue
             concept_index += 1
             concept_evidence, concept_extra = _collect_evidence(
-                pin, evidence_bucket, item.get("evidence"), prefix=f"{module_id}c{index + 1}e"
+                pins, evidence_bucket, item.get("evidence"), prefix=f"{module_id}c{index + 1}e"
             )
             evidence_bucket.extend(concept_extra)
             concepts.append(
@@ -686,13 +907,18 @@ def _normalize_modules(
             | {item for objective in objectives for item in objective.evidence_ids}
             | {item for concept in concepts for item in concept.evidence_ids}
         )
-        cited_pages = {
-            item.page for item in evidence_bucket if item.id in cited_ids
+        cited_pairs = {
+            (item.document_key, item.page)
+            for item in evidence_bucket
+            if item.id in cited_ids and item.verified
         }
         module_sections = [
             section.id
             for section in (sections or [])
-            if any(section.covers(page) for page in cited_pages)
+            if any(
+                section.document_key == document and section.covers(page)
+                for document, page in cited_pairs
+            )
         ]
         modules.append(
             OutlineModule(
@@ -821,30 +1047,40 @@ def generate_outline(
             )
         store.update_job(job.id, state="running", stage="reading_source")
         course = _ensure_extracted(store, course)
+        _require_sources_unchanged(course)
         if not course.sections:
             course = detect_structure(store, course.id)
-        sections = struct.selected(course.sections_of(pin))
-        pages = _outline_pages(pin, sections)
+        course = ensure_chunks(store, course)
+        sections = _selected_sections(course)
+        pack = _retrieval_pack(
+            store, course, sections=sections, query=_clean(guidance, MAX_GUIDANCE)
+        )
         store.update_job(
             job.id,
             stage="generating",
-            progress={"pages": len(pages), "sections": len(sections)},
+            progress={
+                "pages": len(pack.pages),
+                "sections": len(sections),
+                "chunks": len(pack.hits),
+                "reduced": pack.reduced,
+            },
         )
         raw = _run(generator.outline(gen.OutlineRequest(
             language=language,
             guidance=_clean(guidance, MAX_GUIDANCE),
-            source_title=pin.title,
-            pages=pages,
+            source_title=_source_title(course),
+            pages=pack.pages,
             module_count=max(
                 1,
                 min(len(sections) or gen.MAX_OUTLINE_MODULES, gen.MAX_OUTLINE_MODULES),
             ),
+            sections=tuple(section.title for section in sections),
         )))
         data = _parse_json(raw)
         store.update_job(job.id, stage="validating")
         bucket: list[Evidence] = []
         modules = _normalize_modules(
-            pin, data.get("modules"), evidence_bucket=bucket, sections=sections
+            course.sources, data.get("modules"), evidence_bucket=bucket, sections=sections
         )
         edges = _normalize_prerequisites(data.get("prerequisites"), modules)
         cycle = _prerequisite_cycle(modules, edges)
@@ -853,7 +1089,7 @@ def generate_outline(
                 "prerequisite_cycle", "The proposed prerequisites formed a cycle and were refused."
             )
         outline = CourseOutline(
-            title=_clean(data.get("title"), MAX_TITLE) or pin.title,
+            title=_clean(data.get("title"), MAX_TITLE) or _source_title(course),
             description=_clean(data.get("description"), MAX_DESCRIPTION),
             level=revision.outline.level,
             modules=modules,
@@ -873,6 +1109,10 @@ def generate_outline(
                     "evidence": bucket,
                     "lessons": [],
                     "status_reason": "",
+                    "structure_revision": current.structure_revision,
+                    "evidence_packs": [
+                        pack.record(pack_id="outline", created_at=time.time())
+                    ],
                 }
             )
             next_course = current.model_copy(
@@ -1050,6 +1290,7 @@ def _rebuild_outline(payload: dict[str, Any]) -> CourseOutline:
                 objectives=objectives,
                 concepts=concepts,
                 evidence_ids=_str_list(raw.get("evidence_ids")),
+                section_ids=_str_list(raw.get("section_ids")),
             )
         )
     ids = [module.id for module in modules]
@@ -1183,7 +1424,7 @@ def approve_outline(
         raise CourseFactoryConflict(
             "structure_required", "Detect the book structure before approving the outline."
         )
-    report = coverage(course)
+    report = coverage(course, store=store)
     if (
         report["educational"]["sections_considered"]
         and report["educational"]["sections_covered"] == 0
@@ -1201,6 +1442,10 @@ def approve_outline(
         )
     pin = _resolve_source_pin(course)
     verified = _reverify(store, course, revision, pin)
+    # Only now, with the source proven unchanged, does the review policy apply:
+    # a changed document is a source problem, not a missing approval.
+    _require_structure_reviewed(course)
+    _require_chunks(store, course)
     problems = _outline_problems(revision.outline, verified)
     if problems:
         raise CourseFactoryError(problems[0], "The outline cannot be approved yet.")
@@ -1212,6 +1457,7 @@ def approve_outline(
                 "evidence": verified,
                 "approved_at": time.time(),
                 "status_reason": "",
+                "structure_revision": current.structure_revision,
             }
         )
         # Re-approving an outline whose lessons are all still approved must not
@@ -1343,27 +1589,39 @@ def generate_lessons(
             )
         store.update_job(job.id, state="running", stage="reading_source")
         course = _ensure_extracted(store, course)
+        _require_sources_unchanged(course)
         if not course.sections:
             course = detect_structure(store, course.id)
+        course = ensure_chunks(store, course)
         lessons: list[Lesson] = []
+        packs: list[EvidencePackRecord] = []
         bucket: list[Evidence] = list(revision.evidence)
         for module in wanted:
-            pages = _lesson_pages(pin, course, module)
+            sections = _module_sections(course, module)
+            pack = _retrieval_pack(store, course, sections=sections, query=_module_query(module))
+            packs.append(
+                pack.record(pack_id=f"lesson:{module.id}", module_id=module.id, created_at=time.time())
+            )
             store.update_job(
                 job.id,
                 stage="generating",
-                progress={"module": module.title, "pages": len(pages)},
+                progress={
+                    "module": module.title,
+                    "pages": len(pack.pages),
+                    "chunks": len(pack.hits),
+                },
             )
             raw = _run(generator.lesson(gen.LessonRequest(
                 language=revision.language,
-                source_title=pin.title,
+                source_title=_source_title(course),
                 module_title=module.title,
                 module_purpose=module.purpose,
                 objective_texts=tuple(objective.text for objective in module.objectives),
                 concept_names=tuple(concept.name for concept in module.concepts),
-                pages=pages,
+                pages=pack.pages,
+                sections=tuple(section.title for section in sections),
             )))
-            lessons.append(_build_lesson(module, _parse_json(raw), pin, bucket))
+            lessons.append(_build_lesson(module, _parse_json(raw), course.sources, bucket))
         store.update_job(job.id, stage="validating")
         cycle = _prerequisite_cycle(revision.outline.modules, revision.outline.prerequisites)
         if cycle:
@@ -1380,12 +1638,16 @@ def generate_lessons(
             }
             for lesson in lessons:
                 merged[lesson.id] = lesson
+            kept_packs = [
+                item for item in draft.evidence_packs if item.module_id not in regenerated
+            ]
             draft = draft.model_copy(
                 update={
                     "state": "lessons_needs_review",
                     "lessons": [merged[key] for key in sorted(merged)],
                     "evidence": bucket,
                     "status_reason": "",
+                    "evidence_packs": [*kept_packs, *packs],
                 }
             )
             return (
@@ -1418,7 +1680,9 @@ def generate_lessons(
         raise CourseGenerationFailed(code, "Generation failed.") from exc
 
 
-def _build_lesson(module: OutlineModule, data: dict[str, Any], pin: SourcePin, bucket: list[Evidence]) -> Lesson:
+def _build_lesson(
+    module: OutlineModule, data: dict[str, Any], pins: list[SourcePin], bucket: list[Evidence]
+) -> Lesson:
     lesson_id = f"l_{module.id}"
     blocks: list[LessonBlock] = []
     warnings: list[LessonWarning] = []
@@ -1429,7 +1693,7 @@ def _build_lesson(module: OutlineModule, data: dict[str, Any], pin: SourcePin, b
         if not body:
             continue
         evidence_ids, extra = _collect_evidence(
-            pin, bucket, raw.get("evidence"), prefix=f"{lesson_id}b{index + 1}e"
+            pins, bucket, raw.get("evidence"), prefix=f"{lesson_id}b{index + 1}e"
         )
         bucket.extend(extra)
         block_id = f"b{index + 1}"
@@ -1679,6 +1943,13 @@ def publish(store: CourseStore | None = None, course_id: str = "", *, request_id
         raise CourseFactoryConflict(
             "revision_not_approved", "Only an approved revision can be published."
         )
+    _require_structure_reviewed(course)
+    _require_chunks(store, course)
+    if revision.structure_revision and revision.structure_revision != course.structure_revision:
+        raise CourseFactoryConflict(
+            "structure_changed",
+            "The book structure changed after this outline was approved. Approve it again.",
+        )
     pin = _resolve_source_pin(course)
     verified = _reverify(store, course, revision, pin)
     for lesson in _active_lessons(revision):
@@ -1822,10 +2093,15 @@ def list_courses(store: CourseStore | None = None) -> dict[str, Any]:
 def get_course(store: CourseStore | None = None, course_id: str = "") -> dict[str, Any]:
     store = _base_store(store)
     course = store.load(course_id)
-    return public_course(course, jobs=store.list_jobs(course.id))
+    return public_course(course, jobs=store.list_jobs(course.id), store=store)
 
 
-def public_course(course: Course, *, jobs: list[CourseGenerationJob] | None = None) -> dict[str, Any]:
+def public_course(
+    course: Course,
+    *,
+    jobs: list[CourseGenerationJob] | None = None,
+    store: CourseStore | None = None,
+) -> dict[str, Any]:
     """The owner's view. Includes drafts, warnings and job history."""
 
     revision = course.current()
@@ -1846,7 +2122,8 @@ def public_course(course: Course, *, jobs: list[CourseGenerationJob] | None = No
     payload["structure"] = struct.payload(
         course.sections, pin.page_count if pin is not None else 0
     )
-    payload["coverage"] = coverage(course)
+    payload["coverage"] = coverage(course, store=store)
+    payload["evidence_packs"] = [item.model_dump(mode="json") for item in revision.evidence_packs]
     payload["pending_evidence_problems"] = [
         {"id": item.id, "page": item.page, "problem": item.problem}
         for item in revision.evidence
@@ -1871,6 +2148,10 @@ def allowed_actions(course: Course) -> list[str]:
     if course.sections and course.structure_state != "approved":
         actions.append("edit_structure")
         actions.append("approve_structure")
+    if complete and course.sections and course.structure_state != "approved":
+        actions.append("review_structure")
+    if revision.state in ("draft", "outline_needs_review") and len(course.sources) < MAX_SOURCES:
+        actions.append("add_source")
     if revision.state in ("draft",) and course.sources:
         actions.append("generate_outline")
     if revision.state in ("draft", "outline_needs_review", "outline_approved"):
@@ -1952,6 +2233,16 @@ def learner_view(course: Course) -> dict[str, Any]:
                 "citations": [
                     {
                         "id": evidence[item].id,
+                        "document": evidence[item].document_key,
+                        "source": next(
+                            (
+                                pin.title
+                                for pin in course.sources
+                                if pin.kb_ref == evidence[item].kb_ref
+                                and pin.document_key == evidence[item].document_key
+                            ),
+                            "",
+                        ),
                         "page": evidence[item].page,
                         "quote": evidence[item].quote,
                     }
@@ -1970,17 +2261,145 @@ def learner_view(course: Course) -> dict[str, Any]:
     }
 
 
+def add_source(
+    store: CourseStore | None = None,
+    course_id: str = "",
+    *,
+    kb_ref: str,
+    document_key: str,
+) -> Course:
+    """Add one more authorized PDF to a course. IDs stay per document."""
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    _require_editable(course)
+    if len(course.sources) >= MAX_SOURCES:
+        raise CourseFactoryError(
+            "too_many_sources", f"A course can combine at most {MAX_SOURCES} documents."
+        )
+    if not kb_ref.strip() or not document_key.strip():
+        raise CourseFactoryError("source_required", "Choose a document to add.", "source")
+    try:
+        pin = src.pin_source(kb_ref.strip(), document_key.strip())
+    except src.SourceError as exc:
+        raise CourseFactoryNotFound(exc.code, str(exc)) from exc
+    if any(
+        item.kb_ref == pin.kb_ref and item.document_key == pin.document_key
+        for item in course.sources
+    ):
+        return course
+
+    def apply(current: Course) -> tuple[Course, None]:
+        return current.model_copy(update={"sources": [*current.sources, pin]}), None
+
+    course, _ = store.mutate(course.id, apply)
+    return course
+
+
+def persist_chunks(store: CourseStore | None = None, course_id: str = "") -> Course:
+    """Read the whole source once and store its chunk set. Idempotent."""
+
+    store = _base_store(store)
+    course = store.load(course_id)
+    course = _ensure_extracted(store, course)
+    if not course.sections:
+        course = detect_structure(store, course.id)
+    for pin in course.sources:
+        _persist_source_chunks(store, course, pin)
+    return course
+
+
+def lesson_evidence(
+    store: CourseStore | None = None, course: Course | None = None, *, lesson_id: str
+) -> dict[str, Any]:
+    """Resolve one lesson's citations to their document, page and chunks.
+
+    Owner-scoped by construction: the store is the caller's workspace, and a
+    citation naming a document this course does not hold resolves to nothing.
+    """
+
+    if course is None:
+        raise CourseFactoryNotFound("course_not_found", "That course was not found.")
+    revision = course.current()
+    lesson = next((item for item in revision.lessons if item.id == lesson_id), None)
+    if lesson is None:
+        raise CourseFactoryNotFound("lesson_not_found", "That lesson was not found.")
+    store = _base_store(store)
+    cache: dict[tuple[str, str, str], list[SourceChunk]] = {}
+    citations: list[dict[str, Any]] = []
+    for block in lesson.blocks:
+        for evidence_id in block.evidence_ids:
+            item = next((entry for entry in revision.evidence if entry.id == evidence_id), None)
+            if item is None:
+                continue
+            pin = course.source_for(item.kb_ref, item.document_key)
+            chunk_ids: list[str] = []
+            section_id = ""
+            if pin is not None:
+                key = (pin.kb_ref, pin.document_key, pin.source_digest)
+                if key not in cache:
+                    cache[key] = store.chunks_for_source(
+                        kb_ref=key[0],
+                        document_key=key[1],
+                        source_digest=key[2],
+                        chunker_version=chunker.CHUNKER_VERSION,
+                    )
+                containing = [chunk for chunk in cache[key] if item.page in chunk.pages]
+                chunk_ids = [chunk.id for chunk in containing]
+                section_id = containing[0].section_id if containing else ""
+            citations.append(
+                {
+                    "block_id": block.id,
+                    "evidence_id": item.id,
+                    "document": item.document_key,
+                    "source_title": pin.title if pin is not None else "",
+                    "page": item.page,
+                    "quote": item.quote,
+                    "verified": item.verified,
+                    "problem": item.problem,
+                    "section_id": section_id,
+                    "chunk_ids": chunk_ids,
+                }
+            )
+    return {
+        "lesson_id": lesson.id,
+        "module_id": lesson.module_id,
+        "title": lesson.title,
+        "state": lesson.state,
+        "citations": citations,
+        "pack": next(
+            (
+                pack.model_dump(mode="json")
+                for pack in revision.evidence_packs
+                if pack.module_id == lesson.module_id
+            ),
+            None,
+        ),
+        "sources": [
+            {
+                "kb_ref": pin.kb_ref,
+                "document_key": pin.document_key,
+                "title": pin.title,
+                "digest": pin.source_digest,
+            }
+            for pin in course.sources
+        ],
+    }
+
+
 __all__ = [
     "CourseFactoryConflict",
     "CourseFactoryError",
     "CourseFactoryNotFound",
     "CourseFactoryUnavailable",
     "CourseGenerationFailed",
+    "add_source",
     "allowed_actions",
     "approve_lesson",
     "approve_structure",
     "coverage",
     "detect_structure",
+    "ensure_chunks",
     "extract_pages",
     "approve_outline",
     "create_course",
@@ -1990,8 +2409,10 @@ __all__ = [
     "generate_outline",
     "get_course",
     "learner_view",
+    "lesson_evidence",
     "list_courses",
     "public_course",
+    "persist_chunks",
     "publish",
     "reject_lesson",
     "revise",

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { LearningErrorState, LearningShell } from '@/components/learning/LearningShell'
 import { BookStructurePanel } from '@/components/course-factory/BookStructurePanel'
+import { LessonEvidence } from '@/components/course-factory/LessonEvidence'
 import {
   approveLesson,
   approveOutline,
@@ -966,6 +967,8 @@ function LessonCard({
           </li>
         ))}
       </ol>
+
+      <LessonEvidence courseId={courseId} lessonId={lesson.id} />
 
       {editing && (
         <div className="mt-3 grid gap-2">

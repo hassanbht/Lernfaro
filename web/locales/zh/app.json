@@ -6763,5 +6763,15 @@
   "Educational coverage": "教学覆盖",
   "{{covered}} of {{total}} sections are used by the outline": "大纲使用了 {{covered}}/{{total}} 个章节",
   "{{count}} excluded": "已排除 {{count}} 个",
-  "Reading every page is not the same as teaching every section.": "读完全部页面并不等于教授了每个章节。"
+  "Reading every page is not the same as teaching every section.": "读完全部页面并不等于教授了每个章节。",
+  "Which book passages support this lesson": "哪些书中段落支持本课",
+  "Loading evidence…": "正在加载证据…",
+  "{{chunks}} chunks · {{pages}} pages in this lesson’s evidence pack": "本课证据包包含 {{chunks}} 个文本块 · {{pages}} 页",
+  "This lesson has no recorded evidence pack.": "本课没有记录证据包。",
+  "{{count}} chunks were left out to stay within the budget.": "为控制预算已省略 {{count}} 个文本块。",
+  "This lesson has no citations.": "本课没有引用。",
+  "Section {{section}} · {{count}} stored chunks": "章节 {{section}} · {{count}} 个已存储文本块",
+  "No stored chunk supports this citation.": "没有已存储的文本块支持此引用。",
+  "Citation verified against the stored document": "引用已对照存储文档验证",
+  "This citation does not match the stored document": "此引用与存储文档不匹配"
 }
