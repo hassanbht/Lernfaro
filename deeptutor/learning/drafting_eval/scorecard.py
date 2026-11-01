@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections import defaultdict
 import csv
 from pathlib import Path
+import re
 from statistics import mean
 from typing import Any
 
@@ -68,6 +69,27 @@ REVIEW_COLUMNS = [
     "notes",
 ]
 DECISIONS = ("accept", "revise", "reject")
+
+#: Leading characters a spreadsheet reads as the start of a formula. The
+#: question columns hold generator output grounded in an untrusted PDF, so a
+#: source page (or an injected instruction the generator obeyed) can reach a
+#: reviewer's spreadsheet. A leading apostrophe keeps the visible text and makes
+#: the cell literal in Excel, LibreOffice and Sheets.
+_FORMULA_PREFIXES = "=+-@\t\r"
+#: A cell that is only a number is data, not a formula: leave it unescaped so
+#: exported mathematics is not corrupted.
+_PLAIN_NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
+
+
+def csv_safe(value: Any) -> str:
+    """Render one scorecard cell so a spreadsheet cannot execute it as a formula."""
+
+    text = str(value)
+    if not text or text[0] not in _FORMULA_PREFIXES:
+        return text
+    if _PLAIN_NUMBER.fullmatch(text.strip()):
+        return text
+    return "'" + text
 
 
 def scorecard_rows(report: dict[str, Any]) -> list[dict[str, str]]:
@@ -116,7 +138,10 @@ def write_scorecard(report: dict[str, Any], path: Path) -> None:
     with Path(path).open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=QUESTION_COLUMNS + REVIEW_COLUMNS)
         writer.writeheader()
-        writer.writerows(scorecard_rows(report))
+        writer.writerows(
+            {column: csv_safe(value) for column, value in row.items()}
+            for row in scorecard_rows(report)
+        )
 
 
 def read_scorecards(paths: list[Path]) -> list[dict[str, str]]:

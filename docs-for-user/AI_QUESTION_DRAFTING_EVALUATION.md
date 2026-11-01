@@ -234,7 +234,7 @@ approved for chat is not approved for this feature.
 | Timeout | 90 s, then the call is cancelled (`generation_timeout`) | `GENERATION_TIMEOUT_SECONDS` |
 | Retries | 1 inside the shared factory; a learner retry reuses the request id and counts against the budget | `PROVIDER_MAX_RETRIES` |
 | Per-account budget | 10 per hour and 30 per day by default; operator-set up to 30 and 45 (`DEEPTUTOR_QUESTION_DRAFTING_HOURLY_LIMIT`, `..._DAILY_LIMIT`). Counts stored requests, retried failures and cancelled calls. HTTP 429 `rate_limited`. | `generation_limits()` |
-| Concurrency | One generation at a time per account (`generation_in_progress`) | `_active_generations` |
+| Concurrency | One generation at a time per account **per process** (`generation_in_progress`); a multi-worker deployment can run one per worker | `_active_generations` |
 | Open drafts | ≤ 60 per learning path (`draft_limit`) | `MAX_OPEN_DRAFTS_PER_PATH` |
 | Review window | An open draft untouched for 30 days expires and can't be approved (`draft_expired`) | `DRAFT_REVIEW_DAYS` |
 | Retention | Rejected, stale and expired drafts, and drafts of retired items, are removed 30 days after their last change. Closed records capped at 100 per path; request records at 50 and 30 days. | `prune_drafts` |
@@ -250,6 +250,13 @@ are kept as the item's provenance.
 - Cancelled calls are remembered in-process for 24 hours, so a restart forgets them. This is a documented limitation.
 - The shared factory's per-provider traffic controller still applies underneath.
 - No second global rate limiter was added.
+- The one-active-request guard is a module-level set and the cancelled-attempt
+  memory is a module-level dict, so both are per process. The stored batch
+  history behind the hourly and daily budget is shared by every worker, but the
+  check itself is not atomic across processes: with more than one worker the
+  effective limit can reach workers × limit and the concurrency guard is not
+  enforced at all. These limits are therefore not globally enforced; see
+  `AI_QUESTION_DRAFTING_PRE_PILOT_AUDIT.md` §5.
 
 ## 9. Adapter contract and source coverage
 

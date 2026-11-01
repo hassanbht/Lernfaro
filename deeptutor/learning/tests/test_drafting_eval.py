@@ -420,3 +420,77 @@ def test_production_refuses_a_draft_in_the_wrong_script_from_a_real_generator(tm
     with pytest.raises(drafting.DraftingError) as caught:
         drafting.validate_question(raw, source=source, language="uk")
     assert caught.value.code == "script_mismatch"
+
+
+# --------------------------------------------------------------------------
+# Scorecard export safety
+# --------------------------------------------------------------------------
+
+
+def _exported_report(prompt, option):
+    """A report whose question text is what a source page could make a model emit."""
+
+    return {
+        "generator": {"provider_id": "x"},
+        "cases": [
+            {
+                "case_id": "c1",
+                "question_language": "en",
+                "ui_locale": "en",
+                "source_language": "en",
+                "subject": "computing",
+                "doc_id": "computing-caching",
+                "pages": [1],
+                "questions": [
+                    {
+                        "index": 0,
+                        "question": {
+                            "prompt": prompt,
+                            "options": [
+                                {"text": option, "correct": True},
+                                {"text": "A harmless distractor", "correct": False},
+                            ],
+                            "explanation": "=1+1",
+                            "hints": ["@SUM(A1)", "-analyse this yourself"],
+                            "difficulty": "easy",
+                            "evidence": [{"page": 1, "quote": "=cmd|'/C calc'!A0"}],
+                        },
+                        "critical": {"C1": "pass"},
+                        "codes": [],
+                        "signals": [],
+                    }
+                ],
+            }
+        ],
+        "languages": {"en": {"automated_gate": "needs_native_review"}},
+    }
+
+
+def _exported_row(tmp_path, report):
+    target = tmp_path / "scorecard.csv"
+    scorecard.write_scorecard(report, target)
+    with target.open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))[0]
+
+
+def test_a_formula_in_generated_text_cannot_execute_in_the_exported_scorecard(tmp_path):
+    """Source pages and model output are untrusted; a reviewer's spreadsheet is not a runtime."""
+
+    row = _exported_row(
+        tmp_path,
+        _exported_report('=HYPERLINK("http://evil.example","click")', "+1+1"),
+    )
+    for column in ("prompt", "option_A", "explanation", "hint_1", "hint_2"):
+        assert row[column].startswith("'"), column
+    assert not [value for value in row.values() if value and value[0] in "=+@"], row
+    # The visible text survives the mitigation.
+    assert 'HYPERLINK("http://evil.example","click")' in row["prompt"]
+
+
+def test_ordinary_text_and_plain_numbers_are_exported_unchanged(tmp_path):
+    row = _exported_row(tmp_path, _exported_report("Which cache policy applies?", "-25.5"))
+    assert row["prompt"] == "Which cache policy applies?"
+    assert row["option_A"] == "-25.5"
+    assert row["option_B"] == "A harmless distractor"
+    assert scorecard.csv_safe("-25") == "-25"
+    assert scorecard.csv_safe("=-25") == "'=-25"
