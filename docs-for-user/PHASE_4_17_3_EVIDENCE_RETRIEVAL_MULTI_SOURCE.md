@@ -452,7 +452,10 @@ network call is made by retrieval, chunking, persistence or generation in tests.
 
 ## 32. Commit, merge, push, remote verification
 
-Recorded in a follow-up documentation commit: branch
-`feat/phase-4.17.3-evidence-retrieval`, fast-forwarded into `main`, pushed to
-`origin` only, `main` = `origin/main` verified afterwards, upstream sentinel
-re-checked and left untouched.
+| End commit | `32145f310317f142dabeac1d50c9fa62c4341854` |
+| Branch | `feat/phase-4.17.3-evidence-retrieval`, fast-forwarded into `main` |
+| Push | `origin` only; `main` = `origin/main` verified afterwards |
+| Upstream push sentinel | `https://invalid.invalid/DO-NOT-PUSH.git`, unchanged |
+
+The end-commit hash is recorded by a follow-up documentation commit, because a
+commit cannot contain its own id.
