@@ -1,9 +1,9 @@
-"""Tutor API — provider-independent Visual Tutor foundation."""
+"""Tutor API — provider-independent Visual Tutor foundation (server-authoritative context)."""
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.learning.tutor import (
@@ -31,16 +31,11 @@ def _learner(payload):
 class ContextRequest(BaseModel):
     course_id: str
     revision_id: str
-    module_id: str | None = None
-    lesson_id: str | None = None
-    objective_ids: List[str] = []
-    concept_ids: List[str] = []
-    prerequisite_ids: List[str] = []
-    mastery_states: Dict[str, str] = {}
-    knowledge_gaps: List[str] = []
-    recommended_next: str | None = None
-    source_refs: List[Dict[str, Any]] = []
-    evidence_excerpts: List[str] = []
+    lesson_id: Optional[str] = None
+    objective_id: Optional[str] = None
+    concept_id: Optional[str] = None
+    interaction_mode: str = "explain"
+    question: Optional[str] = None
 
 
 @router.get("/provider-status")
@@ -56,31 +51,29 @@ async def post_context(body: ContextRequest, current=Depends(require_auth)) -> D
             learner_id=identity.id,
             course_id=body.course_id,
             revision_id=body.revision_id,
-            module_id=body.module_id,
             lesson_id=body.lesson_id,
-            objective_ids=body.objective_ids,
-            concept_ids=body.concept_ids,
-            prerequisite_ids=body.prerequisite_ids,
-            mastery_states=body.mastery_states,
-            knowledge_gaps=body.knowledge_gaps,
-            recommended_next=body.recommended_next,
-            source_refs=body.source_refs,
-            evidence_excerpts=body.evidence_excerpts,
+            objective_ids=[body.objective_id] if body.objective_id else [],
+            concept_ids=[body.concept_id] if body.concept_id else [],
+            mastery_states={},
+            knowledge_gaps=[],
+            recommended_next=None,
+            source_refs=[],
+            evidence_excerpts=[],
         )
     return {"context": ctx.to_dict(), "learner": {"id": identity.id}}
 
 
 class VisualRequest(BaseModel):
     visual_type: str
-    title: str
-    concepts: List[Dict[str, Any]] = []
-    relations: List[Dict[str, Any]] = []
-    steps: List[str] = []
+    title: str = Field(..., max_length=120)
+    concepts: List[Dict[str, Any]] = Field(default_factory=list)
+    relations: List[Dict[str, Any]] = Field(default_factory=list)
+    steps: List[str] = Field(default_factory=list)
     root: str = ""
-    children: Dict[str, List[str]] = {}
-    columns: List[str] = []
-    rows: List[List[str]] = []
-    evidence_refs: List[str] = []
+    children: Dict[str, List[str]] = Field(default_factory=dict)
+    columns: List[str] = Field(default_factory=list)
+    rows: List[List[str]] = Field(default_factory=list)
+    evidence_refs: List[str] = Field(default_factory=list)
 
 
 @router.post("/visual")

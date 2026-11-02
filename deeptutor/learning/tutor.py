@@ -165,10 +165,12 @@ def build_tutor_context(**kwargs: Any) -> TutorContext:
 def build_concept_map(title, concepts, relations, evidence_refs=None):
     ev = list(evidence_refs or [])
     nodes = []
+    seen_ids = set()
     for c in (concepts or [])[:MAX_NODES]:
         cid = _safe_id(c.get("id") or c.get("name") or "")
-        if not cid:
+        if not cid or cid in seen_ids:
             continue
+        seen_ids.add(cid)
         nodes.append(VisualNode(id=cid, label=str(c.get("label") or c.get("name") or cid)[:MAX_LABEL_LEN],
                                kind=str(c.get("kind") or "concept"), evidence_refs=list(c.get("evidence_refs") or ev)))
     ids = {n.id for n in nodes}
