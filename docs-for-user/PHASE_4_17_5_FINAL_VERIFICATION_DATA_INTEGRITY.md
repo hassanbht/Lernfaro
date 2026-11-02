@@ -17,7 +17,7 @@ The previous phase's headline claim about the Assessment test turned out to be
 | | |
 |---|---|
 | Start commit | `b305ee7c7` (`main` = `origin/main`, clean apart from Freebuff's own `.cloud-attachments/`) |
-| End commit | recorded by a follow-up documentation commit; a commit cannot contain its own id |
+| End commit | `d37b8d883164c14521178d6585711f6b3e403422` (the delivery commit); the documentation commit that carries this line follows it, because a commit cannot contain its own id |
 | Upstream | `v1.7.1` (`f7aed0744`); merge-base equals the recorded baseline; 46 ahead / 0 behind; nothing merged |
 | Upstream push sentinel | `https://invalid.invalid/DO-NOT-PUSH.git` (unchanged) |
 
@@ -561,7 +561,7 @@ production.
 | Staged paths | the four modified files, the two test modules, the 19 screenshots, the three updated documents and this record — named explicitly, one per path |
 | Push | `origin` only |
 | Upstream | untouched; push sentinel still `https://invalid.invalid/DO-NOT-PUSH.git` |
-| End commit | recorded in the follow-up documentation commit |
+| End commit | `d37b8d883164c14521178d6585711f6b3e403422`; verified equal to `origin/main` after the push |
 
 No force-push, reset, clean, stash, `git add .`/`-A` or broad checkout was used.
 The two throwaway paths created by this phase (`.tmp-4175/` and a detached
