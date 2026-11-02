@@ -181,6 +181,23 @@ text, and one documented miss (German compounds) is recorded as a passing test
 instead of being papered over. Still open: browser evidence for the new surfaces,
 semantic retrieval, and decompounding.
 
+**Implemented so far (Phase 4.17.5, 2026-11-02).** Verification and integrity.
+The multi-source Course Factory was driven in a real browser for the first time:
+one-, two- and four-document courses, the fifth-document refusal, adding and
+removing a source with its consequence text, reload persistence, and citations
+that name their document so two books' page 1 stay distinct. Persian RTL, Austrian
+German and 820/390 px layouts render without horizontal overflow, and the remove
+confirmation now takes focus, closes on Escape and returns focus when cancelled.
+The full Vitest suite (1299 tests) and the full Node suite (1454 passing, 9
+pre-existing locale failures) were executed for the first time. Two real defects
+were fixed: section ids were not unique across documents, so a module built from
+one book resolved its lesson pages against another book; and the Assessment
+"current answer" tiebreak compared opaque attempt ids, letting an equal-timestamp
+attempt rewind the learner's answer. The reported intermittent Assessment failure
+did not reproduce at HEAD or at its recorded baseline, and the record is corrected
+rather than repeated. Still open: lexical-only retrieval, a terse page that fails
+a whole lesson generation, and the multi-source course-list summary.
+
 **AI Question Drafting is not a Course Factory.** It drafts individual questions from 1–3
 selected pages, one batch at a time, with a human approving each question. It has no
 curriculum, no lesson structure, no concept graph and no course approval.

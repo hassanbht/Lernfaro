@@ -3698,18 +3698,8 @@ class SQLiteSessionStore:
                 count = int(row["count"]) + 1
                 item = {**item, "attempt_count": count}
                 attempt = {**attempt, "attempt_count": count}
-            latest = conn.execute(
-                "SELECT occurred_at, attempt_id FROM assessment_attempts "
-                "WHERE origin_type = ? AND origin_ref = ? AND turn_id = ? AND question_id = ? "
-                "ORDER BY occurred_at DESC, attempt_id DESC LIMIT 1",
-                (origin_type, origin_ref, turn_id, question_id),
-            ).fetchone()
             occurred_at = float(attempt.get("occurred_at") or time.time())
-            is_latest = latest is None or (occurred_at, attempt_id) >= (
-                float(latest["occurred_at"]),
-                str(latest["attempt_id"]),
-            )
-            conn.execute(
+            inserted = conn.execute(
                 """
                 INSERT INTO assessment_attempts (
                     attempt_id, notebook_entry_id, session_id, origin_type,
@@ -3734,6 +3724,18 @@ class SQLiteSessionStore:
                     _json_dumps(attempt),
                 ),
             )
+            # Which submission is the learner's current answer is decided by its
+            # own timestamp, and - when two submissions claim the same instant -
+            # by the order the log accepted them. Comparing opaque attempt ids
+            # for that tie made an id able to rewind the card; ``rowid`` is the
+            # monotonic acceptance sequence and cannot.
+            latest = conn.execute(
+                "SELECT rowid AS seq FROM assessment_attempts "
+                "WHERE origin_type = ? AND origin_ref = ? AND turn_id = ? AND question_id = ? "
+                "ORDER BY occurred_at DESC, rowid DESC LIMIT 1",
+                (origin_type, origin_ref, turn_id, question_id),
+            ).fetchone()
+            is_latest = latest is not None and int(latest["seq"]) == int(inserted.lastrowid)
             upserted = (
                 self._upsert_notebook_entries_in_conn(conn, session_id, [item]) if is_latest else 0
             )

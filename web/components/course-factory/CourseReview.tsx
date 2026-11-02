@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useTranslation } from 'react-i18next'
 import {
@@ -259,6 +259,25 @@ function SourcePanel({
   const [candidates, setCandidates] = useState<SourceOption[] | null>(null)
   const [chosen, setChosen] = useState('')
 
+  // The confirmation replaces the button that opened it, so without this the
+  // keyboard focus a person was using falls back to <body> and the next Tab
+  // starts again at the top of the page.
+  const confirmRef = useRef<HTMLSpanElement | null>(null)
+  const removeRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+
+  useEffect(() => {
+    if (!asking) return
+    // Land on Cancel, not on the destructive action: a stray Enter after the
+    // confirm appears must not remove a document.
+    const buttons = confirmRef.current?.querySelectorAll<HTMLElement>('button')
+    buttons?.[buttons.length - 1]?.focus()
+  }, [asking])
+
+  const closeConfirm = (id: string) => {
+    setAsking('')
+    requestAnimationFrame(() => removeRefs.current[id]?.focus())
+  }
+
   // Loaded on the owner's click rather than on mount: the review page should not
   // read the whole knowledge-base inventory to render a course that may not be
   // editable at all.
@@ -314,8 +333,16 @@ function SourcePanel({
                 {can('remove_source') && course.sources.length > 1 && (
                   asking === id ? (
                     <span
+                      ref={confirmRef}
                       role="group"
                       aria-label={t('Remove document')}
+                      onKeyDown={event => {
+                        // A confirmation a keyboard user cannot dismiss is a trap.
+                        if (event.key === 'Escape') {
+                          event.stopPropagation()
+                          closeConfirm(id)
+                        }
+                      }}
                       className="flex flex-wrap items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1"
                     >
                       <span className="text-[11px]">
@@ -339,7 +366,7 @@ function SourcePanel({
                       <button
                         type="button"
                         disabled={Boolean(busy)}
-                        onClick={() => setAsking('')}
+                        onClick={() => closeConfirm(id)}
                         className="rounded border border-[var(--border)] px-2 py-0.5 text-[11px] disabled:opacity-40"
                       >
                         {t('Cancel')}
@@ -347,6 +374,9 @@ function SourcePanel({
                     </span>
                   ) : (
                     <button
+                      ref={element => {
+                        removeRefs.current[id] = element
+                      }}
                       type="button"
                       disabled={Boolean(busy)}
                       onClick={() => setAsking(id)}

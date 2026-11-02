@@ -402,12 +402,30 @@ def detect_structure(
     revision = course.structure_revision + 1
     sections: list[BookSection] = []
     state = "detected"
-    for pin in course.sources:
+    multiple = len(course.sources) > 1
+    for index, pin in enumerate(course.sources):
         try:
             texts = _pin_texts(pin, list(range(1, pin.page_count + 1)))
         except src.SourceError as exc:
             raise CourseFactoryUnavailable(exc.code, str(exc)) from exc
         found = struct.detect(pin, texts, title=pin.title)
+        if multiple:
+            # A section id is the handle a module, a chunk and an evidence row
+            # all use, and detection numbers each document from one. In a course
+            # that combines books that means two "s1" sections, so a module
+            # built from one book resolved its pages against the other.
+            # Scope the id to its document; single-document ids are unchanged,
+            # so no stored course needs migrating.
+            prefix = f"d{index + 1}:"
+            found = [
+                item.model_copy(
+                    update={
+                        "id": prefix + item.id,
+                        "parent_id": prefix + item.parent_id if item.parent_id else "",
+                    }
+                )
+                for item in found
+            ]
         found = [item.model_copy(update={"structure_revision": revision}) for item in found]
         if any(item.confidence == "low" and item.detection != "page_sequence" for item in found):
             state = "needs_review"

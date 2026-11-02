@@ -5,6 +5,23 @@ silently dropped. Each entry says what is unverified or broken, what it costs,
 and whether a later phase depends on it. An entry is removed only when a phase
 closes it with evidence and says so here.
 
+## From Phase 4.17.5 (final verification and data integrity)
+
+| # | Finding | Notes |
+|---|---|---|
+| 38 | `lesson_empty` fails the whole lesson generation for a course when one page holds no sentence of 40+ characters; the course shows `failed`. | Revision returns to `outline_approved`, so a retry works. Needs a decision: finer splitting, or a per-module failure. |
+| 39 | The course list card summarises with `course.sources[0]?.title`, so a multi-source course names only its first document. | Cosmetic; left alone to keep this diff to integrity work. |
+| 40 | Creating a second KB through `POST /knowledge-bases` rewrote `kb_config.json`: the first KB stopped being listed while its files and chunks stayed on disk. | Observed in the 4.17.5 harness; reproduce through the UI before calling it a defect. |
+| 46 | No screen-reader transcript exists for the Course Factory surfaces. | Structural and accessible-name evidence only. |
+| 47 | 9 Node locale assertions and 26 audience-locale assertions fail on `main`; both i18n gates exit 1. | Pre-existing, numerically unchanged (de-AT 924 keys, fa-IR 922). |
+
+Closed in 4.17.5: finding 32 (browser evidence for the 4.17.4 surfaces, 19
+screenshots), findings 22/31 (the full Vitest and Node suites were executed:
+1299/1299 Vitest tests, 1454 Node tests passing with the 9 pre-existing locale
+failures above), and the Assessment ordering concern carried in the 4.17.4
+record (the reported flake does not reproduce; the real tiebreak weakness was
+fixed and covered by 11 deterministic tests).
+
 ## From Phase 4.17.4 (multi-source UX and retrieval hardening)
 
 | # | Finding | Impact | Notes |

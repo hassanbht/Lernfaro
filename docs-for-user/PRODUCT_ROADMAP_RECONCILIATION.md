@@ -123,9 +123,14 @@ existing educational loop rather than new media:
    without colliding page numbers. 4.17.4 made that usable and measurable: a
    course can be built from up to four PDFs in the UI, sources can be listed and
    detached from a draft, citations name their document, and retrieval no longer
-   invents evidence to fill a section. Still open on this item: semantic
-   retrieval (with German compounding as the recorded case), and browser evidence
-   for the review surfaces.
+   invents evidence to fill a section. 4.17.5 then verified that surface in a real
+   browser (one/two/four-document courses, the fifth-document refusal, add and
+   remove, reload persistence, RTL and responsive layouts) and fixed two integrity
+   defects it exposed: section ids were not unique across documents, so a module
+   could read the wrong book's pages, and the Assessment current-answer tiebreak
+   compared opaque attempt ids. Still open on this item: semantic retrieval (with
+   German compounding as the recorded case), a terse page failing a whole lesson
+   generation, and the multi-source course-list summary.
 3. **Adaptive Learning depth** (4.20) — flashcards/FSRS on top of the existing
    scheduler authority; low new surface, high daily value.
 4. **Interactive classroom** (4.17) — high visibility, but depends on a media provider

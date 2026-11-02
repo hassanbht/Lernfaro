@@ -274,3 +274,89 @@ def test_removal_is_offered_only_when_it_is_possible(store, books):
     pair = _two_source_course(store)
     assert "remove_source" in service.allowed_actions(pair)
     assert "add_source" in service.allowed_actions(pair)
+
+
+# ---------------------------------------------------------------------------
+# Section identity across documents
+#
+# Structure detection numbers each document from one, so a two-book course used
+# to hold two "s1" sections. Every later step resolves a section by its id - the
+# outline records `module.section_ids`, chunks carry `section_id`, and evidence
+# rows name one - so a duplicate id silently pointed one book's module at the
+# other book's pages.
+# ---------------------------------------------------------------------------
+
+
+def test_two_documents_never_share_a_section_id(store, books):
+    course = _two_source_course(store)
+    course = service.extract_pages(store, course.id, max_batches=20)
+    course = service.detect_structure(store, course.id)
+
+    ids = [section.id for section in course.sections]
+    assert ids, "structure detection found no sections"
+    assert len(ids) == len(set(ids)), f"section ids are not unique: {ids}"
+
+    by_document: dict[str, set[str]] = {}
+    for section in course.sections:
+        by_document.setdefault(section.document_key, set()).add(section.id)
+    assert set(by_document) == {"alpha.pdf", "beta.pdf"}
+    assert not by_document["alpha.pdf"] & by_document["beta.pdf"]
+
+
+def test_a_single_document_keeps_its_original_section_ids(store, books):
+    """The disambiguation must not rename the ids a stored course already holds."""
+
+    course = service.create_course(store, kb_ref="kb1", document_key="alpha.pdf")
+    course = service.extract_pages(store, course.id, max_batches=20)
+    course = service.detect_structure(store, course.id)
+
+    assert [section.id for section in course.sections] == [
+        f"s{index}" for index in range(1, len(course.sections) + 1)
+    ]
+
+
+def test_a_module_reads_only_the_document_it_was_built_from(store, books):
+    from deeptutor.learning.course_factory import retrieval
+
+    course = _two_source_course(store)
+    course = _prepared(store, course)
+
+    revision = course.current()
+    cited_by_id = {item.id: item for item in revision.evidence}
+    assert revision.outline.modules, "no modules were proposed"
+    for module in revision.outline.modules:
+        # The document this module was actually generated from, taken from the
+        # citations the server recorded for it rather than from the id alone.
+        own_documents = {
+            cited_by_id[evidence_id].document_key
+            for evidence_id in [
+                *module.evidence_ids,
+                *(i for objective in module.objectives for i in objective.evidence_ids),
+                *(i for concept in module.concepts for i in concept.evidence_ids),
+            ]
+            if evidence_id in cited_by_id
+        }
+        assert len(own_documents) == 1, (
+            f"module {module.id} cites several documents: {sorted(own_documents)}"
+        )
+        sections = service._module_sections(course, module)
+        assert sections, f"module {module.id} resolved to no section"
+        documents = {section.document_key for section in sections}
+        assert len(documents) == 1, (
+            f"module {module.id} spans several documents: {sorted(documents)}"
+        )
+        assert documents == own_documents, (
+            f"module {module.id} cites {sorted(own_documents)} but its sections "
+            f"resolve to {sorted(documents)}"
+        )
+        pack = retrieval.retrieve(
+            store,
+            pins=course.sources,
+            sections=sections,
+            query=service._module_query(module),
+        )
+        cited = {page.document_key for page in pack.pages}
+        assert cited <= documents, (
+            f"module {module.id} was given pages from {sorted(cited)} "
+            f"but was built from {sorted(documents)}"
+        )
