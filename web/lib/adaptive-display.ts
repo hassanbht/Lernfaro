@@ -31,6 +31,10 @@ export const REASON_COPY: Record<string, ReasonCopy> = {
     title: "Answer the question you were given",
     body: "A question on {{objective}} is waiting for your answer. Your answer tells the tutor what to explain next.",
   },
+  prerequisiteGap: {
+    title: "Learn {{objective}} first",
+    body: "{{blocks}} builds on {{objective}}, which is at {{mastery}}% and needs {{threshold}}%. Clearing this foundation first is what unlocks your next objective.",
+  },
   practiceBelowGate: {
     title: "Practise {{objective}}",
     body: "{{objective}} is at {{mastery}}% mastery and counts as learned at {{threshold}}%. Only one attempt is recorded so far, so treat this as a starting point rather than a judgement.",
@@ -99,6 +103,7 @@ export const TYPE_LABEL_KEYS: Record<string, string> = {
   review: "Review step",
   practice: "Practice step",
   revisit: "Revisit step",
+  prerequisite: "Prerequisite step",
   continue: "Continue step",
   general: "Next goal",
 };
@@ -142,6 +147,7 @@ export const SOURCE_LABEL_KEYS: Record<string, string> = {
   spaced_repetition: "Review schedule",
   quiz_attempts: "Recorded attempts",
   teaching_record: "Lesson record",
+  prerequisite_graph: "Prerequisite requirement",
   guardian_focus: "A guardian asked for extra practice on this topic",
 };
 

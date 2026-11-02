@@ -1640,6 +1640,7 @@ def generate_lessons(
         lessons: list[Lesson] = []
         packs: list[EvidencePackRecord] = []
         bucket: list[Evidence] = list(revision.evidence)
+        module_errors: list[tuple[str, str]] = []
         for module in wanted:
             sections = _module_sections(course, module)
             pack = _retrieval_pack(store, course, sections=sections, query=_module_query(module))
@@ -1655,17 +1656,26 @@ def generate_lessons(
                     "chunks": len(pack.hits),
                 },
             )
-            raw = _run(generator.lesson(gen.LessonRequest(
-                language=revision.language,
-                source_title=_source_title(course),
-                module_title=module.title,
-                module_purpose=module.purpose,
-                objective_texts=tuple(objective.text for objective in module.objectives),
-                concept_names=tuple(concept.name for concept in module.concepts),
-                pages=pack.pages,
-                sections=tuple(section.title for section in sections),
-            )))
-            lessons.append(_build_lesson(module, _parse_json(raw), course.sources, bucket))
+            try:
+                raw = _run(generator.lesson(gen.LessonRequest(
+                    language=revision.language,
+                    source_title=_source_title(course),
+                    module_title=module.title,
+                    module_purpose=module.purpose,
+                    objective_texts=tuple(objective.text for objective in module.objectives),
+                    concept_names=tuple(concept.name for concept in module.concepts),
+                    pages=pack.pages,
+                    sections=tuple(section.title for section in sections),
+                )))
+                lessons.append(_build_lesson(module, _parse_json(raw), course.sources, bucket))
+            except CourseGenerationFailed as exc:
+                # One module without enough evidence must not discard every
+                # other lesson. The failed module gets an explicit
+                # ``unresolved`` placeholder so the owner can see which module
+                # failed and retry; the course is not marked ready for
+                # publication while any lesson remains unresolved.
+                module_errors.append((module.id, exc.code))
+                lessons.append(_unresolved_lesson(module, exc.code))
         store.update_job(job.id, stage="validating")
         cycle = _prerequisite_cycle(revision.outline.modules, revision.outline.prerequisites)
         if cycle:
@@ -1685,12 +1695,18 @@ def generate_lessons(
             kept_packs = [
                 item for item in draft.evidence_packs if item.module_id not in regenerated
             ]
+            # When some modules produced unresolved lessons, the revision's
+            # status_reason names the error so the UI can show which modules
+            # need attention without the whole course showing as ``failed``.
+            status_reason = ""
+            if module_errors:
+                status_reason = ",".join(code for _, code in module_errors)
             draft = draft.model_copy(
                 update={
                     "state": "lessons_needs_review",
                     "lessons": [merged[key] for key in sorted(merged)],
                     "evidence": bucket,
-                    "status_reason": "",
+                    "status_reason": status_reason,
                     "evidence_packs": [*kept_packs, *packs],
                 }
             )
@@ -1705,11 +1721,14 @@ def generate_lessons(
             )
 
         course, _ = store.mutate(course.id, apply)
+        progress: dict[str, Any] = {"lessons": len(lessons)}
+        if module_errors:
+            progress["unresolved"] = [mid for mid, _ in module_errors]
         job = store.update_job(
             job.id,
             state="succeeded",
             stage="succeeded",
-            progress={"lessons": len(lessons)},
+            progress=progress,
         )
         return course, job
     except CourseFactoryError as exc:
@@ -1722,6 +1741,29 @@ def generate_lessons(
         code = _failure_code(exc)
         _fail(store, job.id, course.id, code, "Generation failed.")
         raise CourseGenerationFailed(code, "Generation failed.") from exc
+
+
+def _unresolved_lesson(module: OutlineModule, error_code: str) -> Lesson:
+    """A lesson placeholder for a module whose generation produced no content.
+
+    The lesson carries the module's id and title so the owner can identify
+    which module failed, and a warning naming the error code. It is not
+    approvable and blocks publication of the revision.
+    """
+
+    return Lesson(
+        id=f"l_{module.id}",
+        module_id=module.id,
+        title=module.title,
+        state="unresolved",
+        objectives=[objective.id for objective in module.objectives],
+        blocks=[],
+        warnings=[LessonWarning(
+            code=error_code,
+            detail=f"Lesson generation for {module.title} could not produce grounded content.",
+        )],
+        summary="",
+    )
 
 
 def _build_lesson(

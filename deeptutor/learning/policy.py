@@ -176,6 +176,190 @@ def objective_status(progress: LearningProgress, kp: KnowledgePoint) -> str:
     return "learning" if seen else "new"
 
 
+# ---------------------------------------------------------------------------
+# Adaptive Learning 2.0 — richer mastery states and evidence quality
+# ---------------------------------------------------------------------------
+
+#: The adaptive learning states the UI and recommendation engine understand.
+#: These are *derived* from the existing evidence, never stored independently:
+#: they are a projection of ``mastery_levels``, ``quiz_attempts``,
+#: ``learning_evidence``, ``explained_objectives`` and ``review_queue``, so they
+#: cannot drift from the authoritative records.
+ADAPTIVE_STATES = (
+    "not_started",
+    "introduced",
+    "learning",
+    "developing",
+    "proficient",
+    "mastered",
+    "needs_review",
+)
+
+
+def adaptive_state(progress: LearningProgress, kp: KnowledgePoint) -> str:
+    """A richer status than :func:`objective_status`, for the adaptive dashboard.
+
+    The states are derived, not stored:
+
+    * ``not_started`` — no evidence, no teaching record.
+    * ``introduced`` — teaching was recorded but no practice attempt exists.
+    * ``learning`` — one or two independent attempts, below the gate.
+    * ``developing`` — three or more attempts, mastery rising but below gate.
+    * ``proficient`` — mastery clears the gate but review is due or recency
+      is low enough that retention is at risk.
+    * ``mastered`` — clears the gate, review not due, retention healthy.
+    * ``needs_review`` — was mastered (or proficient) but a review is overdue.
+
+    A single correct answer does not establish durable mastery (the confidence
+    cap in ``compute_mastery`` already prevents that). A single wrong answer
+    does not erase established mastery (the recency-weighted average absorbs
+    it). Both are visible in the evidence summary below.
+    """
+
+    if is_mastered(progress, kp):
+        # Distinguish "mastered and current" from "mastered but review due".
+        due = any(
+            task.knowledge_point_id == kp.id
+            and task.due_at <= (time.time() if not progress.quiz_attempts else max(a.timestamp for a in progress.quiz_attempts))
+            for task in progress.review_queue
+        )
+        return "needs_review" if due else "mastered"
+
+    attempts = [
+        a for a in progress.quiz_attempts
+        if a.knowledge_point_id == kp.id and not a.voided and a.independent
+    ]
+    if not attempts:
+        explained = progress.explained_objectives.get(kp.id)
+        return "introduced" if explained else "not_started"
+
+    level = display_mastery(progress, kp)
+    threshold = gate_threshold(kp.type)
+    if level >= threshold:
+        # Should not normally reach here (is_mastered would have caught it),
+        # but a learner override could create this state.
+        return "proficient"
+
+    if len(attempts) >= 3:
+        return "developing"
+    return "learning"
+
+
+def evidence_summary(progress: LearningProgress, kp: KnowledgePoint) -> dict:
+    """Explain *why* a mastery estimate is what it is.
+
+    Returns a dict the dashboard renders next to the mastery number. Every
+    field is derived from the authoritative records, so the summary can never
+    disagree with the mastery value the gate uses.
+    """
+
+    attempts = [
+        a for a in progress.quiz_attempts
+        if a.knowledge_point_id == kp.id and not a.voided and a.independent
+    ]
+    evidence_items = [
+        e for e in progress.learning_evidence if e.knowledge_point_id == kp.id
+    ]
+    total = len(attempts)
+    correct = sum(1 for a in attempts if a.is_correct)
+    accuracy = (correct / total) if total else 0.0
+    level = display_mastery(progress, kp)
+    threshold = gate_threshold(kp.type)
+    state = adaptive_state(progress, kp)
+
+    #: The last attempt's outcome — "correct", "partial", or "incorrect".
+    #: Empty when no attempts exist.
+    last_result = attempts[-1].result if attempts else ""
+
+    #: Recency: how stale the newest evidence is, in days. None when no
+    #: evidence exists. The review scheduler owns the authoritative recency
+    #: calculation; this is a human-readable approximation for the dashboard.
+    last_time = max((a.timestamp for a in attempts), default=0.0) if attempts else 0.0
+    recency_days = ((time.time() - last_time) / 86400.0) if last_time else None
+
+    #: Consistency: what fraction of the last 5 attempts were correct.
+    #: Low consistency with high accuracy means the learner is getting it
+    #: right more often than not but still misses sometimes.
+    recent = attempts[-5:]
+    consistency = (sum(1 for a in recent if a.is_correct) / len(recent)) if recent else 0.0
+
+    #: Confidence in the mastery estimate. Mirrors the ``compute_mastery``
+    #: confidence cap: 1-2 attempts → "low", 3-4 → "medium", 5+ → "high".
+    #: This is not a probability — it is an evidence-volume label.
+    if total <= 1:
+        confidence = "low"
+    elif total <= 2:
+        confidence = "medium"
+    else:
+        confidence = "high"
+
+    #: The gap to the gate, in percentage points. Negative means below gate.
+    gap_pct = round((level - threshold) * 100)
+
+    return {
+        "state": state,
+        "total_attempts": total,
+        "correct_attempts": correct,
+        "accuracy": round(accuracy, 3),
+        "mastery": round(level, 3),
+        "threshold": round(threshold, 3),
+        "gap_pct": gap_pct,
+        "last_result": last_result,
+        "recency_days": round(recency_days, 1) if recency_days is not None else None,
+        "consistency": round(consistency, 3),
+        "confidence": confidence,
+        "evidence_count": len(evidence_items),
+        "needs_review": state == "needs_review",
+        "explanation": _state_explanation(state, level, threshold, total, accuracy),
+    }
+
+
+def _state_explanation(state: str, mastery: float, threshold: float, attempts: int, accuracy: float) -> str:
+    """A concise, human-readable reason for the current state."""
+
+    if state == "not_started":
+        return "No learning evidence yet — start by reading the lesson."
+    if state == "introduced":
+        return "The lesson was shown but no practice has been recorded yet."
+    if state == "learning":
+        return f"Early practice ({attempts} attempt{'s' if attempts != 1 else ''}, {int(accuracy * 100)}% accuracy) — keep going."
+    if state == "developing":
+        gap = int((threshold - mastery) * 100)
+        return f"Making progress ({attempts} attempts, {int(accuracy * 100)}% accuracy) — {gap} percentage points to the gate."
+    if state == "proficient":
+        return "Above the mastery gate — review is due to maintain retention."
+    if state == "mastered":
+        return "Mastered and retention is current."
+    if state == "needs_review":
+        return "Previously mastered but a review is overdue — practice to restore retention."
+    return ""
+
+
+def knowledge_gaps(progress: LearningProgress) -> list[dict]:
+    """Objectives where the learner has evidence but has not cleared the gate.
+
+    Each entry carries the evidence summary so the recommendation engine and
+    the dashboard can explain *what* is weak and *why*.
+    """
+
+    gaps: list[dict] = []
+    for module in sorted(progress.modules, key=lambda m: m.order):
+        for kp in module.knowledge_points:
+            state = adaptive_state(progress, kp)
+            if state in ("not_started", "mastered", "introduced"):
+                continue
+            summary = evidence_summary(progress, kp)
+            gaps.append({
+                "module_id": module.id,
+                "module_name": module.name,
+                "knowledge_point_id": kp.id,
+                "knowledge_point_name": kp.name,
+                "state": state,
+                **summary,
+            })
+    return gaps
+
+
 def reviewable_tasks(progress: LearningProgress) -> list[ReviewTask]:
     """Scheduled items for objectives that have cleared the mastery gate.
 
@@ -233,6 +417,10 @@ class NextStep:
     pending_prompt: str = ""
     pending_question: PublicPendingQuestion | None = None
     session_id: str = ""
+    #: Name of the objective this step is a *prerequisite for*, when the gate
+    #: routed here instead of to the objective the learner would otherwise
+    #: have reached. Empty when the step is the objective itself.
+    prerequisite_for: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -253,6 +441,7 @@ class NextStep:
                 self.pending_question.to_dict() if self.pending_question is not None else None
             ),
             "session_id": self.session_id,
+            "prerequisite_for": self.prerequisite_for,
         }
 
 
@@ -265,6 +454,115 @@ def find_knowledge_point(
             if kp.id == kp_id:
                 return kp, module.id, module.name
     return None, "", ""
+
+
+#: How many prerequisite edges a single routing decision follows before it
+#: stops. The graph is validated on write (``objective_relations``), but stored
+#: paths can predate that validator or be hand-edited, so the bound turns
+#: malformed data into "no further prerequisite" instead of a hang or a
+#: RecursionError. No real outline nests this deep.
+MAX_PREREQUISITE_DEPTH = 8
+
+
+def prerequisite_index(progress: LearningProgress) -> dict[str, KnowledgePoint]:
+    """Every objective in the path, by id — the graph the gate walks."""
+
+    return {kp.id: kp for module in progress.modules for kp in module.knowledge_points}
+
+
+def _deepest_unmet_prerequisite(
+    progress: LearningProgress,
+    kp: KnowledgePoint,
+    index: dict[str, KnowledgePoint],
+    *,
+    visiting: frozenset[str],
+    depth: int,
+) -> KnowledgePoint | None:
+    """The foundation ``kp`` should be worked on instead of itself, or ``None``.
+
+    Walks each declared prerequisite in order and descends *into* an unmastered
+    one before naming it, so the learner is sent to the gap that actually
+    blocks them rather than to an intermediate objective that is itself
+    blocked. Only unmet edges are followed: a cleared prerequisite establishes
+    nothing about its own prerequisites, which may since have lapsed into
+    review.
+
+    Three inputs are treated as "no prerequisite", never as an error:
+
+    * an id that names no objective in this path (dangling reference);
+    * an edge back into the current walk (a cycle the validator should have
+      rejected);
+    * a walk deeper than :data:`MAX_PREREQUISITE_DEPTH`.
+    """
+
+    if depth >= MAX_PREREQUISITE_DEPTH:
+        return None
+    for prerequisite_id in kp.prerequisite_ids:
+        if prerequisite_id in visiting:
+            continue
+        prerequisite = index.get(prerequisite_id)
+        if prerequisite is None or is_mastered(progress, prerequisite):
+            continue
+        deeper = _deepest_unmet_prerequisite(
+            progress,
+            prerequisite,
+            index,
+            visiting=visiting | {prerequisite.id},
+            depth=depth + 1,
+        )
+        return deeper if deeper is not None else prerequisite
+    return None
+
+
+def unmet_prerequisite(
+    progress: LearningProgress, kp: KnowledgePoint, *, index: dict[str, KnowledgePoint] | None = None
+) -> KnowledgePoint | None:
+    """The deepest unmastered objective that gates ``kp``, or ``None`` if ready.
+
+    "Ready" includes every path whose objectives declare no prerequisites, so
+    legacy outlines route exactly as they did before this function existed.
+    """
+
+    if not kp.prerequisite_ids:
+        return None
+    graph = prerequisite_index(progress) if index is None else index
+    return _deepest_unmet_prerequisite(
+        progress, kp, graph, visiting=frozenset({kp.id}), depth=0
+    )
+
+
+def unmet_prerequisites(
+    progress: LearningProgress, kp: KnowledgePoint, *, index: dict[str, KnowledgePoint] | None = None
+) -> list[KnowledgePoint]:
+    """Every unmastered prerequisite of ``kp``, unmet first, for reporting only.
+
+    Routing uses :func:`unmet_prerequisite` (one target). This list is what a
+    progress view shows under "still required": the learner's own map should
+    name every missing requirement, not just the one the gate picks first.
+    """
+
+    if not kp.prerequisite_ids:
+        return []
+    graph = prerequisite_index(progress) if index is None else index
+    pending: list[KnowledgePoint] = []
+    seen: set[str] = {kp.id}
+    frontier = [ref for ref in kp.prerequisite_ids if ref not in seen]
+    depth = 0
+    while frontier and depth < MAX_PREREQUISITE_DEPTH:
+        following: list[str] = []
+        for prerequisite_id in frontier:
+            if prerequisite_id in seen:
+                continue
+            seen.add(prerequisite_id)
+            prerequisite = graph.get(prerequisite_id)
+            if prerequisite is None:
+                continue
+            if not is_mastered(progress, prerequisite):
+                pending.append(prerequisite)
+                following.extend(ref for ref in prerequisite.prerequisite_ids if ref not in seen)
+        frontier = following
+        depth += 1
+    return pending
 
 
 def gate_kind(kp: KnowledgePoint) -> str:
@@ -342,8 +640,23 @@ def next_objective(
         for kp in module.knowledge_points:
             if is_mastered(progress, kp):
                 continue
-            status = objective_status(progress, kp)
-            gate = gate_kind(kp)
+            # The gate is prerequisite-aware: an objective whose declared
+            # prerequisite is still below its own gate cannot be handed to the
+            # learner yet, because the work that would clear it depends on that
+            # foundation. The step names the *prerequisite* instead, and says
+            # which objective it is holding back. A deferred prerequisite is
+            # not forced — the learner asked to skip it, and the objective is
+            # then offered as it was before, so deferral can never deadlock the
+            # path.
+            target = kp
+            prerequisite_for = ""
+            blocker = unmet_prerequisite(progress, kp)
+            if blocker is not None and blocker.id not in deferred_ids:
+                target = blocker
+                prerequisite_for = kp.name
+
+            status = objective_status(progress, target)
+            gate = gate_kind(target)
             if status == "new":
                 action = (
                     "teach"
@@ -355,18 +668,17 @@ def next_objective(
                 action = "assess"
             else:
                 action = "practice"
-            step = NextStep(
-                action=action,
-                module_id=module.id,
-                module_name=module.name,
-                knowledge_point_id=kp.id,
-                knowledge_point_name=kp.name,
-                knowledge_point_type=kp.type.value,
-                status=status,
-                gate=gate,
-                mastery=display_mastery(progress, kp),
-                threshold=gate_threshold(kp.type),
-                reason=(
+            if prerequisite_for:
+                reason = (
+                    f"{prerequisite_for} is gated on this objective, so it comes first. "
+                    + (
+                        "It has not been worked on yet — probe it to let the learner test out."
+                        if status == "new"
+                        else "It is below its mastery gate; keep working it until it clears."
+                    )
+                )
+            else:
+                reason = (
                     (
                         "Untouched objective — teach before assessing, as the learner requested."
                         if action == "teach"
@@ -374,7 +686,20 @@ def next_objective(
                     )
                     if status == "new"
                     else "Objective is below its mastery gate; keep working it until it clears."
-                ),
+                )
+            step = NextStep(
+                action=action,
+                module_id=module.id,
+                module_name=module.name,
+                knowledge_point_id=target.id,
+                knowledge_point_name=target.name,
+                knowledge_point_type=target.type.value,
+                status=status,
+                gate=gate,
+                mastery=display_mastery(progress, target),
+                threshold=gate_threshold(target.type),
+                reason=reason,
+                prerequisite_for=prerequisite_for,
             )
             if kp.id in deferred_ids:
                 if deferred_fallback is None:
@@ -393,6 +718,7 @@ def map_summary(progress: LearningProgress, *, now: float | None = None) -> dict
     ``mastery_status`` tool and the dashboard."""
     counts = {"mastered": 0, "learning": 0, "new": 0, "total": 0}
     modules_out: list[dict] = []
+    index = prerequisite_index(progress)
     for module in sorted(progress.modules, key=lambda m: m.order):
         kps_out: list[dict] = []
         mastered = 0
@@ -408,6 +734,12 @@ def map_summary(progress: LearningProgress, *, now: float | None = None) -> dict
                     "name": kp.name,
                     "type": kp.type.value,
                     "prerequisite_ids": list(kp.prerequisite_ids),
+                    # What still stands between this objective and the
+                    # learner, transitively. Empty for a ready objective and
+                    # for every outline that declares no prerequisites.
+                    "unmet_prerequisite_ids": [
+                        point.id for point in unmet_prerequisites(progress, kp, index=index)
+                    ],
                     "topic_source_ids": list(kp.topic_source_ids),
                     "status": status,
                     "mastery": round(display_mastery(progress, kp), 3),
@@ -418,6 +750,11 @@ def map_summary(progress: LearningProgress, *, now: float | None = None) -> dict
                         else ""
                     ),
                     "deferred": kp.id in progress.deferred_objectives,
+                    # Adaptive Learning 2.0: richer derived state and evidence
+                    # summary so the dashboard can show *why* mastery is what
+                    # it is, not just a number.
+                    "adaptive_state": adaptive_state(progress, kp),
+                    "evidence_summary": evidence_summary(progress, kp),
                 }
             )
         modules_out.append(
@@ -438,6 +775,7 @@ def map_summary(progress: LearningProgress, *, now: float | None = None) -> dict
         "counts": counts,
         "due_reviews": len(due_reviews(progress, now=now)),
         "complete": counts["total"] > 0 and counts["mastered"] == counts["total"],
+        "knowledge_gaps": knowledge_gaps(progress),
         "modules": modules_out,
     }
 
@@ -578,4 +916,12 @@ __all__ = [
     "next_objective",
     "map_summary",
     "path_display_name",
+    "MAX_PREREQUISITE_DEPTH",
+    "prerequisite_index",
+    "unmet_prerequisite",
+    "unmet_prerequisites",
+    "ADAPTIVE_STATES",
+    "adaptive_state",
+    "evidence_summary",
+    "knowledge_gaps",
 ]

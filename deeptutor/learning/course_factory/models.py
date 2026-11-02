@@ -38,8 +38,13 @@ RevisionState = Literal[
 #: way that left the lesson without a module. The lesson is kept — its text,
 #: citations and any owner edits survive — but it is no longer part of the
 #: course: it cannot be approved into publication and never reaches a learner.
+#: A lesson whose generation produced no usable content. Distinct from
+#: ``draft`` (never run) and ``rejected`` (reviewer decision): the generator
+#: ran but could not ground the module in the source. The lesson is kept so
+#: the owner can see which module failed and retry; it blocks publication.
 LessonState = Literal[
-    "draft", "needs_review", "approved", "rejected", "stale", "superseded"
+    "draft", "needs_review", "approved", "rejected", "stale", "superseded",
+    "unresolved",
 ]
 
 JobKind = Literal["outline", "lessons"]

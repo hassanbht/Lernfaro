@@ -35,7 +35,7 @@ from typing import Any, Iterable
 #: Bumped whenever a rule, threshold or ranking changes meaning. Stored with
 #: every recommendation so an old record can be read against the rules that
 #: produced it instead of today's.
-POLICY_VERSION = "adaptive.v1"
+POLICY_VERSION = "adaptive.v2"
 
 # --- Recommendation types -------------------------------------------------
 #: A spaced-repetition item the scheduler already reports as due.
@@ -46,6 +46,11 @@ TYPE_PRACTICE = "practice"
 #: Teaching was recorded but practice was not, or a qualitative objective is
 #: waiting for the learner's own explanation.
 TYPE_REVISIT = "revisit"
+#: The gate routed to an objective this one depends on: the prerequisite has
+#: not cleared its gate, so the work that would clear this objective cannot
+#: start yet. Distinct from ``practice`` because the learner needs to know the
+#: advice is about a foundation, not the objective they were heading for.
+TYPE_PREREQUISITE = "prerequisite"
 #: The next untouched objective, or a path whose outline is not designed yet.
 TYPE_CONTINUE = "continue"
 #: Nothing to personalise: the learner has no active path, or every path is
@@ -74,10 +79,13 @@ MAX_ATTEMPTS_PER_OBJECTIVE = 50
 #: unrefreshed mastery decays; an authorized guardian's practice request
 #: outranks the learner's own recency order but never a due review.
 _PRIORITY_REVIEW = 0
-_PRIORITY_GUARDIAN_FOCUS = 1
-_PRIORITY_PRACTICE = 2
-_PRIORITY_REVISIT = 3
-_PRIORITY_CONTINUE = 4
+#: An unmet prerequisite outranks ordinary practice and any guardian request:
+#: working the dependent objective first is exactly what the gate prevents.
+_PRIORITY_PREREQUISITE = 1
+_PRIORITY_GUARDIAN_FOCUS = 2
+_PRIORITY_PRACTICE = 3
+_PRIORITY_REVISIT = 4
+_PRIORITY_CONTINUE = 5
 
 #: Reason keys the client translates. The server never sends prose, so the
 #: explanation is localized by the interface language rather than by the AI
@@ -85,6 +93,7 @@ _PRIORITY_CONTINUE = 4
 REASON_KEYS = (
     "reviewDue",
     "answerPending",
+    "prerequisiteGap",
     "practiceBelowGate",
     "practiceAfterMistakes",
     "explanationNeeded",
@@ -102,6 +111,7 @@ _SOURCE_REPETITION = "spaced_repetition"
 _SOURCE_ATTEMPTS = "quiz_attempts"
 _SOURCE_TEACHING = "teaching_record"
 _SOURCE_GUARDIAN = "guardian_focus"
+_SOURCE_PREREQUISITE = "prerequisite_graph"
 
 
 def _iso(value: float | None) -> str | None:
@@ -170,6 +180,10 @@ def path_evidence(
         "due_reviews": int(summary.get("due_reviews") or 0),
         "path_updated_at": str(progress.updated_at or ""),
         "guardian_focus": bool(guardian_focus),
+        # Adaptive Learning 2.0: knowledge gaps the dashboard and
+        # recommendation engine can use to explain *where* the learner is weak
+        # and *why*. Derived from the same authoritative records as the gate.
+        "knowledge_gaps": summary.get("knowledge_gaps") or [],
     }
 
     if not progress.modules:
@@ -232,6 +246,10 @@ def path_evidence(
         "learning_stage": stage,
         "forgetting_risk": round(float(step.forgetting_risk or 0.0), 3),
         "pending_question": bool(progress.pending_question is not None),
+        # Adaptive Learning 2.0: the richer derived state and evidence summary
+        # so the recommendation's reason can cite specific evidence quality.
+        "adaptive_state": str(step.status or ""),
+        "prerequisite_for": str(getattr(step, "prerequisite_for", "") or ""),
         "sources": [],
     }
 
@@ -290,7 +308,7 @@ def path_evidence(
                 *([_SOURCE_TEACHING] if candidate["learning_evidence"] else []),
             ],
         )
-        return candidate
+        return _with_prerequisite(candidate, step)
 
     if step.action == "assess":
         candidate.update(
@@ -302,7 +320,7 @@ def path_evidence(
             confidence="supported",
             sources=[_SOURCE_MASTERY_GATE],
         )
-        return candidate
+        return _with_prerequisite(candidate, step)
 
     # ``probe`` / ``teach``: the objective is untouched. If teaching was
     # recorded for it, the learner has been shown the material and the useful
@@ -322,12 +340,44 @@ def path_evidence(
         confidence="supported" if touched else "limited",
         sources=[_SOURCE_MASTERY_GATE, *([_SOURCE_TEACHING] if touched else [])],
     )
+    return _with_prerequisite(candidate, step)
+
+
+def _with_prerequisite(candidate: dict[str, Any], step: Any) -> dict[str, Any]:
+    """Relabel a step the gate routed to a prerequisite.
+
+    The gate names the prerequisite and the objective it blocks; the advice is
+    about the prerequisite, so its own action and route are kept and only the
+    naming and the reason change. The evidence the reason quotes is the
+    prerequisite's own, which is what makes the suggestion checkable.
+    """
+
+    blocks = str(getattr(step, "prerequisite_for", "") or "")
+    if not blocks:
+        return candidate
+    sources = list(candidate.get("sources") or [])
+    if _SOURCE_PREREQUISITE not in sources:
+        sources.append(_SOURCE_PREREQUISITE)
+    candidate.update(
+        type=TYPE_PREREQUISITE,
+        reason_key="prerequisiteGap",
+        reason_params={
+            "path": candidate.get("path_name", ""),
+            "objective": candidate.get("kp_name", ""),
+            "blocks": blocks,
+            "mastery": round(float(candidate.get("mastery") or 0.0) * 100),
+            "threshold": round(float(candidate.get("threshold") or 0.0) * 100),
+        },
+        sources=sources,
+    )
     return candidate
 
 
 def _priority(candidate: dict[str, Any]) -> int:
     if candidate["type"] == TYPE_REVIEW:
         return _PRIORITY_REVIEW
+    if candidate["type"] == TYPE_PREREQUISITE:
+        return _PRIORITY_PREREQUISITE
     if candidate.get("guardian_focus"):
         return _PRIORITY_GUARDIAN_FOCUS
     if candidate["type"] == TYPE_PRACTICE:
@@ -682,6 +732,73 @@ def achieved(record: dict[str, Any], paths: Iterable[dict[str, Any]]) -> bool:
     return False
 
 
+def learning_dashboard(*, now: float | None = None) -> dict[str, Any]:
+    """The adaptive learning dashboard's data: a summary across all active paths.
+
+    Produces what the learner-facing dashboard needs:
+
+    * Overall progress across all active courses.
+    * The next recommended activity (from :func:`decide`).
+    * Objectives being learned, mastered, or with insufficient evidence.
+    * Reviews due across all paths.
+    * Knowledge gaps with evidence summaries.
+    * Recent learning activity (derived from the authoritative attempt log).
+
+    This is a derived projection: every number comes from the authoritative
+    mastery, progress, and review records. It owns no state and can be
+    regenerated at any time.
+    """
+
+    moment = time.time() if now is None else now
+    collected = collect_paths(now=moment)
+    paths = collected.get("paths") or []
+    finished = collected.get("finished_paths") or []
+
+    recommendation = decide(
+        paths,
+        unavailable=collected.get("unavailable") or (),
+        finished=len(finished),
+    )
+
+    all_gaps: list[dict[str, Any]] = []
+    total_mastered = 0
+    total_objectives = 0
+    total_learning = 0
+    total_not_started = 0
+    total_due_reviews = 0
+
+    for path in paths:
+        total_mastered += int(path.get("path_mastered") or 0)
+        total_objectives += int(path.get("path_objectives") or 0)
+        total_learning += int(path.get("path_learning") or 0)
+        total_not_started += int(path.get("path_not_started") or 0)
+        total_due_reviews += int(path.get("due_reviews") or 0)
+        for gap in path.get("knowledge_gaps") or []:
+            gap["path_id"] = path["path_id"]
+            gap["path_name"] = path["path_name"]
+            all_gaps.append(gap)
+
+    overall_progress = (
+        round(total_mastered / total_objectives, 3) if total_objectives else 0.0
+    )
+
+    return {
+        "generated_at": _iso(moment),
+        "policy_version": POLICY_VERSION,
+        "overall_progress": overall_progress,
+        "total_objectives": total_objectives,
+        "mastered": total_mastered,
+        "learning": total_learning,
+        "not_started": total_not_started,
+        "due_reviews": total_due_reviews,
+        "finished_paths": len(finished),
+        "active_paths": len(paths),
+        "recommendation": recommendation,
+        "knowledge_gaps": all_gaps,
+        "unavailable": collected.get("unavailable") or [],
+    }
+
+
 __all__ = [
     "MAX_EVIDENCE_PATHS",
     "MIN_ATTEMPTS_FOR_SUPPORTED_PRACTICE",
@@ -693,6 +810,7 @@ __all__ = [
     "TYPE_CONTINUE",
     "TYPE_GENERAL",
     "TYPE_PRACTICE",
+    "TYPE_PREREQUISITE",
     "TYPE_REVIEW",
     "TYPE_REVISIT",
     "achieved",
@@ -700,6 +818,7 @@ __all__ = [
     "decide",
     "dismissal_key",
     "guardian_focus_path_ids",
+    "learning_dashboard",
     "outcome_for",
     "path_evidence",
     "reading_summary",

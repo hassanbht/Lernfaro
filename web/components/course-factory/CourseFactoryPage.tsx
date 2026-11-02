@@ -48,6 +48,18 @@ function sourceKey(source: Pick<SourceOption, 'kb_ref' | 'document_key'>): strin
   return `${source.kb_ref}\u0000${source.document_key}`
 }
 
+/** Summarize the source documents a course was built from.
+ *
+ * A single-source course names its document. A multi-source course names the
+ * first and counts the rest, so the learner does not see a multi-book course
+ * described as if it came from only the first PDF (Finding 39).
+ */
+function sourceSummary(sources: { title: string }[]): string {
+  if (!sources.length) return ''
+  if (sources.length === 1) return sources[0].title
+  return `${sources[0].title} + ${sources.length - 1} more`
+}
+
 /** Course Factory home: what you have, and one way to start something new. */
 export function CourseFactoryPage() {
   const { t } = useTranslation()
@@ -322,7 +334,7 @@ export function CourseFactoryPage() {
                   {t('{{modules}} modules · {{lessons}} lesson drafts from {{source}}', {
                     modules: course.revision.outline.modules.length,
                     lessons: course.revision.lessons.length,
-                    source: course.sources[0]?.title ?? '',
+                    source: sourceSummary(course.sources),
                   })}
                 </span>
                 {course.published_revision > 0 && (

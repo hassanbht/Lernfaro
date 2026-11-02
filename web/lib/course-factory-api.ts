@@ -83,6 +83,7 @@ export type LessonState =
   | 'rejected'
   | 'stale'
   | 'superseded'
+  | 'unresolved'
 
 export interface Lesson {
   id: string
