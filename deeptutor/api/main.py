@@ -611,6 +611,13 @@ def _mount_product_routes(loader: RouterLoader) -> None:
     )
 
     if module_enabled("mastery"):
+        # Intelligent Visual Tutor (provider-independent foundation).
+        loader.include(
+            "deeptutor.api.routers.tutor:router",
+            prefix="/api/tutor",
+            tags=["tutor"],
+            dependencies=[Depends(require_auth)],
+        )
         # Adaptive study advice is built from the learner's own mastery evidence;
         # the handlers derive the learner from the session.
         loader.include(
