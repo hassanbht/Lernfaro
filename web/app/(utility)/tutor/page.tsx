@@ -46,7 +46,7 @@ export default function TutorPage() {
 
   return (
     <FeaturePage>
-      <PageHeader title={t("Visual Tutor")} subtitle={t("Provider-independent tutoring foundation")} />
+      <PageHeader title={t("Visual Tutor")} description={t("Provider-independent tutoring foundation")} />
       <div className="space-y-4">
         <section className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6">
           <h2 className="text-sm font-semibold text-[var(--foreground)]">
