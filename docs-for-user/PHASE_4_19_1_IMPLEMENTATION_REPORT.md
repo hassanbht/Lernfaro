@@ -33,5 +33,8 @@
 - Full ESLint run timed out previously; treated as unknown.
 - Stricter VisualSpec schema hardening and full citation provenance tests remain for follow-up.
 
-## 8. External providers
-- No external AI/provider calls introduced.
+## 9. Production build
+- `npm run build`: PASS (compiled successfully, TypeScript finished, 55/55 static pages generated).
+
+## 10. Final status
+- Phase 4.19.1 remains PARTIAL/IN PROGRESS. Backend trust boundary verified; production build passes; typecheck passes; tutor tests pass. Browser E2E and full lint not executed in this increment.
