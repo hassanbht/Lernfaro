@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, field_validator
 
 logger = logging.getLogger(__name__)
 
-from deeptutor.api.routers.auth import optional_auth
+from deeptutor.api.routers.auth import optional_auth, require_admin
 from deeptutor.multi_user.context import (
     MissingIdentityError,
     get_current_user,
@@ -94,6 +94,18 @@ from deeptutor.services.settings.starter_settings import (
     TRACE_COUNT_RANGE as STARTER_TRACE_COUNT_RANGE,
 )
 from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
+
+from deeptutor.license import service as license_service_mod
+from deeptutor.license.config import (
+    ENFORCEMENT_ENFORCED,
+    ENFORCEMENT_PERMISSIVE,
+    ENFORCEMENT_MODES,
+    LicenseConfig,
+    load_license_config,
+    save_license_config,
+)
+from deeptutor.license.crypto import verify_artifact
+from deeptutor.license.models import LicenseStatus, build_claims, parse_moment, utc_now
 
 router = APIRouter()
 # Public UI-settings router. The app shell bootstraps the interface language
@@ -2721,3 +2733,342 @@ async def get_usage_statistics(
 
     combined = await asyncio.to_thread(combined_usage_records, records, start, end)
     return await asyncio.to_thread(aggregate_usage, combined, year=year, timezone=timezone)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# License (administrator surface). All endpoints require the settings
+# administrator and operate on the deployment-wide installed license.
+# ─────────────────────────────────────────────────────────────────────────────
+
+class LicenseActivatePayload(BaseModel):
+    artifact: dict[str, Any]
+
+
+class LicenseConfigPayload(BaseModel):
+    enforcement_mode: str | None = None
+    emergency_kill_switch: bool | None = None
+    generation_admin_enabled: bool | None = None
+    deployment_profile: str | None = None
+
+
+def _license_record_view(record) -> dict[str, Any]:
+    from deeptutor.license.clock import license_clock
+
+    return record.public_dict(now=license_clock.now())
+
+
+async def _bootstrap_or_admin(
+    request: Request,
+    payload: TokenPayload | None = Depends(optional_auth),
+) -> tuple[bool, str | None]:
+    """Authorize first-admin creation via admin session or one-time bootstrap token.
+
+    Returns ``(admin_session_confirmed, bootstrap_token)``.
+
+    * When auth is disabled (single-user/dev), every caller is treated as admin.
+    * When the caller holds a valid admin session, ``admin_session_confirmed`` is
+      True and no bootstrap token is needed.
+    * When no admin session exists (fresh installation with auth enabled), a
+      valid, unused bootstrap token in the ``X-Bootstrap-Token`` header
+      authorizes the request.
+    * When neither is present, the request is refused with HTTP 403.
+
+    The bootstrap token itself is verified and consumed by
+    :func:`deeptutor.license.provisioning.create_first_administrator`; this
+    dependency only gates entry to the endpoint.
+    """
+    from deeptutor.services.auth import AUTH_ENABLED
+
+    # When auth is disabled, every caller is treated as the local administrator.
+    if not AUTH_ENABLED:
+        return True, None
+
+    if payload is not None and payload.role == "admin":
+        return True, None
+    token = request.headers.get("x-bootstrap-token")
+    if token:
+        return False, token
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "code": "admin_or_bootstrap_required",
+            "message": "Admin access required or one-time bootstrap token needed.",
+        },
+    )
+
+
+@router.get("/license")
+async def get_license(
+    auth: tuple[bool, str | None] = Depends(_bootstrap_or_admin),
+):
+    """Current license status and entitlements for the administrator.
+
+    Accessible before the first administrator exists via a one-time bootstrap
+    token, or afterwards via an admin session.
+    """
+    record = license_service_mod.license_service.verify()
+    return {"license": _license_record_view(record)}
+
+
+@router.get("/license/installation-id")
+async def get_license_installation_id(
+    auth: tuple[bool, str | None] = Depends(_bootstrap_or_admin),
+):
+    """The stable installation identifier a license is bound to."""
+    from deeptutor.license.installation import get_installation_id
+
+    return {"installation_id": get_installation_id()}
+
+
+@router.post("/license/activate")
+async def activate_license(
+    payload: LicenseActivatePayload, _: TokenPayload = Depends(require_admin)
+):
+    """Import and activate a signed license artifact.
+
+    Fails closed: an invalid signature, unknown key, installation mismatch, or
+    malformed artifact is rejected before any stored state changes, so a valid
+    active license is never destroyed by an invalid replacement.
+    """
+    try:
+        record = license_service_mod.license_service.activate(payload.artifact)
+    except license_service_mod.LicenseError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "license-activation-refused", "message": str(exc)},
+        ) from exc
+    return {"license": _license_record_view(record)}
+
+
+@router.post("/license/renew")
+async def renew_license(
+    payload: LicenseActivatePayload, _: TokenPayload = Depends(require_admin)
+):
+    """Replace the installed license with a renewed signed artifact."""
+    try:
+        record = license_service_mod.license_service.renew(payload.artifact)
+    except license_service_mod.LicenseError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "license-renewal-refused", "message": str(exc)},
+        ) from exc
+    return {"license": _license_record_view(record)}
+
+
+@router.get("/license/config")
+async def get_license_config(
+    auth: tuple[bool, str | None] = Depends(_bootstrap_or_admin),
+):
+    """License deployment configuration (enforcement mode, kill switch).
+
+    Accessible before the first administrator exists via a one-time bootstrap
+    token, or afterwards via an admin session.
+    """
+    config = load_license_config()
+    return {"config": config.to_record()}
+
+
+@router.put("/license/config")
+async def put_license_config(
+    payload: LicenseConfigPayload, _: TokenPayload = Depends(require_admin)
+):
+    """Update license deployment configuration (administrator only).
+
+    Production deployment profile and mandatory license enforcement are
+    controlled by trusted installation/deployment configuration. An
+    organization administrator may manage organization-level generation
+    enablement but must not downgrade a production installation to permissive
+    enforcement or change the deployment profile away from production.
+    """
+    config = load_license_config()
+    updates = {}
+
+    if payload.enforcement_mode is not None:
+        if payload.enforcement_mode not in ENFORCEMENT_MODES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "code": "invalid-enforcement-mode",
+                    "message": f"enforcement_mode must be one of {sorted(ENFORCEMENT_MODES)}",
+                },
+            )
+        # Production installations cannot be downgraded to permissive by an
+        # organization administrator. Mandatory license enforcement is
+        # controlled by trusted deployment configuration.
+        if (
+            config.deployment_profile in _profiles.ENFORCED_PROFILES
+            and payload.enforcement_mode == ENFORCEMENT_PERMISSIVE
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "production-enforcement-locked",
+                    "message": (
+                        f"Deployment profile '{config.deployment_profile}' enforces "
+                        "license verification; an organization administrator cannot "
+                        "downgrade to permissive enforcement."
+                    ),
+                },
+            )
+        updates["enforcement_mode"] = payload.enforcement_mode
+
+    # The deployment profile is set during first-run provisioning
+    # (``complete_provisioning``) and is read-only afterwards via this endpoint.
+    if payload.deployment_profile is not None:
+        if payload.deployment_profile not in _profiles.DEPLOYMENT_PROFILES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "code": "invalid-deployment-profile",
+                    "message": f"deployment_profile must be one of {sorted(_profiles.DEPLOYMENT_PROFILES)}",
+                },
+            )
+        if config.deployment_profile != payload.deployment_profile:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "deployment-profile-locked",
+                    "message": (
+                        "The deployment profile is fixed at first-run provisioning "
+                        "and cannot be changed afterwards."
+                    ),
+                },
+            )
+        updates["deployment_profile"] = payload.deployment_profile
+
+    if payload.emergency_kill_switch is not None:
+        updates["emergency_kill_switch"] = bool(payload.emergency_kill_switch)
+    if payload.generation_admin_enabled is not None:
+        updates["generation_admin_enabled"] = bool(payload.generation_admin_enabled)
+
+    updated = LicenseConfig(**{**config.to_record(), **updates})
+    save_license_config(updated)
+    return {"config": updated.to_record()}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# First-run provisioning (administrator surface).
+#
+# Detects whether initial provisioning is complete, creates the first
+# administrator, tracks setup-completion steps, and records the deployment
+# profile. All endpoints require the settings administrator and become
+# unavailable once provisioning is complete.
+# ─────────────────────────────────────────────────────────────────────────────
+
+from deeptutor.license import bootstrap as _bootstrap_mod
+from deeptutor.license import profiles as _profiles
+from deeptutor.license import provisioning as _provisioning
+from deeptutor.license.service import SeatLimitReached
+
+
+class FirstAdminPayload(BaseModel):
+    username: str
+    password: str
+    role: str | None = "admin"
+
+
+class ProvisioningCompletePayload(BaseModel):
+    deployment_profile: str | None = None
+
+
+def _require_unprovisioned() -> None:
+    """Refuse bootstrap once provisioning is complete."""
+    if _provisioning.is_provisioned():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "provisioning_already_complete",
+                "message": "This installation has already been provisioned.",
+            },
+        )
+
+
+@router.get("/provisioning/status")
+async def get_provisioning_status(
+    auth: tuple[bool, str | None] = Depends(_bootstrap_or_admin),
+):
+    """Current first-run provisioning state and setup-completion steps.
+
+    Accessible before the first administrator exists via a one-time bootstrap
+    token, or afterwards via an admin session. Step readiness is
+    server-authoritative.
+    """
+    state = _provisioning.get_provisioning_state()
+    return {"state": state.to_record()}
+
+
+@router.post("/provisioning/bootstrap")
+async def bootstrap_provisioning(
+    auth: tuple[bool, str | None] = Depends(_bootstrap_or_admin),
+):
+    """Initialize baseline provisioning state (installation ID, license dir).
+
+    Idempotent. Safe to call on an already-provisioned installation.
+    Accessible before the first administrator exists via a bootstrap token.
+    """
+    state = _provisioning.bootstrap_state()
+    return {"state": state.to_record()}
+
+
+@router.post("/provisioning/admin")
+async def create_first_admin(
+    payload: FirstAdminPayload,
+    auth: tuple[bool, str | None] = Depends(_bootstrap_or_admin),
+):
+    """Create the first administrator account (bootstrap only).
+
+    Authorized by an existing admin session or a one-time bootstrap token.
+    Refused once provisioning is complete. Seat limits are honored.
+    """
+    _require_unprovisioned()
+    admin_session_confirmed, bootstrap_token = auth
+    try:
+        record = _provisioning.create_first_administrator(
+            payload.username,
+            payload.password,
+            role=payload.role or "admin",
+            bootstrap_token=bootstrap_token,
+            admin_session_confirmed=admin_session_confirmed,
+        )
+    except SeatLimitReached as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "seat_limit_reached", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "admin-creation-refused", "message": str(exc)},
+        ) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "admin-creation-refused", "message": str(exc)},
+        ) from exc
+    return {"user": record}
+
+
+@router.post("/provisioning/complete")
+async def complete_provisioning(
+    payload: ProvisioningCompletePayload,
+    auth: tuple[bool, str | None] = Depends(_bootstrap_or_admin),
+):
+    """Mark the installation as fully provisioned.
+
+    Records the chosen deployment profile. Production profiles default to
+    enforced license enforcement on fresh installations.
+    Accessible before the first administrator exists via a bootstrap token,
+    or afterwards via an admin session.
+    """
+    _require_unprovisioned()
+    profile = payload.deployment_profile
+    if profile is not None and profile not in _profiles.DEPLOYMENT_PROFILES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid-deployment-profile",
+                "message": f"deployment_profile must be one of {sorted(_profiles.DEPLOYMENT_PROFILES)}",
+            },
+        )
+    state = _provisioning.complete_provisioning(deployment_profile=profile)
+    return {"state": state.to_record()}

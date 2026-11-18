@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" role="img" aria-label="Lernfaro">
+  <!-- Compatibility alias for the pre-4.54 asset path. Same Lernfaro symbol. -->
+  <rect width="32" height="32" rx="6" fill="#111827"/>
+  <path d="M10 6v20l4-4 4 4V6z" fill="#ffffff" opacity="0.9"/>
+  <path d="M14 6v20l4-4 4 4V6z" fill="#ffffff" opacity="0.75"/>
+  <path d="M16 8l-2 1 1-2 2 1-1 2 2-1 1 2z" fill="#f59e0b"/>
+  <path d="M16 10l-1.5 0.5 0.5-1.5 1.5 0.5-0.5 1.5 1.5-0.5 0.5 1.5z" fill="#fbbf24"/>
+</svg>

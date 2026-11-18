@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
 import secrets
+import sys
 import threading
 from typing import Any
 from uuid import uuid4
@@ -32,7 +34,78 @@ logger = logging.getLogger(__name__)
 # process FastAPI deployments (the ``deeptutor start`` launcher) are fully covered;
 # multi-worker deployments still race and must rely on an external user store
 # (e.g. PocketBase), which is documented in the multi-user README.
-_USERS_WRITE_LOCK = threading.Lock()
+#
+# Reentrant on purpose: ``services.auth.add_user`` takes this lock to run the
+# license seat check and then calls ``save_user``, which takes it again. With a
+# plain ``Lock`` the same thread deadlocked and account creation never returned.
+#
+# This is the *intra-process* half. ``users_store_lock()`` adds the OS file lock
+# that also covers a second uvicorn worker process, following the same pattern as
+# ``multi_user.grants._grant_write_lock`` and ``commerce.store``.
+_USERS_WRITE_LOCK = threading.RLock()
+
+#: Per-thread nesting depth of ``users_store_lock()``. The OS lock is taken once
+#: per outermost acquisition; nested acquisitions only bump the depth so a
+#: second handle is never opened (a second LockFileEx in the same process would
+#: wait on itself forever on Windows).
+_USERS_LOCK_STATE = threading.local()
+
+
+@contextmanager
+def users_store_lock():
+    """Serialize account-store read-modify-write within and across processes.
+
+    The account store is a single JSON file, so a seat check followed by a write
+    must be one critical section. The thread lock protects this process; the
+    advisory file lock (``.users.json.lock``) protects other local processes on
+    a multi-worker deployment.
+
+    Reentrant for the owning thread: ``add_user`` holds it across the seat check
+    and the write, and ``save_user``/``set_disabled`` acquire it again.
+
+    Scope: local filesystems only. A network filesystem that does not honour
+    POSIX/Windows advisory locks (some NFS/SMB mounts) is not covered.
+    """
+    depth = int(getattr(_USERS_LOCK_STATE, "depth", 0))
+    if depth:
+        _USERS_LOCK_STATE.depth = depth + 1
+        try:
+            yield
+        finally:
+            _USERS_LOCK_STATE.depth = depth
+        return
+
+    with _USERS_WRITE_LOCK:
+        USERS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = USERS_FILE.with_name(f".{USERS_FILE.name}.lock")
+        with lock_path.open("a+b") as handle:
+            handle.seek(0, 2)
+            if handle.tell() == 0:
+                handle.write(b"\0")
+                handle.flush()
+            handle.seek(0)
+            if sys.platform == "win32":  # pragma: no cover - platform specific
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            else:  # pragma: no cover - platform specific
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            _USERS_LOCK_STATE.depth = 1
+            try:
+                yield
+            finally:
+                _USERS_LOCK_STATE.depth = 0
+                handle.seek(0)
+                if sys.platform == "win32":  # pragma: no cover - platform specific
+                    import msvcrt
+
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:  # pragma: no cover - platform specific
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 AUTH_DIR = SYSTEM_ROOT / "auth"
 USERS_FILE = AUTH_DIR / "users.json"
@@ -234,7 +307,7 @@ def save_user(
     USERS_FILE.parent.mkdir(parents=True, exist_ok=True)
     # Read-modify-write must be atomic so concurrent first-time registrations
     # cannot each see an empty store and each promote themselves to admin.
-    with _USERS_WRITE_LOCK:
+    with users_store_lock():
         # Called without the env arguments on purpose: ``users`` is written back
         # to disk below, and the bootstrap admin must stay an in-memory overlay.
         users = load_users()
@@ -310,7 +383,7 @@ def get_learner_profile(username: str) -> dict[str, Any] | None:
 
 def set_learner_profile(username: str, profile: dict[str, Any] | None) -> dict[str, Any] | None:
     """Atomically replace one ordinary user's structured learner profile."""
-    with _USERS_WRITE_LOCK:
+    with users_store_lock():
         users = load_users()
         record = users.get(username)
         if (
@@ -329,7 +402,7 @@ def set_book_permission(username: str, permission: BookPermission) -> bool:
 
     if not USERS_FILE.exists():
         return False
-    with _USERS_WRITE_LOCK:
+    with users_store_lock():
         users = load_users()
         record = users.get(username)
         if record is None:
@@ -348,7 +421,7 @@ def remove_book_permission_overrides(book_id: str) -> list[str]:
     if not USERS_FILE.exists():
         return []
     affected: list[str] = []
-    with _USERS_WRITE_LOCK:
+    with users_store_lock():
         users = load_users()
         changed = False
         for record in users.values():
@@ -374,7 +447,7 @@ def remove_book_permission_overrides(book_id: str) -> list[str]:
 def delete_user(username: str) -> bool:
     if not USERS_FILE.exists():
         return False
-    with _USERS_WRITE_LOCK:
+    with users_store_lock():
         users = load_users()
         record = users.get(username)
         if record is None:
@@ -422,7 +495,7 @@ def set_password(username: str, hashed_password: str) -> dict[str, Any] | None:
     """Replace one account's password hash without changing its identity fields."""
     if not USERS_FILE.exists():
         return None
-    with _USERS_WRITE_LOCK:
+    with users_store_lock():
         users = load_users()
         record = users.get(username)
         if record is None:
@@ -442,14 +515,20 @@ def set_disabled(username: str, disabled: bool) -> bool:
     """
     if not USERS_FILE.exists():
         return False
-    with _USERS_WRITE_LOCK:
+    with users_store_lock():
         users = load_users()
         record = users.get(username)
         if record is None:
             return False
-        changed = bool(record.get("disabled", False)) != bool(disabled)
+        was_disabled = bool(record.get("disabled", False))
+        reactivating = (disabled is False) and was_disabled
+        # Reactivating consumes a seat: enforce the license ceiling first.
+        if reactivating:
+            from deeptutor.license import license_service as _license_service
+
+            _license_service.enforce_seat()
         record["disabled"] = bool(disabled)
-        if changed:
+        if was_disabled != bool(disabled):
             record["token_version"] = int(record.get("token_version") or 0) + 1
         _write_users(users)
     return True
@@ -462,7 +541,7 @@ def bump_token_version(username: str) -> bool:
     """
     if not USERS_FILE.exists():
         return False
-    with _USERS_WRITE_LOCK:
+    with users_store_lock():
         users = load_users()
         record = users.get(username)
         if record is None:
@@ -482,7 +561,7 @@ def set_must_change_password(username: str, required: bool) -> bool:
     """
     if not USERS_FILE.exists():
         return False
-    with _USERS_WRITE_LOCK:
+    with users_store_lock():
         users = load_users()
         record = users.get(username)
         if record is None:
@@ -496,7 +575,7 @@ def set_avatar(username: str, avatar: str) -> bool:
     """Update the avatar marker for an existing user. Returns True on success."""
     if not USERS_FILE.exists():
         return False
-    with _USERS_WRITE_LOCK:
+    with users_store_lock():
         users = load_users()
         if username not in users:
             return False
@@ -571,7 +650,7 @@ def set_preset(
         raise ValueError("preset must be 'standard', 'learner', or 'custom'")
     if not USERS_FILE.exists():
         return False
-    with _USERS_WRITE_LOCK:
+    with users_store_lock():
         users = load_users()
         if username not in users:
             return False

@@ -155,6 +155,11 @@ const Agent = dynamic(
   { loading },
 );
 
+const License = dynamic(
+  () => import("@/features/settings/sections/LicenseSettingsSection"),
+  { loading },
+);
+
 const Archive = dynamic(
   () => import("@/features/settings/sections/ArchivedChatsSettingsSection"),
   {
@@ -169,6 +174,11 @@ const Voice = dynamic(
 
 const Multimodal = dynamic(
   () => import("@/features/settings/sections/models/MultimodalSettingsSection"),
+  { loading },
+);
+
+const Setup = dynamic(
+  () => import("@/features/settings/sections/SetupWizardSection"),
   { loading },
 );
 
@@ -203,6 +213,8 @@ const PAGES: Record<string, React.ComponentType> = {
   capabilities: Capabilities,
   starters: Starters,
   attachments: Attachments,
+  license: License,
+  setup: Setup,
 };
 const AGENTS = {
   "agent-claude-code": "claude_code",

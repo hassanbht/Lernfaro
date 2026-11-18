@@ -161,14 +161,22 @@ def add_user(
 
     Creates the file (and parent directories) if they don't exist.
     """
-    from deeptutor.multi_user.identity import save_user
+    # License seat enforcement: refuse to create a seat-consuming account when
+    # a valid license ceiling is active and full. The check runs inside the
+    # identity write lock so two concurrent creations cannot both consume the
+    # last available seat. Permissive mode (or no license installed) leaves
+    # account creation unchanged.
+    from deeptutor.multi_user.identity import save_user, users_store_lock
+    from deeptutor.license import license_service as _license_service
 
-    record = save_user(
-        username,
-        hash_password(plain_password),
-        role=role,
-        preset=preset,
-    )
+    with users_store_lock():
+        _license_service.enforce_seat()
+        record = save_user(
+            username,
+            hash_password(plain_password),
+            role=role,
+            preset=preset,
+        )
     logger.info(
         "User '%s' saved with role=%r preset=%r",
         username,

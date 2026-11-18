@@ -228,6 +228,26 @@ def serve(
         )
 
 
+@app.command()
+def bootstrap_token(
+    ttl_seconds: int = 1800,
+) -> None:
+    """Generate a one-time bootstrap token for first administrator creation.
+
+    The token is printed once to stdout and stored server-side as a bcrypt
+    hash with a short TTL (default 30 minutes). Give it to the operator who
+    will paste it into the Setup Wizard's first-administrator form. The token
+    is consumed on use and can never be used again.
+
+    Never commit the token to source control, embed it in frontend
+    configuration, or write it to persistent application logs.
+    """
+    from deeptutor.license.bootstrap import generate_bootstrap_token
+
+    token, _ = generate_bootstrap_token(ttl_seconds=ttl_seconds)
+    console.print(token)
+
+
 def main() -> None:
     # The CLI runs on the operator's host with direct access to the data
     # directory, so it acts as the named ``cli`` system actor. This is explicit:
