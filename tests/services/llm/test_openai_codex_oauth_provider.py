@@ -151,7 +151,10 @@ async def test_401_refreshes_for_next_request_without_replay(
     assert request_count == 1
     assert service.recovered_generation == service.token.generation
     assert result.finish_reason == "error"
-    assert "retry" in result.content.lower()
+    # Phase 4.46: content is reserved for answers; the controlled hint carries
+    # the operator-facing text.
+    assert result.content is None
+    assert "retry" in result.error_hint.lower()
 
 
 @pytest.mark.asyncio
@@ -181,8 +184,9 @@ async def test_401_with_dead_refresh_token_does_not_promise_a_retry(
     )
 
     assert result.finish_reason == "error"
-    assert "retry" not in result.content.lower()
-    assert "sign in again" in result.content.lower()
+    assert result.content is None
+    assert "retry" not in result.error_hint.lower()
+    assert "sign in" in result.error_hint.lower()
 
 
 @pytest.mark.asyncio
@@ -204,7 +208,8 @@ async def test_403_does_not_mark_reauth_required(
     )
 
     assert result.finish_reason == "error"
-    assert "account" in result.content.lower()
+    assert result.content is None
+    assert "account" in result.error_hint.lower()
     assert service.marked_reauth is False
 
 
@@ -232,7 +237,7 @@ async def test_429_never_reads_openai_api_key_or_falls_back(
         model="gpt-5.6-sol",
     )
 
-    assert "Codex usage quota" in result.content
+    assert "Codex usage quota" in result.error_hint
     assert destinations == [CODEX_RESPONSES_URL]
     assert service.token_calls == 1
 
@@ -257,8 +262,9 @@ async def test_provider_does_not_expose_network_error_details(
     )
 
     assert result.finish_reason == "error"
-    assert "private proxy" not in result.content
-    assert "token" not in result.content.lower()
+    assert result.content is None
+    assert "private proxy" not in result.error_hint
+    assert "token" not in result.error_hint.lower()
 
 
 @pytest.mark.asyncio

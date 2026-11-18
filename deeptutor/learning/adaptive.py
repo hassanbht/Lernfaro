@@ -21,9 +21,10 @@ Two deliberate limits shape the design:
   advice never claims the exercises themselves became easier or harder — the
   product has no learner-facing difficulty control to change.
 
-Guardian input is a *tiebreaker*, not evidence about the learner: an active
-guardian who asks for more practice on a topic nudges which path is chosen
-first, and cannot move a mastery value, a threshold or a grade.
+The hierarchy is driven entirely by the learner's own evidence: mastery gate,
+spaced repetition, prerequisite graph, attempts and teaching records. Nothing
+in this module reads or writes another person's account, and no external party
+can influence what a learner is advised to study next.
 """
 
 from __future__ import annotations
@@ -76,16 +77,14 @@ MAX_EVIDENCE_PATHS = 12
 MAX_ATTEMPTS_PER_OBJECTIVE = 50
 
 #: Ranking tiers, lowest wins. Spaced repetition outranks everything because
-#: unrefreshed mastery decays; an authorized guardian's practice request
-#: outranks the learner's own recency order but never a due review.
+#: unrefreshed mastery decays.
 _PRIORITY_REVIEW = 0
-#: An unmet prerequisite outranks ordinary practice and any guardian request:
-#: working the dependent objective first is exactly what the gate prevents.
+#: An unmet prerequisite outranks ordinary practice: working the dependent
+#: objective first is exactly what the gate prevents.
 _PRIORITY_PREREQUISITE = 1
-_PRIORITY_GUARDIAN_FOCUS = 2
-_PRIORITY_PRACTICE = 3
-_PRIORITY_REVISIT = 4
-_PRIORITY_CONTINUE = 5
+_PRIORITY_PRACTICE = 2
+_PRIORITY_REVISIT = 3
+_PRIORITY_CONTINUE = 4
 
 #: Reason keys the client translates. The server never sends prose, so the
 #: explanation is localized by the interface language rather than by the AI
@@ -110,7 +109,6 @@ _SOURCE_MASTERY_GATE = "mastery_gate"
 _SOURCE_REPETITION = "spaced_repetition"
 _SOURCE_ATTEMPTS = "quiz_attempts"
 _SOURCE_TEACHING = "teaching_record"
-_SOURCE_GUARDIAN = "guardian_focus"
 _SOURCE_PREREQUISITE = "prerequisite_graph"
 
 
@@ -151,7 +149,6 @@ def path_evidence(
     progress: Any,
     *,
     now: float | None = None,
-    guardian_focus: bool = False,
 ) -> dict[str, Any] | None:
     """One path's next activity as plain evidence, or ``None`` when finished.
 
@@ -179,7 +176,6 @@ def path_evidence(
         "path_not_started": int(counts.get("new") or 0),
         "due_reviews": int(summary.get("due_reviews") or 0),
         "path_updated_at": str(progress.updated_at or ""),
-        "guardian_focus": bool(guardian_focus),
         # Adaptive Learning 2.0: knowledge gaps the dashboard and
         # recommendation engine can use to explain *where* the learner is weak
         # and *why*. Derived from the same authoritative records as the gate.
@@ -228,6 +224,24 @@ def path_evidence(
         else 0
     )
     stage = policy.learning_stage(progress, kp_id) if kp_id else "not_yet_covered"
+    # Resolve the KnowledgePoint so the richer adaptive state + evidence
+    # summary can be derived from the authoritative records (not just the gate
+    # status string).
+    _kp = None
+    if kp_id:
+        for _m in progress.modules:
+            for _c in _m.knowledge_points:
+                if _c.id == kp_id:
+                    _kp = _c
+                    break
+            if _kp is not None:
+                break
+    _adaptive_state = (
+        policy.adaptive_state(progress, _kp) if _kp is not None else str(step.status or "")
+    )
+    _evidence_summary = (
+        policy.evidence_summary(progress, _kp) if _kp is not None else {}
+    )
     candidate = {
         **base,
         "module_id": str(step.module_id or ""),
@@ -246,9 +260,10 @@ def path_evidence(
         "learning_stage": stage,
         "forgetting_risk": round(float(step.forgetting_risk or 0.0), 3),
         "pending_question": bool(progress.pending_question is not None),
-        # Adaptive Learning 2.0: the richer derived state and evidence summary
-        # so the recommendation's reason can cite specific evidence quality.
-        "adaptive_state": str(step.status or ""),
+        # Adaptive Learning 2.0: richer derived state + evidence summary so the
+        # recommendation can cite specific evidence quality.
+        "adaptive_state": _adaptive_state,
+        "evidence_summary": _evidence_summary,
         "prerequisite_for": str(getattr(step, "prerequisite_for", "") or ""),
         "sources": [],
     }
@@ -378,8 +393,6 @@ def _priority(candidate: dict[str, Any]) -> int:
         return _PRIORITY_REVIEW
     if candidate["type"] == TYPE_PREREQUISITE:
         return _PRIORITY_PREREQUISITE
-    if candidate.get("guardian_focus"):
-        return _PRIORITY_GUARDIAN_FOCUS
     if candidate["type"] == TYPE_PRACTICE:
         return _PRIORITY_PRACTICE
     if candidate["type"] == TYPE_REVISIT:
@@ -449,10 +462,6 @@ def decide(
 
     if candidates:
         best = dict(sorted(candidates, key=_sort_key)[0])
-        if best.get("guardian_focus") and _SOURCE_GUARDIAN not in best["sources"]:
-            # Recorded as a *source of the choice*, next to the evidence that
-            # still decides the substance of the advice.
-            best["sources"] = [*best["sources"], _SOURCE_GUARDIAN]
         return {
             "state": STATE_ACTIVE,
             "policy_version": POLICY_VERSION,
@@ -493,7 +502,6 @@ def decide(
                     "reason_params": {"paths": finished},
                     "confidence": "limited",
                     "sources": [_SOURCE_MASTERY_GATE],
-                    "guardian_focus": False,
                     "mastery": 0.0,
                     "threshold": 0.0,
                 },
@@ -510,40 +518,6 @@ def decide(
             "unavailable": list(unavailable),
             "suppressed": 0,
         }
-
-
-def guardian_focus_path_ids(learner_user_id: str, allowed_paths: Iterable[str]) -> set[str]:
-    """Paths an *active* guardian asked this learner to practise.
-
-    The relationship is re-checked here, at read time, rather than trusted from
-    when the note was written: a revoked relationship contributes nothing even
-    though its note stays in the learner's inbox. Notes whose path is no longer
-    one of the learner's active paths are dropped too, so a stale reference
-    cannot resurrect a deleted goal.
-    """
-
-    allowed = set(allowed_paths)
-    if not allowed or not learner_user_id:
-        return set()
-    try:
-        from deeptutor.multi_user import guardian_feedback
-        from deeptutor.multi_user.guardians import guardian_can_access
-
-        requests = guardian_feedback.list_focus_requests(learner_user_id)
-    except Exception:
-        # Guardian input is optional. If its store cannot be read, the decision
-        # proceeds on the learner's own evidence rather than failing.
-        return set()
-
-    focused: set[str] = set()
-    for entry in requests:
-        path_id = str(entry.get("focus_path_id") or "")
-        guardian_id = str(entry.get("guardian_user_id") or "")
-        if path_id not in allowed or not guardian_id:
-            continue
-        if guardian_can_access(guardian_id, learner_user_id, "view_reports"):
-            focused.add(path_id)
-    return focused
 
 
 def collect_paths(*, now: float | None = None) -> dict[str, Any]:
@@ -571,17 +545,11 @@ def collect_paths(*, now: float | None = None) -> dict[str, Any]:
         if progress is not None:
             raw_progress.append(progress)
 
-    focus = guardian_focus_path_ids(
-        _current_user_id(), [str(progress.book_id) for progress in raw_progress]
-    )
-
     paths: list[dict[str, Any]] = []
     finished_paths: list[dict[str, Any]] = []
     for progress in raw_progress:
         try:
-            evidence = path_evidence(
-                progress, now=moment, guardian_focus=str(progress.book_id) in focus
-            )
+            evidence = path_evidence(progress, now=moment)
         except Exception:
             unavailable.append(f"path:{progress.book_id}")
             continue
@@ -626,13 +594,6 @@ def _finished_path(progress: Any, *, now: float) -> dict[str, Any]:
         "mastery_by_kp": mastery,
         "attempts_by_kp": attempts,
     }
-
-
-def _current_user_id() -> str:
-    from deeptutor.multi_user.context import get_current_user_or_none
-
-    current = get_current_user_or_none()
-    return str(getattr(current, "id", "") or "") if current is not None else ""
 
 
 def reading_summary() -> dict[str, Any]:
@@ -732,7 +693,7 @@ def achieved(record: dict[str, Any], paths: Iterable[dict[str, Any]]) -> bool:
     return False
 
 
-def learning_dashboard(*, now: float | None = None) -> dict[str, Any]:
+def learning_dashboard(*, now: float | None = None, learner_id: str = "") -> dict[str, Any]:
     """The adaptive learning dashboard's data: a summary across all active paths.
 
     Produces what the learner-facing dashboard needs:
@@ -743,10 +704,15 @@ def learning_dashboard(*, now: float | None = None) -> dict[str, Any]:
     * Reviews due across all paths.
     * Knowledge gaps with evidence summaries.
     * Recent learning activity (derived from the authoritative attempt log).
+    * The mastery-state transition history, newest first (derived; see
+      :func:`deeptutor.learning.policy.mastery_transition_history`).
 
     This is a derived projection: every number comes from the authoritative
     mastery, progress, and review records. It owns no state and can be
-    regenerated at any time.
+    regenerated at any time. ``learner_id`` is stamped onto the history
+    entries so a client can tell whose transitions it is reading; it is
+    never used to select records — the store already resolved to this
+    learner's identity context.
     """
 
     moment = time.time() if now is None else now
@@ -761,26 +727,91 @@ def learning_dashboard(*, now: float | None = None) -> dict[str, Any]:
     )
 
     all_gaps: list[dict[str, Any]] = []
+    all_objectives: list[dict[str, Any]] = []
+    all_history: list[dict[str, Any]] = []
     total_mastered = 0
     total_objectives = 0
     total_learning = 0
     total_not_started = 0
     total_due_reviews = 0
 
-    for path in paths:
-        total_mastered += int(path.get("path_mastered") or 0)
-        total_objectives += int(path.get("path_objectives") or 0)
-        total_learning += int(path.get("path_learning") or 0)
-        total_not_started += int(path.get("path_not_started") or 0)
-        total_due_reviews += int(path.get("due_reviews") or 0)
-        for gap in path.get("knowledge_gaps") or []:
-            gap["path_id"] = path["path_id"]
-            gap["path_name"] = path["path_name"]
+    def _enumerate_path(path_entry, path_progress):
+        """Enumerate objectives and history for one path into the dashboard lists."""
+        nonlocal total_mastered, total_objectives, total_learning, total_not_started, total_due_reviews
+        total_mastered += int(path_entry.get("path_mastered") or 0)
+        total_objectives += int(path_entry.get("path_objectives") or 0)
+        total_learning += int(path_entry.get("path_learning") or 0)
+        total_not_started += int(path_entry.get("path_not_started") or 0)
+        total_due_reviews += int(path_entry.get("due_reviews") or 0)
+        for gap in path_entry.get("knowledge_gaps") or []:
+            gap["path_id"] = path_entry["path_id"]
+            gap["path_name"] = path_entry["path_name"]
             all_gaps.append(gap)
+        try:
+            from deeptutor.learning import policy as _policy
+            summary = _policy.map_summary(path_progress)
+            for module in summary.get("modules") or []:
+                for kp in module.get("knowledge_points") or []:
+                    evidence = kp.get("evidence_summary") or {}
+                    all_objectives.append({
+                        "path_id": path_entry["path_id"],
+                        "path_name": path_entry["path_name"],
+                        "module_id": module.get("id"),
+                        "module_name": module.get("name"),
+                        "objective_id": kp.get("id"),
+                        "objective_name": kp.get("name"),
+                        "type": kp.get("type"),
+                        "status": kp.get("status"),
+                        "adaptive_state": kp.get("adaptive_state"),
+                        "mastery": kp.get("mastery"),
+                        # The gate lives inside the evidence summary; a
+                        # missing key would otherwise render as null and
+                        # read as "no bar" rather than "unknown".
+                        "threshold": evidence.get("threshold"),
+                        "mastery_source": kp.get("mastery_source"),
+                        "evidence_summary": kp.get("evidence_summary"),
+                        "unmet_prerequisite_ids": kp.get("unmet_prerequisite_ids") or [],
+                    })
+            try:
+                from deeptutor.learning import policy as _policy2
+                hist = _policy2.mastery_transition_history(
+                    path_progress, learner_id=learner_id
+                )
+                for h in hist:
+                    h["path_id"] = path_entry["path_id"]
+                    h["path_name"] = path_entry["path_name"]
+                    all_history.append(h)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    from deeptutor.learning.storage import LearningStore as _LS
+    store = _LS()
+    for path in paths:
+        try:
+            progress = store.load(path["path_id"])
+        except Exception:
+            progress = None
+        _enumerate_path(path, progress)
+
+    # Finished paths also contribute their objectives and mastery history so
+    # the dashboard shows the full picture, not just what is still active.
+    for path in finished:
+        try:
+            progress = store.load(path["path_id"])
+        except Exception:
+            progress = None
+        if progress is not None:
+            _enumerate_path(path, progress)
 
     overall_progress = (
         round(total_mastered / total_objectives, 3) if total_objectives else 0.0
     )
+
+    # Newest first for the client. Python's sort is stable, so transitions
+    # that share a timestamp keep their derivation order instead of shuffling.
+    all_history.sort(key=lambda item: float(item.get("timestamp") or 0.0), reverse=True)
 
     return {
         "generated_at": _iso(moment),
@@ -795,6 +826,8 @@ def learning_dashboard(*, now: float | None = None) -> dict[str, Any]:
         "active_paths": len(paths),
         "recommendation": recommendation,
         "knowledge_gaps": all_gaps,
+        "objectives": all_objectives,
+        "mastery_history": all_history,
         "unavailable": collected.get("unavailable") or [],
     }
 
@@ -817,7 +850,6 @@ __all__ = [
     "collect_paths",
     "decide",
     "dismissal_key",
-    "guardian_focus_path_ids",
     "learning_dashboard",
     "outcome_for",
     "path_evidence",

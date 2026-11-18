@@ -57,6 +57,7 @@ export function isAuthExempt(pathname: string): boolean {
     pathname === HANDOFF_PATH ||
     pathname.startsWith("/_next") ||
     pathname.startsWith("/favicon") ||
+    pathname === "/api/auth" || pathname.startsWith("/api/auth/") ||
     STATIC_ASSET.test(pathname)
   );
 }

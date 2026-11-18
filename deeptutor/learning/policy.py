@@ -21,6 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 
+from deeptutor.learning.mastery import compute_mastery
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
@@ -333,6 +334,195 @@ def _state_explanation(state: str, mastery: float, threshold: float, attempts: i
     if state == "needs_review":
         return "Previously mastered but a review is overdue — practice to restore retention."
     return ""
+
+
+#: The state-derivation policy these transitions were computed under. Bumped
+#: only when a rule in this module changes how a state is derived, so a stored
+#: history entry can always say which rules produced it.
+ADAPTIVE_STATE_POLICY_VERSION = "adaptive.v2"
+
+#: Coarse rank over ``ADAPTIVE_STATES`` for transition classification.
+#: ``needs_review`` ranks with ``proficient``: both mean the gate question is
+#: settled, and a review flipping due is a retention warning, not a loss of
+#: mastery (the state strings on the entry show the flip itself).
+_STATE_RANK = {
+    "not_started": 0,
+    "introduced": 1,
+    "learning": 2,
+    "developing": 3,
+    "proficient": 4,
+    "needs_review": 4,
+    "mastered": 5,
+}
+
+
+def mastery_transition_history(
+    progress: LearningProgress,
+    *,
+    learner_id: str = "",
+    course_id: str = "",
+    revision_id: str = "",
+) -> list[dict]:
+    """Derive the mastery-state history of one path from accepted evidence.
+
+    Deterministic and side-effect free: the authoritative records go in, a
+    replay of what the learner actually did comes out, and calling it twice
+    over the same ``progress`` returns the same list without touching it. No
+    second store exists to drift — every entry is reproducible from
+    ``quiz_attempts``, ``learning_evidence`` and ``learner_mastery_overrides``.
+
+    The replay walks three event streams merged by timestamp (ties broken
+    stream-order: attempts, then qualitative assessments, then learner
+    claims) and recomputes each step the way the live service does:
+    mastery after an attempt is ``mastery.compute_mastery`` over that point's
+    accepted attempts — the same function ``LearningService.calculate_mastery``
+    calls — never a running-average approximation.
+
+    Each entry carries:
+
+    * ``learner_id`` / ``course_id`` / ``revision_id`` — the account and, when
+      the evidence is course-linked, the course and revision it belongs to.
+      Path-level evidence carries empty course/revision: nothing in this
+      product keys a path to a course today, and inventing a link would be a
+      false claim of provenance.
+    * ``trigger`` — what the event was: ``quiz_attempt``,
+      ``qualitative_assessment`` or ``learner_claim``.
+    * ``previous_state`` / ``adaptive_state_after`` / ``transition_kind`` —
+      the transition itself: ``onset`` (first evidence), ``advance``,
+      ``stable``, ``regress``, ``review_due`` (mastered → needs_review) or
+      ``restored`` (needs_review → mastered).
+    * ``mastery_after`` — the authoritative display value at that point.
+    * ``policy_version`` — ``ADAPTIVE_STATE_POLICY_VERSION``.
+
+    Known limits, stated rather than hidden: teaching records
+    (``explained_objectives``), visual-task achievements and the review
+    schedule are not timestamped per state change, so they are read at their
+    final state during the replay; linked external assessments that moved
+    mastery outside this path's attempts are not re-derivable and appear only
+    in live state.
+    """
+
+    import copy
+
+    attempts = sorted(
+        [a for a in progress.quiz_attempts if not a.voided],
+        key=lambda a: float(a.timestamp or 0.0),
+    )
+    qualitative = sorted(
+        [
+            e
+            for e in progress.learning_evidence
+            if e.assessment_type == "qualitative"
+        ],
+        key=lambda e: float(e.timestamp or 0.0),
+    )
+    overrides = sorted(
+        list(progress.learner_mastery_overrides.values()),
+        key=lambda o: float(o.created_at or 0.0),
+    )
+
+    # (timestamp, stream index, position) — deterministic across calls and
+    # independent of dict iteration order.
+    events: list[tuple[float, int, int, str, object]] = []
+    events.extend(
+        (float(a.timestamp or 0.0), 0, index, "quiz_attempt", a)
+        for index, a in enumerate(attempts)
+    )
+    events.extend(
+        (float(e.timestamp or 0.0), 1, index, "qualitative_assessment", e)
+        for index, e in enumerate(qualitative)
+    )
+    events.extend(
+        (float(o.created_at or 0.0), 2, index, "learner_claim", o)
+        for index, o in enumerate(overrides)
+    )
+    events.sort(key=lambda item: (item[0], item[1], item[2]))
+
+    # The replay owns the fields it mutates; everything else (review queue,
+    # teaching records, visual evidence) is read at its stored state, which
+    # is exactly what the live derivation reads.
+    working = copy.copy(progress)
+    working.quiz_attempts = []
+    working.mastery_levels = {}
+    working.qualitative_mastery = {}
+    working.learner_mastery_overrides = {}
+
+    history: list[dict] = []
+    last_state: dict[str, str | None] = {}
+    correctness: dict[str, list[bool | float]] = {}
+
+    for moment, _stream, _position, trigger, event in events:
+        if trigger == "quiz_attempt":
+            kp_id = event.knowledge_point_id
+            working.quiz_attempts.append(event)
+            if event.independent:
+                correctness.setdefault(kp_id, []).append(
+                    0.5 if event.result == "partial" else bool(event.is_correct)
+                )
+                # The authoritative computation, in the same shape the
+                # service persists it after every graded answer.
+                working.mastery_levels[kp_id] = round(
+                    compute_mastery(correctness[kp_id]), 3
+                )
+            result = event.result or ("correct" if event.is_correct else "incorrect")
+            independent = bool(event.independent)
+        elif trigger == "qualitative_assessment":
+            kp_id = event.knowledge_point_id
+            passed = event.result == "correct"
+            working.qualitative_mastery[kp_id] = passed
+            current_level = working.mastery_levels.get(kp_id, 0.0)
+            working.mastery_levels[kp_id] = (
+                max(current_level, 1.0) if passed else min(current_level, 0.4)
+            )
+            result = event.result
+            independent = True
+        else:  # learner_claim
+            kp_id = event.knowledge_point_id
+            working.learner_mastery_overrides[kp_id] = event
+            result = "claimed"
+            independent = True
+
+        kp, _module_id, _module_name = find_knowledge_point(progress, kp_id)
+        if kp is None:
+            # Evidence for a point no longer on the path cannot be placed on
+            # the map; it stays in the authoritative records untouched.
+            continue
+        state = adaptive_state(working, kp)
+        previous = last_state.get(kp_id)
+        if previous is None:
+            kind = "onset"
+        elif state == previous:
+            kind = "stable"
+        elif previous == "mastered" and state == "needs_review":
+            kind = "review_due"
+        elif previous == "needs_review" and state == "mastered":
+            kind = "restored"
+        elif _STATE_RANK.get(state, 0) > _STATE_RANK.get(previous, 0):
+            kind = "advance"
+        else:
+            kind = "regress"
+        last_state[kp_id] = state
+
+        history.append(
+            {
+                "learner_id": learner_id,
+                "course_id": course_id,
+                "revision_id": revision_id,
+                "path_id": progress.book_id,
+                "timestamp": moment,
+                "knowledge_point_id": kp_id,
+                "knowledge_point_name": kp.name,
+                "trigger": trigger,
+                "result": result,
+                "independent": independent,
+                "mastery_after": round(display_mastery(working, kp), 3),
+                "previous_state": previous,
+                "adaptive_state_after": state,
+                "transition_kind": kind,
+                "policy_version": ADAPTIVE_STATE_POLICY_VERSION,
+            }
+        )
+    return history
 
 
 def knowledge_gaps(progress: LearningProgress) -> list[dict]:
@@ -921,7 +1111,9 @@ __all__ = [
     "unmet_prerequisite",
     "unmet_prerequisites",
     "ADAPTIVE_STATES",
+    "ADAPTIVE_STATE_POLICY_VERSION",
     "adaptive_state",
     "evidence_summary",
     "knowledge_gaps",
+    "mastery_transition_history",
 ]

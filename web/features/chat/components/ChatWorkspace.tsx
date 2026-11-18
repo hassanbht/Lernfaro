@@ -7,6 +7,8 @@ import { retainedKnowledgeBases } from "@/lib/resource-reuse";
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { navigateTask, scopedUrl } from "@/lib/workspace-scope";
 import { watchingRoute } from "@/lib/learning-routes";
+import { useSearchParams } from "next/navigation";
+import { attachChatPracticeCard } from "@/lib/adaptive-practice-api";
 
 import { useChatWorkspaces } from "@/hooks/useChatWorkspaces";
 import { useComposerResources } from "@/hooks/useComposerResources";
@@ -273,6 +275,7 @@ interface KnowledgeBase {
 
 export default function ChatWorkspace() {
   const { router, sessionId: sessionIdParam } = useChatRouteSession();
+  const params = useSearchParams();
   const requestedWorkspaceId = useActiveWorkspaceId() || null;
   const { t } = useTranslation();
   const {
@@ -1389,6 +1392,90 @@ export default function ChatWorkspace() {
   useEffect(() => {
     setActiveSessionId(state.sessionId || sessionIdParam || null);
   }, [state.sessionId, sessionIdParam, setActiveSessionId]);
+
+  // Attach a server-originated course_practice card to a course-aware chat
+  // session once the session exists. The card is idempotent on
+  // (session_id, path_id, item_id), so re-mounts, retries and tab switches
+  // never duplicate it. The message list is refreshed afterwards so the card
+  // appears in the timeline without a manual reload.
+  //
+  // The /chat → /chat/{id} rewrite (newSession) drops the query string, so the
+  // course/concept entry hints are captured into sessionStorage on first mount
+  // and read back here once a real session id exists.
+  const [entryCourseId, entryConceptId] = useMemo(
+    () => [params.get("course") || "", params.get("concept") || ""],
+    [params],
+  );
+
+  useEffect(() => {
+    if (entryCourseId || entryConceptId) {
+      sessionStorage.setItem("dt:chat:entry-course", entryCourseId);
+      sessionStorage.setItem("dt:chat:entry-concept", entryConceptId);
+    }
+  }, [entryCourseId, entryConceptId]);
+
+  const attachedRef = useRef<{
+    sessionId: string;
+    courseId: string;
+    conceptId: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const sessionId = state.sessionId;
+    // When the URL names a session, wait until it has loaded before attaching;
+    // attaching on the null draft would create a spurious session.
+    if (!sessionId && sessionIdParam) return;
+    const courseId = sessionStorage.getItem("dt:chat:entry-course") || "";
+    const conceptId = sessionStorage.getItem("dt:chat:entry-concept") || "";
+    if (!courseId || !conceptId) return;
+    if (
+      attachedRef.current?.sessionId === sessionId &&
+      attachedRef.current?.courseId === courseId &&
+      attachedRef.current?.conceptId === conceptId
+    ) {
+      return;
+    }
+
+    // A course-aware entry with no real session yet: establish one server-side
+    // through the attach endpoint (which creates the session when missing)
+    // and attach the card to it.
+    const targetSessionId =
+      sessionId ||
+      (`cp_${typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : Math.random().toString(36).slice(2)}`);
+
+    void attachChatPracticeCard({
+      session_id: targetSessionId,
+      course_id: courseId,
+      concept_id: conceptId,
+    })
+      .then(async ({ session_id: attachedSessionId }) => {
+        const resolved = attachedSessionId || targetSessionId;
+        // Refresh the persisted transcript so the newly attached card is part
+        // of the rendered timeline on this and any tab sharing the session.
+        await loadSession(resolved);
+        sessionStorage.removeItem("dt:chat:entry-course");
+        sessionStorage.removeItem("dt:chat:entry-concept");
+        attachedRef.current = {
+          sessionId: resolved,
+          courseId,
+          conceptId,
+        };
+        // A brand-new course-aware chat lands on /chat (draft); move it to the
+        // real session so the card lives at /chat/{sessionId}.
+        if (!sessionId) {
+          void router.replace(
+            scopedUrl(`/chat/${encodeURIComponent(resolved)}`, state.workspaceId || ""),
+            { scroll: false },
+          );
+        }
+      })
+      .catch(() => {
+        // A practice-card attach must never break opening a conversation. The
+        // card component surfaces its own load/resolve errors.
+      });
+  }, [state.sessionId, sessionIdParam, loadSession, router, state.workspaceId]);
 
   const refreshKnowledgeBases = useCallback(
     async (options?: { force?: boolean }) => {
@@ -2720,8 +2807,8 @@ export default function ChatWorkspace() {
                 <div className="flex w-full flex-1 min-h-0 items-end justify-center overflow-hidden pb-14 animate-fade-in px-6">
                   <div className="w-full max-w-[960px] flex items-center justify-center gap-4">
                     <img
-                      src="/brand/black-logo.png"
-                      alt="DeepTutor"
+                      src="/brand/lernfaro-logo.svg"
+                      alt="Lernfaro"
                       width={40}
                       height={40}
                       className="h-10 w-10 select-none dark:invert"

@@ -92,6 +92,7 @@ import {
   extractAskUserPayload,
   extractMessageSegments,
   leadingTraceEvents,
+  type CoursePracticeCardData,
   type MessageSegment,
 } from "@/components/chat/home/AskUserOptions";
 import {
@@ -150,6 +151,10 @@ const MasterySourcePages = dynamic(
 );
 const MasteryHandoffCards = dynamic(
   () => import("@/components/chat/home/MasteryHandoffCard").then(module => module.MasteryHandoffCards),
+  { ssr: false },
+);
+const CoursePracticeCard = dynamic(
+  () => import("@/components/chat/CoursePracticeCard"),
   { ssr: false },
 );
 const QuizViewer = dynamic(() => import("@/components/quiz/QuizViewer"), {
@@ -241,15 +246,17 @@ function processContentKey(
 ): string {
   return segments
     .map((seg) =>
-      seg.kind === "ask_user"
-        ? `q${seg.key}:${JSON.stringify(seg.data)}`
-        : settled
-          ? seg.key
-          : seg.kind === "text"
-            ? `t${seg.key}:${seg.text.length}`
-            : seg.kind === "trace"
-              ? `r${seg.key}:${seg.events.length}`
-              : seg.key,
+      seg.kind === "course_practice"
+        ? `cp${seg.key}`
+        : seg.kind === "ask_user"
+          ? `q${seg.key}:${JSON.stringify(seg.data)}`
+          : settled
+            ? seg.key
+            : seg.kind === "text"
+              ? `t${seg.key}:${seg.text.length}`
+              : seg.kind === "trace"
+                ? `r${seg.key}:${seg.events.length}`
+                : seg.key,
     )
     .join("|");
 }
@@ -480,6 +487,7 @@ function buildMessageBlocks(
     if (
       (segment.kind === "ask_user" && !segment.data.resolved) ||
       segment.kind === "mastery_question" ||
+      segment.kind === "course_practice" ||
       // A presented lesson page is part of the lesson, not working-out.
       segment.kind === "source_view" ||
       // The learner's own words are conversation, not working-out to fold.
@@ -1279,6 +1287,8 @@ export const AssistantMessage = memo(function AssistantMessage({
                 data={block.segment.data}
                 onSubmit={submitReply}
               />
+            ) : block.segment.kind === "course_practice" ? (
+              <CoursePracticeCard key={block.key} data={block.segment.data} />
             ) : block.segment.kind === "user_input" ? (
               <SentMidTurn key={block.key} messages={block.segment.messages} />
             ) : null

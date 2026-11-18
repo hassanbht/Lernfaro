@@ -530,6 +530,200 @@ export const lessonEvidence = (id: string, lessonId: string) =>
     `/courses/${encodeURIComponent(id)}/lessons/${encodeURIComponent(lessonId)}/evidence`
   )
 
+export interface StartLearningResult {
+  status: string
+  path_id: string
+  created: boolean
+  source_course_id: string
+  source_course_revision: number
+}
+
+export const startCourseLearning = (id: string, body: { revision_id?: number } = {}) =>
+  request<StartLearningResult>(`/courses/${encodeURIComponent(id)}/learning-path`, json(body))
+
+/**
+ * What one objective's fate would be in a proposed course-revision update.
+ * `retained` keeps the learner's state, `reset` starts the objective over,
+ * `unresolved` means the server could not decide and refuses to guess.
+ */
+export type RevisionUpdateOutcome = 'retained' | 'reset' | 'added' | 'removed' | 'unresolved'
+
+export interface PlannedObjective {
+  outcome: RevisionUpdateOutcome
+  objective_id: string
+  previous_objective_id: string
+  name: string
+  previous_name: string
+  module_id: string
+  module_title: string
+  previous_module_id: string
+  course_module_id: string
+  course_concept_id: string
+  note: string
+}
+
+export interface RevisionUpdatePlan {
+  path_id: string
+  course_id: string
+  from_revision: number
+  to_revision: number
+  policy_version: string
+  state: 'current' | 'update_available' | 'update_blocked'
+  base_revision: number
+  objectives: PlannedObjective[]
+  counts: Record<string, number>
+  blockers: string[]
+  preview_token: string
+}
+
+export interface RevisionUpdateResult {
+  status: string
+  applied: boolean
+  reason: string
+  path_id: string
+  source_course_revision: number
+  path_revision: number
+}
+
+/** Read-only: nothing is created, graded or written by a preview. */
+export const previewRevisionUpdate = (id: string) =>
+  request<{ status: string; plan: RevisionUpdatePlan }>(
+    `/courses/${encodeURIComponent(id)}/learning-path/revision-update`
+  )
+
+/** Applies a reviewed preview. The server recomputes the plan and its token. */
+export const confirmRevisionUpdate = (id: string, body: { target_revision: number; preview_token: string; update_id: string }) =>
+  request<RevisionUpdateResult>(
+    `/courses/${encodeURIComponent(id)}/learning-path/revision-update`,
+    json(body)
+  )
+
+/** Whether practice generation is enabled here, and by which provider. */
+export interface CoursePracticeStatus {
+  enabled: boolean
+  reason: string
+  provider: string
+  model: string
+  languages: string[]
+  test_provider: boolean
+}
+
+/**
+ * The real state of one concept's practice, derived from persisted entities.
+ * `published` means an item pinned to the *current* revision exists; a draft is
+ * never coverage, and an item from an older revision needs review.
+ */
+export type PracticeReadinessState =
+  | 'no_practice'
+  | 'no_evidence'
+  | 'ambiguous'
+  | 'draft_pending'
+  | 'draft_rejected'
+  | 'published'
+  | 'needs_revision_review'
+
+export interface PracticeUnit {
+  module_id: string
+  module_title: string
+  concept_id: string
+  concept_name: string
+  objective_texts: string[]
+  knowledge_point_id: string
+  evidence_count: number
+  published_count: number
+  stale_count: number
+  draft_count: number
+  state: PracticeReadinessState
+}
+
+export interface PracticeReadiness {
+  course_id: string
+  course_revision: number
+  path_id: string
+  path_exists: boolean
+  total_concepts: number
+  with_published: number
+  awaiting_review: number
+  without_evidence: number
+  ambiguous: number
+  needs_revision_review: number
+  counts: Record<string, number>
+  units: PracticeUnit[]
+}
+
+/** A generated draft, with the proposed key: the creator is the reviewer. */
+export interface CoursePracticeDraft {
+  draft_id: string
+  batch_id: string
+  objective_id: string
+  language: string
+  prompt: string
+  options: { text: string; correct: boolean }[]
+  explanation: string
+  hints: string[]
+  difficulty: string
+  evidence: { page: number; quote: string; status: string; document: string }[]
+  source: { kind: string; document: string; pages: number[] }
+  course_context: Record<string, unknown>
+  status: string
+  source_status: string
+  edited: boolean
+  approved_item_id: string
+  revision: number
+  generation: { provider_id: string; model_id: string; test_provider: boolean }
+  created_at: number
+  updated_at: number
+}
+
+export const coursePracticeStatus = (id: string) =>
+  request<CoursePracticeStatus>(`/courses/${encodeURIComponent(id)}/practice/status`)
+export const coursePracticeReadiness = (id: string) =>
+  request<PracticeReadiness>(`/courses/${encodeURIComponent(id)}/practice/readiness`)
+export const listCoursePracticeDrafts = (id: string, includeClosed = false) =>
+  request<{ path_id: string; drafts: CoursePracticeDraft[] }>(
+    `/courses/${encodeURIComponent(id)}/practice/drafts${includeClosed ? '?include_closed=true' : ''}`
+  )
+
+/** Draft practice for one published concept. Nothing becomes learner-visible. */
+export const generateCoursePractice = (
+  id: string,
+  body: { module_id: string; concept_id: string; language: string; count?: number; request_id: string }
+) => request<{ path_id: string; drafts: CoursePracticeDraft[] }>(
+  `/courses/${encodeURIComponent(id)}/practice/drafts`,
+  json(body)
+)
+
+export const updateCoursePracticeDraft = (
+  id: string,
+  draftId: string,
+  body: {
+    revision: number
+    objective_id: string
+    prompt: string
+    options: { text: string; correct: boolean }[]
+    explanation: string
+    hints: string[]
+    difficulty: string
+    evidence: { page: number; quote: string }[]
+  }
+) =>
+  request<{ draft: CoursePracticeDraft }>(
+    `/courses/${encodeURIComponent(id)}/practice/drafts/${encodeURIComponent(draftId)}`,
+    json(body, 'PATCH')
+  )
+
+export const approveCoursePracticeDraft = (id: string, draftId: string) =>
+  request<{ draft: CoursePracticeDraft; item_id: string }>(
+    `/courses/${encodeURIComponent(id)}/practice/drafts/${encodeURIComponent(draftId)}/approve`,
+    json({})
+  )
+
+export const rejectCoursePracticeDraft = (id: string, draftId: string) =>
+  request<{ draft: CoursePracticeDraft }>(
+    `/courses/${encodeURIComponent(id)}/practice/drafts/${encodeURIComponent(draftId)}/reject`,
+    json({})
+  )
+
 /** A request id the server can treat as idempotent across a double click. */
 export function newRequestId(prefix: string): string {
   const random = globalThis.crypto?.randomUUID?.()

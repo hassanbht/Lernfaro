@@ -76,20 +76,20 @@ class AnthropicProvider(LLMProvider):
 
     @classmethod
     def _handle_error(cls, e: Exception) -> LLMResponse:
-        payload = (
-            getattr(e, "body", None)
-            or getattr(e, "doc", None)
-            or getattr(getattr(e, "response", None), "text", None)
+        """No provider body or exception text is retained (Phase 4.46)."""
+
+        from deeptutor.services.llm.error_mapping import classify_provider_failure
+
+        status = getattr(e, "status_code", None) or getattr(
+            getattr(e, "response", None), "status_code", None
         )
-        payload_text = (
-            payload if isinstance(payload, str) else str(payload) if payload is not None else ""
+        status = status if isinstance(status, int) and not isinstance(status, bool) else None
+        return LLMResponse(
+            content=None,
+            finish_reason="error",
+            error_status=status,
+            error_category=classify_provider_failure(e, status=status),
         )
-        msg = (
-            f"Error: {payload_text.strip()[:500]}"
-            if payload_text.strip()
-            else f"Error calling LLM: {e}"
-        )
-        return LLMResponse(content=msg, finish_reason="error")
 
     @staticmethod
     def _strip_prefix(model: str) -> str:
@@ -611,8 +611,10 @@ class AnthropicProvider(LLMProvider):
             return self._parse_response(response)
         except asyncio.TimeoutError:
             return LLMResponse(
-                content=f"Error calling LLM: stream stalled for more than {idle_timeout_s} seconds",
+                content=None,
                 finish_reason="error",
+                error_category="provider_timeout",
+                error_hint=f"stream stalled after {idle_timeout_s}s",
             )
         except Exception as e:
             return self._handle_error(e)

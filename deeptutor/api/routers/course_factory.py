@@ -17,12 +17,20 @@ import asyncio
 import re
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
 
 from deeptutor.learning.course_factory import generator as course_generator
+from deeptutor.learning.course_factory import revision_update as revision_updates
 from deeptutor.learning.course_factory import service, sources
-from deeptutor.learning.course_factory.store import CourseStore
+from deeptutor.api.routers.auth import require_auth
+from deeptutor.learning.course_factory.store import CourseStore, CourseNotFound
+from deeptutor.learning import practice_authoring, question_drafting
+from deeptutor.learning.course_factory import practice as course_practice
+from deeptutor.learning.service import LearningService
+from deeptutor.learning.storage import LearningStore
+from deeptutor.multi_user.context import user_from_token_payload
+from deeptutor.multi_user.paths import user_context
 
 router = APIRouter()
 
@@ -105,6 +113,8 @@ def _check(value: str) -> str:
 
 
 async def _run(func, *args, **kwargs) -> Any:
+    """Run a blocking service call off the event loop and map its refusals."""
+
     try:
         return await asyncio.to_thread(func, *args, **kwargs)
     except service.CourseFactoryError as exc:
@@ -112,8 +122,30 @@ async def _run(func, *args, **kwargs) -> Any:
             status_code=exc.status,
             detail={"code": exc.code, "field": exc.field, "message": str(exc)},
         ) from exc
+    except practice_authoring.AuthoringError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={"code": exc.code, "field": exc.field, "message": str(exc)},
+        ) from exc
     except CourseStoreError as exc:
         raise HTTPException(status_code=exc.status, detail={"message": str(exc)}) from exc
+
+
+async def _run_coro(coro):
+    """The same refusal mapping for an async service call."""
+
+    try:
+        return await coro
+    except service.CourseFactoryError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={"code": exc.code, "field": exc.field, "message": str(exc)},
+        ) from exc
+    except practice_authoring.AuthoringError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={"code": exc.code, "field": exc.field, "message": str(exc)},
+        ) from exc
 
 
 def _import_store_error():
@@ -184,7 +216,9 @@ def _source_options() -> dict[str, Any]:
                 }
             )
             continue
-        index_state = sources.indexing_state(getattr(manifest, "status", ""))
+        index_state = getattr(manifest, "indexing_state", "") or sources.indexing_state(
+            getattr(manifest, "status", "")
+        )
         kb_name = name or str(getattr(manifest, "name", "") or "")
         if not manifest.enumerable:
             # Not an empty KB: its document set is unknown, so reporting "no
@@ -466,3 +500,292 @@ async def learner_course(course_id: str) -> dict[str, Any]:
     store = _store()
     course = await _run(store.load, _check(course_id))
     return await _run(service.learner_view, course)
+
+
+
+# --------------------------------------------------------------------------
+# Practice authoring: drafts grounded in this course's own verified evidence
+# --------------------------------------------------------------------------
+
+
+class CoursePracticeGenerateRequest(_Strict):
+    #: Stable course identities, not learning-path ids: the server resolves the
+    #: KnowledgePoint itself, after checking the concept is unique.
+    module_id: str = Field(min_length=1, max_length=160)
+    concept_id: str = Field(min_length=1, max_length=160)
+    language: str = Field(min_length=2, max_length=16)
+    count: int = Field(default=2, ge=1, le=question_drafting.MAX_QUESTIONS)
+    request_id: str = Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")
+
+
+@router.get("/courses/{course_id}/practice/status")
+async def course_practice_status(course_id: str) -> dict[str, Any]:
+    """Whether practice generation is enabled here. Reads configuration only."""
+
+    await _run(_store().load, _check(course_id))
+    return question_drafting.drafting_status()
+
+
+@router.get("/courses/{course_id}/practice/readiness")
+async def course_practice_readiness(course_id: str) -> dict[str, Any]:
+    """Which objectives have usable practice, derived from persisted state."""
+
+    def work() -> dict[str, Any]:
+        course = _store().load(_check(course_id))
+        return course_practice.readiness(course, LearningService(LearningStore()))
+
+    return await _run(work)
+
+
+@router.post("/courses/{course_id}/practice/drafts", status_code=201)
+async def generate_course_practice(
+    course_id: str, body: CoursePracticeGenerateRequest
+) -> dict[str, Any]:
+    """Draft practice for one published objective. Nothing becomes learner-visible."""
+
+    return await _run_coro(
+        course_practice.generate(
+            _store(),
+            _check(course_id),
+            module_id=body.module_id,
+            concept_id=body.concept_id,
+            language=body.language,
+            count=body.count,
+            request_id=body.request_id,
+        )
+    )
+
+
+class CoursePracticeDraftUpdateRequest(_Strict):
+    revision: int = Field(ge=1)
+    objective_id: str = Field(default="", max_length=128)
+    prompt: str = Field(max_length=practice_authoring.MAX_PROMPT * 2)
+    options: list[dict[str, Any]] = Field(max_length=8)
+    explanation: str = Field(max_length=practice_authoring.MAX_EXPLANATION * 2)
+    hints: list[Annotated[str, Field(max_length=practice_authoring.MAX_HINT * 2)]] = Field(
+        default_factory=list, max_length=4
+    )
+    difficulty: str | None = Field(default=None, max_length=16)
+    evidence: list[dict[str, Any]] = Field(default_factory=list, max_length=3)
+
+
+def _draft_work(course_id: str, draft_id: str, action):
+    """Load this account's course, derive its path and run one canonical action."""
+
+    course = _store().load(_check(course_id))
+    path_id = course_practice.course_path_id(course.id)
+    return action(LearningService(LearningStore()), path_id, draft_id)
+
+
+@router.patch("/courses/{course_id}/practice/drafts/{draft_id}")
+async def update_course_practice_draft(
+    course_id: str, draft_id: str, body: CoursePracticeDraftUpdateRequest
+) -> dict[str, Any]:
+    """Save the creator's edits. Re-validated on the server like any authored item."""
+
+    options = [
+        (str(item.get("text") or ""), bool(item.get("correct")))
+        for item in body.options
+        if isinstance(item, dict)
+    ]
+    evidence = [
+        (int(item.get("page") or 0), str(item.get("quote") or ""))
+        for item in body.evidence
+        if isinstance(item, dict)
+    ]
+
+    def work():
+        def action(learning, path_id, wanted):
+            draft = next(
+                (d for d in (learning.store.load(path_id).question_drafts or []) if d.draft_id == wanted),
+                None,
+            )
+            if draft is None:
+                raise course_practice.CoursePracticeNotFound("draft_not_found", "That draft was not found.")
+            return {
+                "draft": question_drafting.update_draft(
+                    learning,
+                    path_id=path_id,
+                    draft_id=wanted,
+                    expected_revision=body.revision,
+                    prompt=body.prompt,
+                    options=options,
+                    explanation=body.explanation,
+                    hints=body.hints,
+                    difficulty=body.difficulty,
+                    objective_id=body.objective_id or draft.knowledge_point_id,
+                    evidence=evidence,
+                )
+            }
+
+        return _draft_work(course_id, draft_id, action)
+
+    return await _run(work)
+
+
+@router.post("/courses/{course_id}/practice/drafts/{draft_id}/approve")
+async def approve_course_practice_draft(course_id: str, draft_id: str) -> dict[str, Any]:
+    """Publish a reviewed draft as a practice item; no attempt and no mastery change."""
+
+    return await _run(
+        lambda: _draft_work(
+            course_id,
+            draft_id,
+            lambda learning, path_id, wanted: question_drafting.approve_draft(
+                learning, path_id=path_id, draft_id=wanted, expected_revision=None
+            ),
+        )
+    )
+
+
+@router.post("/courses/{course_id}/practice/drafts/{draft_id}/reject")
+async def reject_course_practice_draft(course_id: str, draft_id: str) -> dict[str, Any]:
+    return await _run(
+        lambda: _draft_work(
+            course_id,
+            draft_id,
+            lambda learning, path_id, wanted: {
+                "draft": question_drafting.reject_draft(learning, path_id, wanted)
+            },
+        )
+    )
+
+
+@router.get("/courses/{course_id}/practice/drafts")
+async def list_course_practice_drafts(
+    course_id: str, include_closed: bool = False
+) -> dict[str, Any]:
+    """This course's drafts, with the proposed key: the creator reviews them."""
+
+    def work() -> dict[str, Any]:
+        course = _store().load(_check(course_id))
+        path_id = course_practice.course_path_id(course.id)
+        return {
+            "path_id": path_id,
+            "drafts": course_practice.list_course_drafts(
+                LearningService(LearningStore()), path_id, course.id, include_closed=include_closed
+            ),
+        }
+
+    return await _run(work)
+
+
+class StartLearningRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision_id: int | None = None
+
+
+@router.post("/courses/{course_id}/learning-path")
+async def start_course_learning(
+    course_id: str, body: StartLearningRequest, current=Depends(require_auth)
+) -> dict[str, Any]:
+    """Explicitly start learning a published course (learner-initiated).
+
+    Creates or retrieves the learner's course-linked Adaptive Learning path,
+    building Knowledge Points with stable CourseConceptRefs from the published
+    revision. Idempotent per (learner, course), including concurrent requests.
+    """
+
+    identity = user_from_token_payload(current)
+    with user_context(identity):
+        course_store = CourseStore()
+        try:
+            course = course_store.load(_check(course_id))
+        except CourseNotFound:
+            raise HTTPException(status_code=404, detail="Course not found.") from None
+
+        # Published revision selection.
+        if body.revision_id is not None:
+            try:
+                revision = course.revision(body.revision_id)
+            except KeyError:
+                raise HTTPException(status_code=422, detail="Revision not found.") from None
+        else:
+            revision = course.published()
+        if revision is None or revision.state != "published" or not course.published_revision:
+            raise HTTPException(status_code=409, detail="Course is not published.")
+        if revision.number != course.published_revision:
+            raise HTTPException(status_code=409, detail="Requested revision is not published.")
+
+        path_id, created = service.ensure_learning_path(course, revision)
+        return {
+            "status": "ok",
+            "path_id": path_id,
+            "created": created,
+            "source_course_id": course.id,
+            "source_course_revision": revision.number,
+        }
+
+
+class RevisionUpdateConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target_revision: int = Field(ge=1)
+    #: Digest of the preview the learner reviewed. Recomputed server-side; a
+    #: value the client made up never matches.
+    preview_token: str = Field(min_length=1, max_length=128)
+    update_id: str = Field(min_length=1, max_length=160)
+
+
+def _revision_update_plan(course_id: str) -> dict[str, Any]:
+    """Describe this learner's pending update. Reads only; writes nothing."""
+
+    try:
+        updater = revision_updates.RevisionUpdateService(LearningStore(), CourseStore())
+        plan = updater.preview(
+            _check(course_id), revision_updates.course_path_id(_check(course_id))
+        )
+    except revision_updates.RevisionUpdateError as exc:
+        raise HTTPException(
+            status_code=exc.status, detail={"code": exc.code, "message": str(exc)}
+        ) from None
+    return plan.model_dump(mode="json")
+
+
+@router.get("/courses/{course_id}/learning-path/revision-update")
+async def preview_revision_update(
+    course_id: str, current=Depends(require_auth)
+) -> dict[str, Any]:
+    """What updating this learner's path to the published revision would change.
+
+    No path is created, nothing is graded, no state is written: the learner has
+    to confirm the returned token explicitly before anything moves.
+    """
+
+    identity = user_from_token_payload(current)
+    with user_context(identity):
+        plan = _revision_update_plan(course_id)
+    return {"status": "ok", "plan": plan}
+
+
+@router.post("/courses/{course_id}/learning-path/revision-update")
+async def confirm_revision_update(
+    course_id: str,
+    body: RevisionUpdateConfirmRequest,
+    current=Depends(require_auth),
+) -> dict[str, Any]:
+    """Apply a reviewed update atomically, or refuse and change nothing.
+
+    Only the currently published revision may be the target. The token must
+    still match the plan recomputed from persisted state, and repeating an
+    update that already landed is a no-op rather than a second migration.
+    """
+
+    identity = user_from_token_payload(current)
+    with user_context(identity):
+        try:
+            updater = revision_updates.RevisionUpdateService(
+                LearningStore(), CourseStore()
+            )
+            progress, summary = updater.confirm(
+                _check(course_id),
+                revision_updates.course_path_id(_check(course_id)),
+                target_revision=body.target_revision,
+                preview_token=body.preview_token,
+                update_id=body.update_id,
+            )
+        except revision_updates.RevisionUpdateError as exc:
+            raise HTTPException(
+                status_code=exc.status,
+                detail={"code": exc.code, "message": str(exc)},
+            ) from None
+    return {"status": "ok", **summary, "path_revision": int(progress.version)}

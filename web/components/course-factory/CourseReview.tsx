@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
 import {
   AlertCircle,
@@ -16,21 +17,26 @@ import {
 import { LearningErrorState, LearningShell } from '@/components/learning/LearningShell'
 import { BookStructurePanel } from '@/components/course-factory/BookStructurePanel'
 import { LessonEvidence } from '@/components/course-factory/LessonEvidence'
+import { CoursePracticePanel } from '@/components/course-factory/CoursePracticePanel'
 import {
   addCourseSource,
   approveLesson,
   approveOutline,
+  confirmRevisionUpdate,
+  CourseFactoryError,
   discardSupersededLessons,
   generateLessons,
   generateOutline,
   getCourse,
   learnerCourse,
   newRequestId,
+  previewRevisionUpdate,
   publishCourse,
   rejectLesson,
   removeCourseSource,
   reviseCourse,
   sourceOptions,
+  startCourseLearning,
   updateLesson,
   updateOutline,
   type Course,
@@ -39,6 +45,8 @@ import {
   type Lesson,
   type OutlineModule,
   type Prerequisite,
+  type RevisionUpdateOutcome,
+  type RevisionUpdatePlan,
   type SourceOption,
 } from '@/lib/course-factory-api'
 import {
@@ -47,6 +55,7 @@ import {
   lessonStateLabel,
   toneClass,
 } from '@/lib/course-factory-display'
+import { fetchAllProgress } from '@/lib/learning-api'
 
 /** A citation plus the title of the document it was located in. */
 type EvidenceItem = Evidence & { label: string }
@@ -61,11 +70,33 @@ type EvidenceItem = Evidence & { label: string }
  */
 export function CourseReview({ courseId }: { courseId: string }) {
   const { t } = useTranslation()
+  const router = useRouter()
   const [course, setCourse] = useState<Course | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [published, setPublished] = useState<LearnerModule[] | null>(null)
   const [publicTitle, setPublicTitle] = useState('')
+  const [linkedPathId, setLinkedPathId] = useState<string | null>(null)
+  const [linkedRevision, setLinkedRevision] = useState<number>(0)
+  const [starting, setStarting] = useState(false)
+  const [updatePlan, setUpdatePlan] = useState<RevisionUpdatePlan | null>(null)
+  const [updateBusy, setUpdateBusy] = useState(false)
+  const [updateConfirming, setUpdateConfirming] = useState(false)
+  const [updateError, setUpdateError] = useState('')
+  const [updateNotice, setUpdateNotice] = useState('')
+  // Opening or closing the preview unmounts the button that had keyboard focus,
+  // so without these the focus falls back to <body> and the next Tab restarts at
+  // the top of the page instead of continuing where the person was.
+  const reviewUpdateRef = useRef<HTMLButtonElement | null>(null)
+  const updatePanelRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!updatePlan) return
+    // Land on "Keep current version", not on the destructive confirm: a stray
+    // Enter right after the panel appears must not migrate the path.
+    const buttons = updatePanelRef.current?.querySelectorAll<HTMLElement>('button')
+    buttons?.[buttons.length - 1]?.focus()
+  }, [updatePlan])
 
   const refresh = useCallback(async () => {
     try {
@@ -76,8 +107,20 @@ export function CourseReview({ courseId }: { courseId: string }) {
         const learner = await learnerCourse(courseId).catch(() => null)
         setPublished(learner?.modules ?? null)
         setPublicTitle(learner?.title ?? '')
+        // Read-only lookup of an existing learner path; never creates one.
+        try {
+          const all = await fetchAllProgress()
+          const match = all.summaries.find(s => s.source_course_id === courseId)
+          setLinkedPathId(match?.book_id ?? null)
+          setLinkedRevision(match?.source_course_revision ?? 0)
+        } catch {
+          setLinkedPathId(null)
+          setLinkedRevision(0)
+        }
       } else {
         setPublished(null)
+        setLinkedPathId(null)
+        setLinkedRevision(0)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -103,6 +146,63 @@ export function CourseReview({ courseId }: { courseId: string }) {
     },
     [refresh]
   )
+
+  // A revision update is explicit at every step: the learner opens a read-only
+  // preview, and nothing about their path changes until they confirm it.
+  const openUpdatePreview = useCallback(async () => {
+    setUpdateBusy(true)
+    setUpdateError('')
+    setUpdateNotice('')
+    try {
+      const result = await previewRevisionUpdate(courseId)
+      setUpdatePlan(result.plan)
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setUpdateBusy(false)
+    }
+  }, [courseId])
+
+  const discardUpdatePreview = useCallback(() => {
+    setUpdatePlan(null)
+    setUpdateError('')
+    requestAnimationFrame(() => reviewUpdateRef.current?.focus())
+  }, [])
+
+  const confirmUpdate = useCallback(async () => {
+    if (!updatePlan || updateConfirming) return
+    setUpdateConfirming(true)
+    setUpdateError('')
+    try {
+      const result = await confirmRevisionUpdate(courseId, {
+        target_revision: updatePlan.to_revision,
+        preview_token: updatePlan.preview_token,
+        update_id: newRequestId('revision-update'),
+      })
+      setUpdatePlan(null)
+      setUpdateNotice(
+        result.applied
+          ? t('Learning path updated to revision {{number}}.', {
+              number: result.source_course_revision,
+            })
+          : t('Your learning path was already on the published revision.')
+      )
+      // Re-read the path binding so this section shows the new revision.
+      await refresh()
+    } catch (err) {
+      const code = err instanceof CourseFactoryError ? err.code : ''
+      const key = revisionUpdateBlockerKey(code)
+      setUpdateError(
+        key ? t(key) : err instanceof Error ? err.message : String(err)
+      )
+      // A stale preview cannot be retried: review the update again.
+      if (code === 'stale_preview' || code === 'published_revision_changed') {
+        setUpdatePlan(null)
+      }
+    } finally {
+      setUpdateConfirming(false)
+    }
+  }, [courseId, refresh, t, updateConfirming, updatePlan])
 
   if (!course) {
     return (
@@ -219,6 +319,96 @@ export function CourseReview({ courseId }: { courseId: string }) {
           <LessonsPanel course={course} busy={busy} can={can} run={run} evidence={evidence} />
         </>
       )}
+
+      {course.published_revision > 0 && (
+        <section aria-labelledby="start-learning" className="mt-6 rounded-xl border border-[var(--border)] p-4">
+          <h2 id="start-learning" className="text-[13.5px] font-semibold">
+            {t('Adaptive Learning')}
+          </h2>
+          {linkedPathId ? (
+            <div className="mt-2 grid gap-2">
+              <p className="text-xs text-[var(--muted-foreground)]" role="status">
+                {linkedRevision === course.published_revision
+                  ? t('Your learning path is on the published revision.')
+                  : t(
+                      'Course updated — your learning path keeps the earlier revision until you review the update.'
+                    )}
+              </p>
+              {updateNotice && (
+                <p aria-live="polite" role="status" className="text-xs">
+                  {updateNotice}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  href={`/learning/mastery/${encodeURIComponent(linkedPathId)}`}
+                  className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-[var(--foreground)] px-3 py-1.5 text-sm font-medium text-[var(--background)]"
+                >
+                  {t('Continue Learning')}
+                </Link>
+                {linkedRevision !== course.published_revision && !updatePlan && (
+                  <button
+                    type="button"
+                    ref={reviewUpdateRef}
+                    onClick={() => void openUpdatePreview()}
+                    disabled={updateBusy}
+                    aria-busy={updateBusy}
+                    className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm hover:bg-[var(--muted)]/60 disabled:opacity-40"
+                  >
+                    {updateBusy ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <Sparkles size={14} />
+                    )}
+                    {t('Review update')}
+                  </button>
+                )}
+              </div>
+              {updateError && !updatePlan && (
+                <p role="alert" className={`text-xs ${toneClass('error')}`}>
+                  {updateError}
+                </p>
+              )}
+              {updatePlan && (
+                <div ref={updatePanelRef}>
+                  <RevisionUpdatePreview
+                    plan={updatePlan}
+                    confirming={updateConfirming}
+                    error={updateError}
+                    onConfirm={() => void confirmUpdate()}
+                    onCancel={discardUpdatePreview}
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="mt-2">
+              <button
+                type="button"
+                disabled={starting || Boolean(busy)}
+                onClick={async () => {
+                  setStarting(true)
+                  setError('')
+                  try {
+                    const result = await startCourseLearning(courseId)
+                    router.push(`/learning/mastery/${encodeURIComponent(result.path_id)}`)
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err))
+                  } finally {
+                    setStarting(false)
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--foreground)] px-3 py-1.5 text-sm font-medium text-[var(--background)] disabled:opacity-40"
+              >
+                {starting ? <Loader2 size={14} className="animate-spin" /> : null}
+                {t('Start Learning This Course')}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      <CoursePracticePanel courseId={courseId} />
 
       {published && (
         <section aria-labelledby="published-course" className="mt-10">
@@ -1293,6 +1483,189 @@ function PublishedPreview({ modules }: { modules: LearnerModule[] }) {
           </details>
         </article>
       ))}
+    </div>
+  )
+}
+
+/**
+ * The server's stable refusal codes, as localization keys.
+ *
+ * A code the browser does not know falls through to the server's own message,
+ * which is deliberately generic and never claims the update succeeded.
+ */
+function revisionUpdateBlockerKey(code: string): string {
+  switch (code) {
+    case 'path_not_linked_to_course':
+      return 'This learning path is not linked to this course.'
+    case 'no_published_revision':
+      return 'This course has no published revision yet.'
+    case 'unknown_source_revision':
+    case 'source_revision_missing':
+      return 'The revision your path started from is no longer available, so the update cannot be compared safely.'
+    case 'target_revision_missing':
+      return 'That revision does not exist.'
+    case 'target_revision_not_published':
+      return 'Only the currently published revision can be applied. A draft or superseded revision cannot be chosen.'
+    case 'target_revision_not_newer':
+      return 'Your learning path is already on a newer revision than that one.'
+    case 'published_revision_changed':
+      return 'A newer revision was published while you were reviewing. Review the update again.'
+    case 'ambiguous_continuity':
+      return 'Some objectives changed in a way this update cannot resolve safely. Nothing was changed.'
+    case 'objective_without_course_identity':
+      return 'Some objectives no longer carry a course identity, so they cannot be matched safely. Nothing was changed.'
+    case 'duplicate_course_identity':
+      return 'This learning path has duplicate course identities, so the update was stopped. Nothing was changed.'
+    case 'active_interaction':
+      return 'Finish or leave the practice question in progress, then review the update again.'
+    case 'pending_question':
+      return 'Answer or skip the open question, then review the update again.'
+    case 'stale_preview':
+      return 'Your learning path changed while you were reviewing. Review the update again.'
+    case 'identity_conflict':
+      return 'Your saved objectives no longer match the course, so nothing was changed.'
+    default:
+      return ''
+  }
+}
+
+function revisionUpdateOutcomeKey(outcome: RevisionUpdateOutcome): string {
+  switch (outcome) {
+    case 'retained':
+      return 'Kept with your progress'
+    case 'reset':
+      return 'Starts over'
+    case 'added':
+      return 'New objectives'
+    case 'removed':
+      return 'Removed from the course'
+    case 'unresolved':
+      return 'Needs a decision'
+    default:
+      return outcome
+  }
+}
+
+/**
+ * The preview of a proposed update.
+ *
+ * It never implies that all progress carries over: retained and reset are
+ * listed separately, and a blocked plan shows only the reasons, with no confirm
+ * action at all.
+ */
+function RevisionUpdatePreview({
+  plan,
+  confirming,
+  error,
+  onConfirm,
+  onCancel,
+}: {
+  plan: RevisionUpdatePlan
+  confirming: boolean
+  error: string
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  const { t } = useTranslation()
+  const blocked = plan.state === 'update_blocked'
+  const order: RevisionUpdateOutcome[] = ['retained', 'reset', 'added', 'removed', 'unresolved']
+  const groups = order
+    .map(outcome => ({
+      outcome,
+      items: plan.objectives.filter(item => item.outcome === outcome),
+    }))
+    .filter(group => group.items.length > 0)
+
+  return (
+    <div className="mt-2 grid gap-2 rounded-lg border border-[var(--border)] p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-[13px] font-semibold">
+          {blocked
+            ? t('This update cannot be applied yet')
+            : t('Update to revision {{number}}', { number: plan.to_revision })}
+        </h3>
+        <span className="text-xs text-[var(--muted-foreground)]">
+          {t('Revision {{from}} → {{to}}', {
+            from: plan.from_revision,
+            to: plan.to_revision,
+          })}
+        </span>
+      </div>
+
+      {blocked ? (
+        <ul role="alert" className={`grid gap-1 text-xs ${toneClass('error')}`}>
+          {plan.blockers.map(code => (
+            <li key={code}>
+              {t(
+                revisionUpdateBlockerKey(code) ||
+                  'The update was refused. Nothing was changed.'
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-xs text-[var(--muted-foreground)]">
+          {t(
+            'Progress is kept only for objectives whose content did not change. Anything else starts over, so some mastery may not transfer.'
+          )}
+        </p>
+      )}
+
+      <div className="grid gap-2">
+        {groups.map(group => (
+          <div key={group.outcome}>
+            <p className="text-xs font-medium">
+              {t(revisionUpdateOutcomeKey(group.outcome))} · {group.items.length}
+            </p>
+            <ul className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-[var(--muted-foreground)]">
+              {group.items.map(item => (
+                <li
+                  key={`${group.outcome}:${item.objective_id || item.previous_objective_id}:${item.course_concept_id}`}
+                >
+                  {item.name || item.previous_name}
+                  {item.previous_name && item.name && item.previous_name !== item.name
+                    ? ` (${t('was: {{name}}', { name: item.previous_name })})`
+                    : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+
+      {error && (
+        <p role="alert" className={`text-xs ${toneClass('error')}`}>
+          {error}
+        </p>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        {!blocked && (
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={confirming}
+            aria-busy={confirming}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--foreground)] px-3 py-1.5 text-sm font-medium text-[var(--background)] disabled:opacity-40"
+          >
+            {confirming ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <Check size={14} />
+            )}
+            {confirming ? t('Applying update…') : t('Confirm update')}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={confirming}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-40"
+        >
+          <X size={14} />
+          {blocked ? t('Close') : t('Keep current version')}
+        </button>
+      </div>
     </div>
   )
 }

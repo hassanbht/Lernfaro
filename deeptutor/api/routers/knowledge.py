@@ -3492,6 +3492,10 @@ async def upload_files(
 
         kb_entry = _load_kb_entry_or_404(manager, kb_name)
         _assert_kb_writable_or_409(kb_name, kb_entry)
+        # A sources-only KB stores files for native extraction and never builds
+        # an index, so adding files must not require an embedding model or
+        # schedule an indexing run that would fail.
+        source_only = bool(kb_entry.get("source_only"))
         kb_path = manager.get_knowledge_base_path(kb_name)
         raw_dir = kb_path / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
@@ -3518,10 +3522,13 @@ async def upload_files(
                 detail="The bound embedding model is unavailable or changed. Check the model settings or select a model to re-index this knowledge base.",
             )
         with embedding_config_scope(bound_config) if bound_config else nullcontext():
-            _assert_provider_ready(kb_provider)
-            accepted_snapshot = _freeze_append_indexing(
-                kb_name, kb_base_dir, kb_provider, image_analysis
-            )
+            if not source_only:
+                _assert_provider_ready(kb_provider)
+                accepted_snapshot = _freeze_append_indexing(
+                    kb_name, kb_base_dir, kb_provider, image_analysis
+                )
+            else:
+                accepted_snapshot = None
         _enforce_provider_formats(kb_provider, files)
         allowed_extensions = (
             set()
@@ -3540,6 +3547,36 @@ async def upload_files(
             rel_paths=rel_paths,
             dest_subdir=_sanitize_rel_subdir(dest_subdir),
         )
+        if source_only:
+            message = (
+                f"Uploaded {len(uploaded_files)} source file(s). This knowledge base "
+                "has no search index; its files stay available for native extraction."
+            )
+            manager.update_kb_status(
+                name=kb_name,
+                status="ready",
+                progress={
+                    "stage": "completed",
+                    "message": message,
+                    "percent": 100,
+                    "current": len(uploaded_files),
+                    "total": len(uploaded_files),
+                    "timestamp": datetime.now().isoformat(),
+                    "indexed_count": 0,
+                    "index_changed": False,
+                    "index_action": "none",
+                },
+            )
+            logger.info(
+                f"Saved {len(uploaded_files)} source file(s) to sources-only KB '{kb_name}'; "
+                "no vector index was built"
+            )
+            return {
+                "message": message,
+                "files": uploaded_files,
+                "task_id": None,
+                "source_only": True,
+            }
         task_id = _build_unique_task_id("kb_upload", kb_name)
         get_task_stream_manager().ensure_task(task_id)
 
@@ -3590,6 +3627,7 @@ async def create_knowledge_base(
     rel_paths: list[str] = Form(None),
     indexing_llm: str = Form(""),
     embedding_model: str = Form(""),
+    source_only: bool = Form(False),
     storage_workspace_id: str | None = Form(None),
 ):
     from contextlib import nullcontext
@@ -3646,6 +3684,7 @@ async def create_knowledge_base(
                         rel_paths,
                         indexing_llm,
                         embedding_model,
+                        source_only,
                     )
                 result["id"] = resource_id
                 return result
@@ -3668,9 +3707,33 @@ async def _create_knowledge_base_owned(
     rel_paths: list[str] = Form(None),
     indexing_llm: str = Form(""),
     embedding_model: str = Form(""),
+    source_only: bool = Form(False),
 ) -> dict[str, Any]:
     """Create a new knowledge base and initialize it with files."""
     try:
+        # Direct SDK/test callers receive FastAPI's Form marker when this
+        # optional field is omitted; only an actual submitted ``true`` selects
+        # the sources-only capability.
+        if not isinstance(source_only, bool):
+            source_only = False
+        # Direct callers (tests/SDK) may pass FastAPI's Form markers as defaults;
+        # production always receives resolved strings. Coerce so both paths work.
+        if not isinstance(name, str):
+            name = ""
+        if not isinstance(rag_provider, str) or not str(rag_provider).strip():
+            rag_provider = DEFAULT_PROVIDER
+        else:
+            rag_provider = str(rag_provider).strip()
+        if not isinstance(pageindex_mode, str):
+            pageindex_mode = ""
+        if not isinstance(search_mode, str):
+            search_mode = ""
+        if not isinstance(indexing_llm, str):
+            indexing_llm = ""
+        if not isinstance(embedding_model, str):
+            embedding_model = ""
+        if not isinstance(files, list):
+            files = []
         try:
             name = validate_knowledge_base_name(name)
         except ValueError as exc:
@@ -3682,16 +3745,46 @@ async def _create_knowledge_base_owned(
             raise HTTPException(status_code=400, detail=f"Knowledge base '{name}' already exists")
 
         rag_provider = _validate_registered_provider(rag_provider)
-        embedding_selection, embedding_config = _resolve_embedding_form(
-            embedding_model, rag_provider
-        )
+        if source_only:
+            # Sources-only is the smallest explicit capability: the KB stores
+            # and serves source files for native extraction (Course Factory),
+            # and deliberately builds no vector index. Binding an embedding
+            # model to it would be a silent downgrade in the other direction,
+            # so that combination is rejected instead of ignored.
+            from deeptutor.services.rag.embedding_binding import EMBEDDING_PROVIDERS
+
+            if str(embedding_model or "").strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "A sources-only knowledge base cannot be bound to an embedding "
+                        "model. Create an indexed knowledge base to use one."
+                    ),
+                )
+            if rag_provider not in EMBEDDING_PROVIDERS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "A sources-only knowledge base must use an engine that keeps "
+                        "local source files (llamaindex, lightrag, or graphrag)."
+                    ),
+                )
+            if str(search_mode or "").strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail="A sources-only knowledge base has no index to search.",
+                )
+            embedding_selection, embedding_config = None, None
+        else:
+            embedding_selection, embedding_config = _resolve_embedding_form(
+                embedding_model, rag_provider
+            )
         indexing_snapshot = None
-        if indexing_llm:
+        if indexing_llm and not source_only:
             raise HTTPException(
                 status_code=400,
                 detail="Configure LightRAG models in Settings; per-knowledge-base overrides are no longer supported.",
             )
-        if rag_provider == LIGHTRAG_PROVIDER:
             from deeptutor.services.embedding.config import embedding_config_scope
 
             with embedding_config_scope(embedding_config):
@@ -3710,10 +3803,11 @@ async def _create_knowledge_base_owned(
 
         from deeptutor.services.embedding.config import embedding_config_scope
 
-        with embedding_config_scope(embedding_config) if embedding_config else nullcontext():
-            _assert_provider_ready(rag_provider)
+        if not source_only:
+            with embedding_config_scope(embedding_config) if embedding_config else nullcontext():
+                _assert_provider_ready(rag_provider)
         search_mode = str(search_mode or "").strip().lower()
-        if search_mode:
+        if search_mode and not source_only:
             from deeptutor.services.rag.service import RAGService
 
             provider_entry = next(
@@ -3760,6 +3854,11 @@ async def _create_knowledge_base_owned(
         if name in manager.config.get("knowledge_bases", {}):
             manager.config["knowledge_bases"][name]["rag_provider"] = rag_provider
             manager.config["knowledge_bases"][name]["needs_reindex"] = False
+            if source_only:
+                # One explicit flag: no index is built, now or later, until the
+                # learner asks for one. Read by ``build_manifest`` so retrieval
+                # surfaces never report a ready index that does not exist.
+                manager.config["knowledge_bases"][name]["source_only"] = True
             if embedding_selection:
                 from deeptutor.services.rag.embedding_binding import binding_fields
 
@@ -3804,9 +3903,14 @@ async def _create_knowledge_base_owned(
         # Fast path: no files uploaded — create an empty KB ready for web
         # sources, GitHub sources, or later document uploads.
         if not files:
+            empty_message = (
+                "Sources-only knowledge base created (no source files yet)."
+                if source_only
+                else "Knowledge base created (no documents yet)."
+            )
             progress_tracker.update(
                 ProgressStage.COMPLETED,
-                "Knowledge base created (no documents yet).",
+                empty_message,
                 current=0,
                 total=0,
             )
@@ -3815,26 +3919,73 @@ async def _create_knowledge_base_owned(
                 status="ready",
                 progress={
                     "stage": "completed",
-                    "message": "Knowledge base created (no documents yet).",
+                    "message": empty_message,
                     "percent": 100,
                     "current": 0,
                     "total": 0,
                     "timestamp": datetime.now().isoformat(),
-                    "index_changed": True,
-                    "index_action": "create",
+                    "index_changed": False if source_only else True,
+                    "index_action": "none" if source_only else "create",
                 },
             )
             logger.info(f"KB '{name}' created (no documents yet)")
             return {
-                "message": f"Knowledge base '{name}' created (no documents yet).",
+                "message": empty_message,
                 "name": name,
                 "files": [],
                 "task_id": None,
+                **({"source_only": True} if source_only else {}),
             }
 
         uploaded_files, _ = await _save_uploaded_files_off_loop(
             files, initializer.raw_dir, allowed_extensions=allowed_extensions, rel_paths=rel_paths
         )
+
+        if source_only:
+            # Native extraction reads ``raw/`` directly; nothing is indexed, so
+            # no background task is scheduled and the task stream stays clean.
+            source_message = (
+                "Source files saved. This knowledge base has no search index; "
+                "its files stay available for native extraction."
+            )
+            progress_tracker.update(
+                ProgressStage.COMPLETED,
+                source_message,
+                current=len(uploaded_files),
+                total=len(uploaded_files),
+                indexed_count=0,
+                index_changed=False,
+                index_action="none",
+            )
+            manager.update_kb_status(
+                name=name,
+                status="ready",
+                progress={
+                    "stage": "completed",
+                    "message": source_message,
+                    "percent": 100,
+                    "current": len(uploaded_files),
+                    "total": len(uploaded_files),
+                    "timestamp": datetime.now().isoformat(),
+                    "indexed_count": 0,
+                    "index_changed": False,
+                    "index_action": "none",
+                },
+            )
+            logger.info(
+                f"KB '{name}' created as sources-only with {len(uploaded_files)} file(s); "
+                "no vector index was built"
+            )
+            return {
+                "message": (
+                    f"Knowledge base '{name}' created with {len(uploaded_files)} "
+                    "source file(s). No vector index was built."
+                ),
+                "name": name,
+                "files": uploaded_files,
+                "task_id": None,
+                "source_only": True,
+            }
 
         progress_tracker.update(
             ProgressStage.PROCESSING_DOCUMENTS,

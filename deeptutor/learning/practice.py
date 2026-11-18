@@ -345,8 +345,16 @@ def _bank(
             continue
         admit(interaction.question, interaction.updated_at)
     for item in progress.practice_items:
-        if item.status == "published":
-            admit(_item_template(progress, item), 0.0)
+        if item.status != "published":
+            continue
+        # A course-factory item is pinned to the revision it was drafted from.
+        # After a revision update it is never silently carried forward: it
+        # leaves the bank until its creator reviews it against the new one.
+        pinned = int((item.course_context or {}).get("course_revision") or 0)
+        if pinned and pinned != int(progress.source_course_revision or 0):
+            stale.add(item.knowledge_point_id)
+            continue
+        admit(_item_template(progress, item), 0.0)
     bank: dict[str, list[_BankItem]] = {}
     for question, used in seen.values():
         bank.setdefault(question.knowledge_point_id, []).append((question, used))

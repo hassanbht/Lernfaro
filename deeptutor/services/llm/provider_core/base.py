@@ -54,6 +54,16 @@ class LLMResponse:
     reasoning_content: str | None = None
     thinking_blocks: list[dict[str, Any]] | None = None
     provider_specific_fields: dict[str, Any] = field(default_factory=dict)
+    #: HTTP status behind a ``finish_reason="error"`` response. The retry loop
+    #: flattens the exception, so without this the caller cannot tell a rejected
+    #: key from a rate limit or a server fault.
+    error_status: int | None = None
+    #: Internal, provider-neutral category (see ``error_mapping``). Never derived
+    #: from provider text, so it cannot become a content channel.
+    error_category: str = ""
+    #: A short, controlled diagnostic that contains no provider content. Only
+    #: providers with a genuinely specific, safe hint set it.
+    error_hint: str = ""
 
     @property
     def has_tool_calls(self) -> bool:
@@ -384,11 +394,18 @@ class LLMProvider(ABC):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                from deeptutor.services.llm.error_mapping import classify_provider_failure
+
                 status_code = self._status_code_from_exception(exc)
                 caught_exception = exc
+                # Never place the exception text in ``content``: a provider can
+                # echo the key, the prompt or the source document there. The
+                # status and the internal category are all a caller needs.
                 response = LLMResponse(
-                    content=f"Error calling LLM: {exc}",
+                    content=None,
                     finish_reason="error",
+                    error_status=status_code,
+                    error_category=classify_provider_failure(exc, status=status_code),
                 )
 
             if response.finish_reason != "error":
@@ -427,12 +444,15 @@ class LLMProvider(ABC):
                 return response
 
             delay = delays[attempt - 1]
+            # Status and category only: the old line logged response text, which
+            # for a flattened provider failure could contain the error body.
             logger.warning(
-                "LLM transient error (attempt {}/{}), retrying in {}s: {}",
+                "LLM transient error (attempt {}/{}), retrying in {}s: status={} category={}",
                 attempt,
                 len(delays) + 1,
                 delay,
-                (response.content or "")[:120].lower(),
+                response.error_status,
+                response.error_category or "unknown",
             )
             await asyncio.sleep(delay)
 

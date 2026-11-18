@@ -173,3 +173,85 @@ def map_error(exc: Exception, provider: str | None = None) -> LLMError:
             return rule.factory(exc, provider)
 
     return LLMAPIError(str(exc), status_code=status_code, provider=provider)
+
+
+# ---------------------------------------------------------------------------
+# Internal, provider-neutral failure taxonomy
+# ---------------------------------------------------------------------------
+
+#: Stable internal categories. These are 
+#: **not** public feature codes: the learning features keep their established
+#: codes (``provider_unavailable``, ``provider_rate_limited``,
+#: ``generation_error``, ``generation_timeout``) so no UI string changes.
+PROVIDER_AUTHENTICATION = "provider_authentication"
+PROVIDER_PERMISSION = "provider_permission"
+PROVIDER_RATE_LIMIT = "provider_rate_limit"
+PROVIDER_SERVER_ERROR = "provider_server_error"
+PROVIDER_TIMEOUT = "provider_timeout"
+PROVIDER_CONNECTION = "provider_connection"
+PROVIDER_INVALID_RESPONSE = "provider_invalid_response"
+PROVIDER_REJECTED_REQUEST = "provider_rejected_request"
+PROVIDER_UNKNOWN = "provider_unknown"
+
+PROVIDER_CATEGORIES = frozenset(
+    {
+        PROVIDER_AUTHENTICATION,
+        PROVIDER_PERMISSION,
+        PROVIDER_RATE_LIMIT,
+        PROVIDER_SERVER_ERROR,
+        PROVIDER_TIMEOUT,
+        PROVIDER_CONNECTION,
+        PROVIDER_INVALID_RESPONSE,
+        PROVIDER_REJECTED_REQUEST,
+        PROVIDER_UNKNOWN,
+    }
+)
+
+
+def _http_status_of(exc: Exception | None) -> int | None:
+    if exc is None:
+        return None
+    value = getattr(exc, "status_code", None)
+    if value is None:
+        value = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and 100 <= value <= 599:
+        return value
+    return None
+
+
+def classify_provider_failure(
+    exc: Exception | None = None, *, status: int | None = None
+) -> str:
+    """One internal category for a provider failure, without any provider text.
+
+    Only the exception's *type*, HTTP status and (as a last resort) class name
+    are consulted. The exception message and response body are never read, so a
+    provider cannot influence the category by echoing content.
+    """
+
+    code = status if isinstance(status, int) and not isinstance(status, bool) else _http_status_of(exc)
+    if code == 401:
+        return PROVIDER_AUTHENTICATION
+    if code == 403:
+        return PROVIDER_PERMISSION
+    if code == 429:
+        return PROVIDER_RATE_LIMIT
+    if code in (408, 504):
+        return PROVIDER_TIMEOUT
+    if code is not None and 500 <= code <= 599:
+        return PROVIDER_SERVER_ERROR
+    if code is not None and 400 <= code <= 499:
+        return PROVIDER_REJECTED_REQUEST
+    if exc is not None:
+        if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+            return PROVIDER_TIMEOUT
+        if isinstance(exc, ConnectionError):
+            return PROVIDER_CONNECTION
+        name = type(exc).__name__.lower()
+        if "timeout" in name:
+            return PROVIDER_TIMEOUT
+        if "connection" in name or "connect" in name:
+            return PROVIDER_CONNECTION
+    return PROVIDER_UNKNOWN

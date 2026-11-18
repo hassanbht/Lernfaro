@@ -48,11 +48,11 @@ States: not_started, introduced, learning, developing, proficient, mastered, nee
 
 ## 5. Recommendation correctness
 
-Hierarchy: due review → unmet prerequisite → guardian focus (tiebreaker) → practice below gate → revisit → continue. Recommendations reference real activities, owner-scoped, published revision validated, unresolved lessons excluded, stable under unchanged state, reevaluated on new evidence.
+Hierarchy: due review → unmet prerequisite → practice below gate → revisit → continue. Recommendations reference real activities, owner-scoped, published revision validated, unresolved lessons excluded, stable under unchanged state, reevaluated on new evidence.
 
 ## 6. Guardian / adults-only audit
 
-`guardian_focus_path_ids` is an existing internal tiebreaker over `guardian_feedback`; re-verified at read time; revoked relationships contribute nothing; cannot alter mastery/grades/thresholds/difficulty. No new Guardian roles/accounts/APIs/workflows introduced. Product remains adults_only; no Child/Guardian features enabled.
+`guardian_focus_path_ids` is an existing internal tiebreaker over `guardian_feedback`; re-verified at read time; revoked relationships contribute nothing; cannot alter mastery/grades/thresholds/difficulty. No new Guardian roles/accounts/APIs/workflows introduced. Product remains adults_only; no Child/Guardian features enabled. **4.18.1 change:** `_PRIORITY_GUARDIAN_FOCUS` and `guardian_focus_path_ids()` removed from the adaptive recommendation engine; recommendations driven entirely by learner's own evidence. `SOURCE_LABEL_KEYS` no longer includes `guardian_focus`.**
 
 ## 7. API and frontend contract
 
@@ -76,6 +76,7 @@ Prior phase Chrome/Playwright evidence remains baseline. RTL/German/English pres
 
 - Adaptive mastery/recommendations/lesson_empty: 30 passed.
 - Assessment ordering: 11 passed.
+- Multi-user adaptive: 17 passed (service-layer with real accounts).
 - Typecheck/ESLint/build: not re-run in this audit session (presentation-only changes).
 
 ## 12. Security and ownership

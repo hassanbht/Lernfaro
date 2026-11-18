@@ -144,18 +144,39 @@ export interface StartResult {
   due_count?: number;
 }
 
+export interface PracticeObjectiveRef {
+  id: string;
+  name: string;
+}
+
 export class PracticeError extends Error {
   status: number;
   /** Stable machine code (e.g. `need_one_correct`); the UI localizes it. */
   code: string;
   field: string;
+  /**
+   * The objective the server says already has an unfinished question, and the
+   * objective this request selected. Both are the authenticated learner's own
+   * and are present only on conflict responses that can disclose them safely.
+   */
+  activeObjective: PracticeObjectiveRef | null;
+  selectedObjective: PracticeObjectiveRef | null;
 
-  constructor(message: string, status: number, code = "", field = "") {
+  constructor(
+    message: string,
+    status: number,
+    code = "",
+    field = "",
+    activeObjective: PracticeObjectiveRef | null = null,
+    selectedObjective: PracticeObjectiveRef | null = null,
+  ) {
     super(message);
     this.name = "PracticeError";
     this.status = status;
     this.code = code;
     this.field = field;
+    this.activeObjective = activeObjective;
+    this.selectedObjective = selectedObjective;
   }
 }
 
@@ -163,18 +184,38 @@ interface ErrorDetail {
   message: string;
   code: string;
   field: string;
+  activeObjective: PracticeObjectiveRef | null;
+  selectedObjective: PracticeObjectiveRef | null;
+}
+
+function objectiveRef(value: unknown): PracticeObjectiveRef | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const id = typeof record.id === "string" ? record.id : "";
+  const name = typeof record.name === "string" ? record.name : "";
+  if (!id && !name) return null;
+  return { id, name };
 }
 
 function extractDetail(value: unknown): ErrorDetail | null {
   if (typeof value !== "object" || value === null || !("detail" in value)) return null;
   const detail = (value as { detail: unknown }).detail;
-  if (typeof detail === "string") return { message: detail, code: "", field: "" };
+  if (typeof detail === "string")
+    return {
+      message: detail,
+      code: "",
+      field: "",
+      activeObjective: null,
+      selectedObjective: null,
+    };
   if (typeof detail === "object" && detail !== null) {
     const record = detail as Record<string, unknown>;
     return {
       message: typeof record.message === "string" ? record.message : "Request failed",
       code: typeof record.code === "string" ? record.code : "",
       field: typeof record.field === "string" ? record.field : "",
+      activeObjective: objectiveRef(record.active_objective),
+      selectedObjective: objectiveRef(record.selected_objective),
     };
   }
   return null;
@@ -190,6 +231,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       res.status,
       detail?.code ?? "",
       detail?.field ?? "",
+      detail?.activeObjective ?? null,
+      detail?.selectedObjective ?? null,
     );
   }
   return data as T;
@@ -226,6 +269,136 @@ export function submitPracticeAnswer(
     `/sessions/${encodeURIComponent(session.path_id)}/${encodeURIComponent(session.session_id)}/answer`,
     { answer },
   );
+}
+
+/**
+ * Start a guided practice session from a Visual Tutor element.
+ *
+ * The server resolves the visual element to a knowledge point in the
+ * learner's own path and starts a practice session through the existing
+ * adaptive practice path.  The client only supplies the course, revision,
+ * objective and the selected visual element; everything else is
+ * server-authoritative.
+ */
+export interface StartTutorPracticeInput {
+  course_id: string;
+  revision_id: string;
+  objective_id: string;
+  visual_element_id: string;
+  visual_element_type: "concept" | "step" | "entity";
+}
+
+export async function startTutorPractice(
+  input: StartTutorPracticeInput,
+): Promise<StartResult> {
+  const res = await apiFetch(apiUrl("/api/tutor/practice/start"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    const detail = extractDetail(data);
+    throw new PracticeError(
+      detail?.message ?? "Request failed",
+      res.status,
+      detail?.code ?? "",
+      detail?.field ?? "",
+      detail?.activeObjective ?? null,
+      detail?.selectedObjective ?? null,
+    );
+  }
+  return res.json() as Promise<StartResult>;
+}
+
+/**
+ * The learner's course practice card inside Chat.
+ *
+ * `session` is the canonical practice session payload: it carries no answer
+ * key before submission, and a graded session only after the server graded an
+ * explicit submission. `available` is false when the published revision does
+ * not assess the concept through exactly one objective.
+ */
+export interface ChatPracticeContext {
+  course_id: string;
+  course_title: string;
+  course_revision: number;
+  module_id: string;
+  module_title: string;
+  concept_id: string;
+  concept_name: string;
+  objective_id: string;
+  objective_name: string;
+}
+
+export interface ChatPracticeCard {
+  context: ChatPracticeContext;
+  session: PracticeSession | null;
+  available: boolean;
+}
+
+export async function fetchChatPracticeCard(input: {
+  course_id: string;
+  concept_id: string;
+}): Promise<ChatPracticeCard> {
+  const res = await apiFetch(apiUrl("/api/tutor/practice/chat-card"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    const detail = extractDetail(data);
+    throw new PracticeError(
+      detail?.message ?? "Request failed",
+      res.status,
+      detail?.code ?? "",
+      detail?.field ?? "",
+    );
+  }
+  return res.json() as Promise<ChatPracticeCard>;
+}
+
+export interface AttachChatPracticeCardInput {
+  session_id: string;
+  course_id: string;
+  concept_id: string;
+  request_id?: string;
+}
+
+export interface AttachChatPracticeCardResult {
+  card_id: string;
+  session_id: string;
+  created: boolean;
+  context: ChatPracticeContext;
+  available: boolean;
+}
+
+/**
+ * Attach a server-originated course_practice card to a Chat session.
+ *
+ * Every identity is resolved server-side; the client only names the session,
+ * course and concept. Idempotent on (session_id, path_id, item_id).
+ */
+export async function attachChatPracticeCard(
+  input: AttachChatPracticeCardInput,
+): Promise<AttachChatPracticeCardResult> {
+  const res = await apiFetch(apiUrl("/api/tutor/practice/chat-card/attach"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    const detail = extractDetail(data);
+    throw new PracticeError(
+      detail?.message ?? "Request failed",
+      res.status,
+      detail?.code ?? "",
+      detail?.field ?? "",
+    );
+  }
+  return res.json() as Promise<AttachChatPracticeCardResult>;
 }
 
 export function requestPracticeHint(

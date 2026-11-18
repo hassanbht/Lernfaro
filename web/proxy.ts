@@ -64,8 +64,14 @@ export function proxy(req: NextRequest): NextResponse {
   // 1. Bridge the origin gap: forward backend-relative paths to the API server.
   //    This keeps the URL knowledge in one place (the entrypoint + system.json)
   //    rather than baked into the frontend bundle.
-  if (isBackendPath(pathname)) {
-    return NextResponse.rewrite(new URL(pathname + search, API_BASE_URL), {
+  //    Auth paths are handled by the App Router route handler at
+  //    app/api/auth/[...path]/route.ts, which forwards Set-Cookie (the
+  //    middleware rewrite dropped it). Skip the rewrite so the request reaches
+  //    that handler.
+  if (
+    isBackendPath(pathname) &&
+    !(pathname === "/api/auth" || pathname.startsWith("/api/auth/"))
+  ) {    return NextResponse.rewrite(new URL(pathname + search, API_BASE_URL), {
       request: {
         headers: prepareBackendForwardHeaders(req.headers, {
           allowWebSocketUpgrade:

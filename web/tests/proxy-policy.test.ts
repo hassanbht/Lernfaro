@@ -109,7 +109,7 @@ test("isAuthExempt allows public static assets through the auth gate (issue #599
   assert.equal(isAuthExempt("/logo_black.png"), true);
   assert.equal(isAuthExempt("/brand/color-logo.png"), true);
   assert.equal(isAuthExempt("/brand/color-word.png"), true);
-  assert.equal(isAuthExempt("/brand/black-logo.png"), true);
+  assert.equal(isAuthExempt("/brand/lernfaro-logo.svg"), true);
   assert.equal(isAuthExempt("/brand/favicon-32x32.png"), true);
   assert.equal(isAuthExempt("/apple-touch-icon.png"), true);
   assert.equal(isAuthExempt("/provider-icons/openai.svg"), true);
@@ -199,8 +199,16 @@ test("backend forwarding preserves only a valid WebSocket upgrade on /ws", () =>
   assert.equal(invalid.has("upgrade"), false);
 });
 
-test("isAuthExempt does NOT exempt protected app routes", () => {
-  assert.equal(isAuthExempt("/chat"), false);
+test("isAuthExempt does not over-match /api/authentication (boundary)", () => {
+  assert.equal(isAuthExempt("/api/auth/login"), true);
+  assert.equal(isAuthExempt("/api/auth/status"), true);
+  assert.equal(isAuthExempt("/api/auth"), true);
+  assert.equal(isAuthExempt("/api/authentication/login"), false);
+  assert.equal(isAuthExempt("/api/authenticator"), false);
+  assert.equal(isAuthExempt("/api/auth-foo"), false);
+});
+
+test("isAuthExempt does NOT exempt protected app routes", () => {  assert.equal(isAuthExempt("/chat"), false);
   assert.equal(isAuthExempt("/dashboard"), false);
   assert.equal(isAuthExempt("/space/agents"), false);
   assert.equal(isAuthExempt("/knowledge-bases"), false);

@@ -775,10 +775,13 @@ export async function createKnowledgeBase(payload: {
   pageindexMode?: "flash" | "standard";
   searchMode?: string;
   embeddingModel?: EmbeddingModelSelection;
+  /** Store source files only; never build a vector index. */
+  sourceOnly?: boolean;
 }): Promise<KnowledgeTaskResponse> {
   const form = new FormData();
   form.append("name", payload.name);
   form.append("rag_provider", payload.provider);
+  if (payload.sourceOnly) form.append("source_only", "true");
   if (payload.storageWorkspaceId !== undefined)
     form.append("storage_workspace_id", payload.storageWorkspaceId);
   if (payload.pageindexMode) {

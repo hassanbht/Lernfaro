@@ -108,10 +108,17 @@ class OpenAICodexProvider(LLMProvider):
                                 "authentication_required",
                                 "token_refresh_rejected",
                             }:
-                                raise CodexHTTPError(
+                                failure = CodexHTTPError(
                                     exc.status_code,
                                     "Codex login expired and could not be renewed. Sign in again.",
-                                ) from None
+                                )
+                                # This message is written here, not echoed by the
+                                # provider, so it is safe to surface as the hint.
+                                failure.safe_hint = (
+                                    "Codex login expired and could not be renewed. "
+                                    "Sign in again."
+                                )
+                                raise failure from None
                             raise
                     raise
                 return LLMResponse(
@@ -120,14 +127,29 @@ class OpenAICodexProvider(LLMProvider):
                     finish_reason=finish_reason,
                 )
             except CodexHTTPError as exc:
+                from deeptutor.services.llm.error_mapping import classify_provider_failure
+
+                status = getattr(exc, "status_code", None)
+                status = status if isinstance(status, int) and not isinstance(status, bool) else None
                 return LLMResponse(
-                    content=f"Error calling Codex: {exc}",
+                    content=None,
                     finish_reason="error",
+                    error_status=status,
+                    error_category=classify_provider_failure(exc, status=status),
+                    # ``_friendly_error`` is written here from a status code; a
+                    # locally-authored failure may carry a more specific hint.
+                    error_hint=str(getattr(exc, "safe_hint", "") or "")
+                    or (_friendly_error(status) if status is not None else ""),
                 )
             except CodexAuthError as exc:
+                # ``public_message`` is a controlled sentence written here, not
+                # provider text.
                 return LLMResponse(
-                    content=f"Error calling Codex: {exc.public_message}",
+                    content=None,
                     finish_reason="error",
+                    error_status=401,
+                    error_category="provider_authentication",
+                    error_hint=str(getattr(exc, "public_message", "") or ""),
                 )
             except Exception as exc:
                 if is_transient_transport_error(exc):
@@ -139,8 +161,10 @@ class OpenAICodexProvider(LLMProvider):
                 # leak, but an operator still needs the real cause in the log.
                 logger.exception("Codex request failed")
                 return LLMResponse(
-                    content="Error calling Codex: Codex request failed. Please try again.",
+                    content=None,
                     finish_reason="error",
+                    error_category="provider_unknown",
+                    error_hint="Codex request failed.",
                 )
 
     async def chat(

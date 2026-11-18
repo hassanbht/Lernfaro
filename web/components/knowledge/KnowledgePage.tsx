@@ -241,6 +241,8 @@ export default function KnowledgePage() {
       storageWorkspaceId?: string;
       pageindexMode?: "flash" | "standard";
       searchMode?: string;
+      embeddingModel?: EmbeddingModelSelection;
+      sourceOnly?: boolean;
     }) => {
       try {
         const result = await createKb(params);

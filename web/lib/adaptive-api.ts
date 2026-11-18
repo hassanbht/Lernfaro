@@ -117,6 +117,47 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+/**
+ * One published course objective the learner can open in the Visual Tutor.
+ *
+ * A read-only projection of the learner's own courses: it carries the course,
+ * published revision and objective id the backend itself validated, so the
+ * tutor never has to guess which objective a learner meant.
+ */
+export interface AdaptiveCourseObjective {
+  course_id: string;
+  course_title: string;
+  revision_id: number;
+  module_id: string;
+  module_name: string;
+  objective_id: string;
+  objective_text: string;
+  source_count: number;
+}
+
+export interface AdaptiveDashboard {
+  generated_at: string | null;
+  policy_version: string;
+  overall_progress: number;
+  total_objectives: number;
+  mastered: number;
+  learning: number;
+  not_started: number;
+  due_reviews: number;
+  finished_paths: number;
+  active_paths: number;
+  recommendation: AdaptiveNext["recommendation"];
+  knowledge_gaps: any[];
+  objectives: any[];
+  /** Objectives of the learner's published courses; empty when none exist. */
+  course_objectives?: AdaptiveCourseObjective[];
+  unavailable: string[];
+}
+
+export function fetchAdaptiveDashboard(): Promise<AdaptiveDashboard> {
+  return request<AdaptiveDashboard>("/api/adaptive/dashboard");
+}
+
 export function fetchNextRecommendation(): Promise<AdaptiveNext> {
   return request<AdaptiveNext>("/api/adaptive/next");
 }

@@ -254,7 +254,7 @@ async def validate_github_copilot_model(model: str) -> None:
         if response.finish_reason == "error":
             raise RuntimeError(
                 f"Copilot model validation failed for {model}: "
-                f"{response.content or 'provider returned an error'}"
+                f"{response.error_hint or response.error_category or 'provider returned an error'}"
             )
     finally:
         await provider.aclose()

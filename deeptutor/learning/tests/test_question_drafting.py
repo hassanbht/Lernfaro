@@ -244,11 +244,14 @@ def test_an_explicit_approval_selects_the_shared_llm_adapter_only_for_its_model(
         "provider",
         "model",
         "languages",
-        "test_provider",
-        "max_questions",
-        "max_pages",
-        "limits",
-    }
+        "test_provider",            "max_questions",
+            "max_pages",
+            "limits",
+            # Added in Phase 4.44: readiness is still configuration-only, and is
+            # expected to be present (and never to contain a secret).
+            "readiness",
+            "ready_for_production",
+        }
     assert all(isinstance(value, int) for value in status["limits"].values())
 
 
@@ -1017,15 +1020,30 @@ def test_only_explicitly_approved_languages_are_drafted(monkeypatch, service, pd
     assert drafting.resolve_generator() == (None, "approval_incomplete")
 
 
-def test_startup_and_status_never_call_a_model(monkeypatch):
+def test_startup_and_status_never_call_a_model(monkeypatch, mu_isolated_root):
     from deeptutor.api import main
     from deeptutor.api.router_loader import RouterLoader
+    from deeptutor.multi_user.identity import save_user
+    from deeptutor.services import auth as auth_service
+    from deeptutor.services.auth import hash_password
 
     _approve_configured(monkeypatch)
     monkeypatch.setattr("deeptutor.modules.catalog.module_enabled", lambda name, **_kw: True)
+    monkeypatch.setattr(auth_service, "AUTH_SECRET", "test-secret-phase-44")
+
+    # Create a real account so token revalidation (signature + current state)
+    # succeeds; production authentication is not weakened.
+    record = save_user("test-user", hash_password("password"), role="user")
+
     app = FastAPI()
     main._mount_product_routes(RouterLoader(app))
-    status = TestClient(app).get(f"{BASE}/drafting/status").json()
+    token = auth_service.create_token("test-user", "user", str(record["id"]))
+    response = TestClient(app).get(
+        f"{BASE}/drafting/status",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200, response.text
+    status = response.json()
     # The autouse fixture makes every model entry point raise; reaching here
     # means neither mounting nor the status check called one.
     assert status["enabled"] is True and status["model"] == "approved-model"
@@ -1055,6 +1073,9 @@ def test_the_configured_adapter_pins_the_approved_model_and_has_no_tools(monkeyp
     assert asyncio.run(generator.generate(request)) == '{"questions": []}'
     [(config, prompt, kwargs)] = calls
     assert config.model == "approved-model" and prompt == "user"
+    # The adapter also hands the factory an outcome sink so provider-reported
+    # token counts can reach the shared contract; it is not a request parameter.
+    assert kwargs.pop("outcome", None) is not None
     # Text only: no tools, messages, images, or provider/model overrides.
     assert kwargs == {
         "system_prompt": "sys",
@@ -1397,3 +1418,24 @@ def test_a_real_generator_writing_the_wrong_script_is_refused(service, pdf):
     assert result["batch"]["error_code"] == "no_valid_drafts"
     rejected = result["batch"]["generation"]["validation"]["rejected"]
     assert rejected == [{"index": 0, "code": "script_mismatch"}]
+
+def test_a_stored_batch_reports_bounded_generation_usage(service, pdf):
+    """Usage records what the call really reported, and nothing it did not."""
+
+    drafting.set_generator_override(drafting.DeterministicTestGenerator())
+    result = _generate(service, source=_pages_source((1, 2, 3)))
+    usage = result["generation_usage"]
+    assert usage["purpose"] == "practice_draft"
+    assert usage["provider_id"] == drafting.TEST_PROVIDER_ID
+    assert usage["model_id"] == "deterministic-v1"
+    assert usage["outcome"] == "succeeded"
+    assert usage["error_category"] == ""
+    assert usage["attempts"] == 1
+    assert usage["duration_ms"] >= 0
+    # The adapter returns text, not token accounting: unknown stays unknown
+    # rather than being filled with a plausible-looking number.
+    assert usage["output_tokens"] is None
+    assert usage["total_tokens"] is None
+    assert usage["estimated_cost"] is None
+    assert usage["tokens_estimated"] is True
+    assert usage["input_chars"] > 0

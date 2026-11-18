@@ -9,10 +9,9 @@ the priority hierarchy respects:
 
 1. Due spaced-repetition reviews (highest priority)
 2. Unmet prerequisites
-3. Guardian focus requests
-4. Practice on objectives below the gate
-5. Revisit objectives with teaching but no practice
-6. Continue to the next untouched objective (lowest priority)
+3. Practice on objectives below the gate
+4. Revisit objectives with teaching but no practice
+5. Continue to the next untouched objective (lowest priority)
 """
 
 from __future__ import annotations
@@ -107,7 +106,6 @@ def _candidate(
         "path_not_started": 2,
         "due_reviews": 0,
         "path_updated_at": 0.0,
-        "guardian_focus": False,
         "knowledge_gaps": [],
         "module_id": "m1",
         "module_name": "Module 1",

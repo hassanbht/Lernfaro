@@ -78,6 +78,38 @@ class LearningStage(str, Enum):
         return cls(mapped) if mapped else None
 
 
+class CourseConceptRef(BaseModel):
+    """Stable identity reference linking a Knowledge Point to a Course Factory concept.
+
+    This is the durable identity bridge between Course Factory concepts and
+    Adaptive Learning Knowledge Points. It is intentionally optional and
+    backward-compatible: legacy learning paths without it continue to resolve
+    through the controlled exact-name fallback in the Tutor router.
+
+    Components:
+    - ``course_id``: the published course identifier.
+    - ``course_module_id``: the Course Factory module identifier (NOT the
+      Adaptive Learning module id, which has a different namespace).
+    - ``course_concept_id``: the Course Factory concept identifier.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    course_id: str = ""
+    course_module_id: str = ""
+    course_concept_id: str = ""
+
+    @model_validator(mode="after")
+    def _require_complete_or_empty(self) -> "CourseConceptRef":
+        vals = [self.course_id, self.course_module_id, self.course_concept_id]
+        present = [bool(v) for v in vals]
+        if any(present) and not all(present):
+            raise ValueError(
+                "CourseConceptRef must be fully populated or entirely empty."
+            )
+        return self
+
+
 class KnowledgePoint(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -85,8 +117,53 @@ class KnowledgePoint(BaseModel):
     name: str
     type: KnowledgeType
     module_id: str
+    # Stable course-concept identity (optional, backward-compatible).
+    # When populated, the Tutor resolver prefers this over display-name
+    # matching. All three components must be present for a valid binding;
+    # partial bindings are treated as "bound but unmatchable" (fail-closed).
+    course_id: str = ""
+    course_module_id: str = ""
+    course_concept_id: str = ""
+    course_concept_ref: CourseConceptRef | None = None
     # Required objectives, not a presentation order. Empty on legacy paths.
     prerequisite_ids: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _sync_course_concept_identity(self) -> "KnowledgePoint":
+        ref = self.course_concept_ref
+        # Detect conflicting representations rather than silently picking one.
+        if ref is not None:
+            for flat_attr in ("course_id", "course_module_id", "course_concept_id"):
+                flat_val = getattr(self, flat_attr)
+                ref_val = getattr(ref, flat_attr)
+                if flat_val and ref_val and flat_val != ref_val:
+                    raise ValueError(
+                        "Conflicting course-concept identity between flat fields "
+                        "and course_concept_ref."
+                    )
+            if not self.course_id and ref.course_id:
+                self.course_id = ref.course_id
+            if not self.course_module_id and ref.course_module_id:
+                self.course_module_id = ref.course_module_id
+            if not self.course_concept_id and ref.course_concept_id:
+                self.course_concept_id = ref.course_concept_id
+            if not ref.course_id and self.course_id:
+                ref.course_id = self.course_id
+            if not ref.course_module_id and self.course_module_id:
+                ref.course_module_id = self.course_module_id
+            if not ref.course_concept_id and self.course_concept_id:
+                ref.course_concept_id = self.course_concept_id
+        # Build a ref from flat fields when none was supplied.
+        if (
+            self.course_concept_ref is None
+            and (self.course_id or self.course_module_id or self.course_concept_id)
+        ):
+            self.course_concept_ref = CourseConceptRef(
+                course_id=self.course_id,
+                course_module_id=self.course_module_id,
+                course_concept_id=self.course_concept_id,
+            )
+        return self
     # Selected non-goal sources that justify this objective. They are curriculum
     # provenance, not proof of factual correctness or retrieval permission.
     topic_source_ids: list[str] = Field(default_factory=list)
@@ -764,6 +841,13 @@ class PracticeItem(BaseModel):
     difficulty: str = ""
     origin: Literal["learner_authored", "learner_approved_ai_draft"] = "learner_authored"
     citation: dict[str, Any] = Field(default_factory=dict)
+    # Course Factory provenance when this item was generated for a published
+    # course objective: course/revision/module/concept identities, the pinned
+    # source digest and the evidence ids it was drafted from. Empty on every
+    # item authored from a learner's own PDF or by hand, so older aggregates
+    # need no migration. A reader compares ``course_revision`` with the path's
+    # ``source_course_revision`` to tell current from stale.
+    course_context: dict[str, Any] = Field(default_factory=dict)
     status: Literal["published", "retired"] = "published"
     created_at: float = Field(default_factory=time.time)
     #: The reviewed AI draft this item was approved from; empty when hand-written.
@@ -799,6 +883,8 @@ class QuestionDraft(BaseModel):
     difficulty: str = ""
     evidence: list[dict[str, Any]] = Field(default_factory=list)
     source: dict[str, Any] = Field(default_factory=dict)
+    #: Set only for a Course Factory draft; see ``PracticeItem.course_context``.
+    course_context: dict[str, Any] = Field(default_factory=dict)
     generation: dict[str, Any] = Field(default_factory=dict)
     # ``expired``: left open past ``question_drafting.DRAFT_REVIEW_DAYS``; never approvable.
     status: Literal["needs_review", "approved", "rejected", "stale_source", "expired"] = (
@@ -827,10 +913,50 @@ class QuestionDraftBatch(BaseModel):
     created_at: float = Field(default_factory=time.time)
 
 
+class RevisionUpdateRecord(BaseModel):
+    """One confirmed course-revision update applied to this learning path.
+
+    Provenance only: it records what the learner explicitly accepted and which
+    objectives moved, so a later reader can tell why an objective's history
+    stops at one revision. It is never an authority — mastery, attempts and
+    review state continue to live where they always did.
+
+    Absent on every path created before revision updates existed, which is why
+    the list defaults to empty rather than requiring a migration.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    update_id: str
+    course_id: str
+    from_revision: int = Field(ge=1)
+    to_revision: int = Field(ge=1)
+    continuity_policy_version: str = ""
+    preview_token: str = ""
+    #: Objectives whose learning state carried over, by knowledge-point id.
+    retained: list[str] = Field(default_factory=list)
+    #: Objectives whose content changed, so their state did not carry over.
+    reset: list[str] = Field(default_factory=list)
+    added: list[str] = Field(default_factory=list)
+    #: Removed objectives, with the identity needed to read their history later.
+    removed: list[dict[str, Any]] = Field(default_factory=list)
+    unresolved: list[str] = Field(default_factory=list)
+    applied_at: float = Field(default_factory=time.time)
+
+
 class LearningProgress(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     book_id: str
+    # Optional link to a published Course Factory course this path was created
+    # from. Empty on every path created before this field existed; readers treat
+    # both the same way, so no migration is needed.
+    source_course_id: str = ""
+    source_course_revision: int = 0
+    #: Every confirmed course-revision update this path has been through, in
+    #: order. Empty on paths that never followed a course revision and on every
+    #: path written before this field existed.
+    revision_updates: list[RevisionUpdateRecord] = Field(default_factory=list)
     # Who is learning this goal. Absent on every path created before intake
     # existed, and on any goal whose learner has not been asked yet — readers
     # treat both the same way, so no migration is needed.
@@ -905,6 +1031,7 @@ class LearningProgress(BaseModel):
 
 
 __all__ = [
+    "CourseConceptRef",
     "LearnerProfile",
     "KnowledgeType",
     "ErrorType",
@@ -936,4 +1063,5 @@ __all__ = [
     "ReadingLearningRecords",
     "ReadingProgressRecord",
     "LearningProgress",
+    "RevisionUpdateRecord",
 ]

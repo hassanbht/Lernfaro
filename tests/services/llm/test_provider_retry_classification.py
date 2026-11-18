@@ -68,8 +68,18 @@ async def test_transient_errors_still_retry(error: str | Exception) -> None:
     response = await provider.chat_with_retry(
         messages=[{"role": "user", "content": "hello"}], retry_delays=(0.001,)
     )
-    expected_content = error if isinstance(error, str) else f"Error calling LLM: {error}"
-    assert response.content == expected_content
+    if isinstance(error, str):
+        # A provider that returns its own error-shaped response keeps it; the
+        # factory layer is what refuses to surface it (Phase 4.46).
+        assert response.content == error
+    else:
+        # A raised exception is flattened to metadata only: no exception text
+        # may become content.
+        assert response.content is None
+    if isinstance(error, TimeoutError):
+        assert response.error_category == "provider_timeout"
+    elif isinstance(error, ConnectionError):
+        assert response.error_category == "provider_connection"
     assert provider.calls == 2
 
 

@@ -309,6 +309,7 @@ def new_item(
     citation: dict[str, Any] | None = None,
     origin: str = "learner_authored",
     draft_id: str = "",
+    course_context: dict[str, Any] | None = None,
 ) -> PracticeItem:
     return PracticeItem(
         item_id=uuid.uuid4().hex,
@@ -321,6 +322,7 @@ def new_item(
         difficulty=item.difficulty,
         origin=origin,
         citation=citation or {},
+        course_context=dict(course_context or {}),
         draft_id=draft_id,
     )
 

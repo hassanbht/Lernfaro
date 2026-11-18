@@ -253,7 +253,14 @@ class CodeBuddyProvider(LLMProvider):
                 on_content_delta,
             )
         except Exception as exc:
-            return LLMResponse(content=_friendly_error(exc), finish_reason="error")
+            from deeptutor.services.llm.error_mapping import classify_provider_failure
+
+            return LLMResponse(
+                content=None,
+                finish_reason="error",
+                error_category=classify_provider_failure(exc),
+                error_hint=_friendly_error(exc),
+            )
 
     async def _run_one_shot(
         self,
@@ -556,7 +563,8 @@ def _friendly_error(exc: Exception) -> str:
             "async task than it was opened on. Retry the message; if it persists, "
             "restart the backend."
         )
-    return f"Error calling CodeBuddy: {message}"
+    # Never interpolate the raw exception text: it can carry the prompt.
+    return "Error calling CodeBuddy: the SDK request failed."
 
 
 @asynccontextmanager

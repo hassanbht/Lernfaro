@@ -41,9 +41,11 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from deeptutor.learning import generation_contract as contract
 from deeptutor.learning import practice_authoring as authoring
 from deeptutor.learning.models import QuestionDraft, QuestionDraftBatch, QuestionDraftOption
 from deeptutor.learning.policy import find_knowledge_point, path_display_name
+from deeptutor.license import license_service as _license_service
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +149,13 @@ class GenerationRequest:
     pages: dict[int, str]
     focus: str
     objective_name: str
+    #: The capped source this request was built from. ``pages`` is its page map;
+    #: the context also records what was dropped, so a caller can report it
+    #: instead of implying that every selected page was sent.
+    source: contract.SourceContext | None = None
+    purpose: str = "practice_draft"
+    request_id: str = ""
+    pages_dropped: int = 0
 
 
 class QuestionGenerator(Protocol):
@@ -185,6 +194,51 @@ def _configured_model() -> str:
         return str(getattr(get_llm_config(), "model", "") or "")
     except Exception:
         return ""
+
+
+def _capabilities(info: GeneratorInfo) -> contract.ProviderCapabilities:
+    """What this generator declares. It serves practice drafts only."""
+
+    return contract.ProviderCapabilities(
+        provider_id=info.provider_id,
+        model_id=info.model_id,
+        purposes=frozenset({"practice_draft"}),
+        languages=info.languages,
+        structured_output=info.structured_output,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+        test_only=info.test_only,
+    )
+
+
+def _credentials_present() -> bool:
+    """Whether the shared LLM configuration holds a key. The value is never read."""
+
+    try:
+        from deeptutor.services.llm import get_llm_config
+
+        return bool(str(getattr(get_llm_config(), "api_key", "") or ""))
+    except Exception:
+        return False
+
+
+def _readiness_view(generator: QuestionGenerator | None, reason: str) -> dict[str, Any]:
+    """Readiness from configuration facts only; nothing here contacts a provider."""
+
+    info = generator.info if generator is not None else None
+    caps = _capabilities(info) if info is not None else None
+    facts = contract.ReadinessFacts(
+        configured=generator is not None,
+        credentials_present=bool(
+            generator is not None and info is not None and not info.test_only and _credentials_present()
+        ),
+        endpoint_verified=False,
+        model_identified=bool(info and info.model_id),
+        capabilities_supported=bool(caps is not None and not caps.problems("practice_draft")),
+        test_request_passed=False,
+        approved_for_production=False,
+        test_only=bool(info and info.test_only),
+    )
+    return contract.assess_readiness(facts, reason=reason).public_view()
 
 
 def resolve_generator() -> tuple[QuestionGenerator | None, str]:
@@ -252,6 +306,8 @@ def drafting_status() -> dict[str, Any]:
             "model": "",
             "languages": [],
             "test_provider": False,
+            "ready_for_production": False,
+            "readiness": _readiness_view(generator, reason),
             **common,
         }
     info = generator.info
@@ -262,6 +318,8 @@ def drafting_status() -> dict[str, Any]:
         "model": info.model_id,
         "languages": list(info.languages),
         "test_provider": info.test_only,
+        "ready_for_production": False,
+        "readiness": _readiness_view(generator, reason),
         **common,
     }
 
@@ -285,22 +343,39 @@ class ConfiguredLLMGenerator:
             languages=languages,
             structured_output=True,
         )
+        #: Token counts the provider reported for the last call. Empty means it
+        #: reported none, which the shared contract records as estimated.
+        self.last_usage: dict[str, int] = {}
+
+    @property
+    def capabilities(self) -> contract.ProviderCapabilities:
+        return _capabilities(self.info)
 
     async def generate(self, request: GenerationRequest) -> str:
-        from deeptutor.services.llm import get_llm_config
         from deeptutor.services.llm.factory import complete_with_config
+        from deeptutor.services.llm.types import CompletionOutcome
 
-        config = get_llm_config()
+        from deeptutor.learning.generation_provider import resolve_generation_model
+
+        # Resolve the administrator's active LLM model from DeepTutor's native
+        # Settings model catalog (server-side, trusted). Fail closed when no
+        # model is configured or it cannot produce structured JSON output.
+        resolved = resolve_generation_model("practice_draft")
+        config = resolved.config
         if str(getattr(config, "model", "") or "") != self.info.model_id:
             raise DraftingUnavailable("approved_model_mismatch", "The approved model changed.")
-        return await complete_with_config(
+        outcome = CompletionOutcome()
+        text = await complete_with_config(
             config,
             request.user_prompt,
             system_prompt=request.system_prompt,
             max_retries=PROVIDER_MAX_RETRIES,
             response_format={"type": "json_object"},
             max_tokens=MAX_OUTPUT_TOKENS,
+            outcome=outcome,
         )
+        self.last_usage = dict(outcome.usage or {})
+        return text
 
 
 def classify_generation_failure(exc: BaseException) -> str:
@@ -345,6 +420,10 @@ class DeterministicTestGenerator:
         structured_output=True,
         test_only=True,
     )
+
+    @property
+    def capabilities(self) -> contract.ProviderCapabilities:
+        return _capabilities(self.info)
 
     async def generate(self, request: GenerationRequest) -> str:
         sentences: list[tuple[int, str]] = []
@@ -612,12 +691,21 @@ def _fence(text: str) -> str:
 def build_request(
     source: ResolvedSource, *, language: str, count: int, objective_name: str
 ) -> GenerationRequest:
+    # One pinned document, capped at the practice budget. Over-cap pages are
+    # dropped and counted here rather than trusted to have been capped upstream.
+    context = contract.source_context(
+        source.document_key,
+        source.source_digest,
+        source.pages,
+        purpose="practice_draft",
+    )
+    pages = context.page_map()
     blocks = "\n".join(
-        f'<source page="{page}">\n{_fence(text)}\n</source>' for page, text in source.pages.items()
+        contract.untrusted_block(text, "source", page=page) for page, text in pages.items()
     )
     focus = (
-        f"\nThe learner highlighted this passage (also untrusted text):\n<source_focus>\n"
-        f"{_fence(source.focus)}\n</source_focus>\n"
+        f"\nThe learner highlighted this passage (also untrusted text):\n"
+        f"{contract.untrusted_block(source.focus, 'source_focus')}\n"
         if source.focus
         else ""
     )
@@ -632,9 +720,11 @@ def build_request(
         user_prompt=user,
         language=language,
         count=count,
-        pages=dict(source.pages),
+        pages=pages,
         focus=source.focus,
         objective_name=objective_name,
+        source=context,
+        pages_dropped=context.dropped_pages,
     )
 
 
@@ -989,6 +1079,7 @@ async def generate_drafts(
     count: int,
     request_id: str,
     resolve_source,
+    course_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Generate, validate and store drafts for one explicit learner request.
 
@@ -1010,6 +1101,14 @@ async def generate_drafts(
         )
     if not generator.info.structured_output:
         raise DraftingUnavailable("structured_output_unsupported", "Generator cannot draft.")
+    # License entitlement + generation enablement (fail closed when enforced).
+    provider_capable = bool(generator.info.structured_output)
+    if not _license_service.can_generate("practice_draft", provider_capable=provider_capable):
+        record = _license_service.verify()
+        raise DraftingUnavailable(
+            "generation_not_licensed",
+            record.reason or "Practice drafting is not licensed in this deployment.",
+        )
     count = max(1, min(int(count), MAX_QUESTIONS))
 
     scope = _account_scope(service)
@@ -1044,16 +1143,32 @@ async def generate_drafts(
 
             failure = ""
             raw = ""
+            generation_usage: dict[str, Any] | None = None
             attempt_key = f"{path_id}:{request_id}:{uuid.uuid4().hex}"
             _unstored_attempts.setdefault(scope, {})[attempt_key] = time.time()
-            try:
-                raw = await asyncio.wait_for(
-                    generator.generate(request), timeout=GENERATION_TIMEOUT_SECONDS
-                )
-            except Exception as exc:  # never echo provider text or credentials
-                failure = classify_generation_failure(exc)
+            # One bounded call through the shared contract: the timeout, the
+            # cancellation semantics and the failure vocabulary are the same
+            # ones course generation uses. CancelledError propagates.
+            outcome = await contract.execute(
+                lambda: generator.generate(request),
+                purpose="practice_draft",
+                provider_id=generator.info.provider_id,
+                model_id=generator.info.model_id,
+                input_text=request.system_prompt + request.user_prompt,
+                timeout_seconds=GENERATION_TIMEOUT_SECONDS,
+                # Keep this feature's established codes: the UI strings and the
+                # stored batch error_code are keyed to them.
+                classifier=classify_generation_failure,
+                provider_usage=lambda: getattr(generator, "last_usage", {}) or {},
+            )
+            generation_usage = outcome.usage.as_dict()
+            raw = outcome.text
+            if outcome.failed:
+                failure = outcome.error_category
                 logger.warning(
-                    "question drafting generator failed: %s (%s)", type(exc).__name__, failure
+                    "question drafting generator failed: %s (%s)",
+                    generator.info.provider_id,
+                    failure,
                 )
             if not failure and len(str(raw or "")) > MAX_RAW_OUTPUT:
                 failure = "output_too_large"
@@ -1107,6 +1222,7 @@ async def generate_drafts(
                             difficulty=item.difficulty,
                             evidence=citations,
                             source=source.public(),
+                            course_context=dict(course_context or {}),
                         )
                     )
                 if not accepted and not failure:
@@ -1154,6 +1270,7 @@ async def generate_drafts(
                 ) from exc
             _unstored_attempts.get(scope, {}).pop(attempt_key, None)
             result = await asyncio.to_thread(_batch_result, progress, stored, replayed=replayed)
+            result["generation_usage"] = generation_usage
             logger.info(
                 "question drafting batch %s: status=%s accepted=%d rejected=%d provider=%s",
                 request_id,
@@ -1217,6 +1334,7 @@ def public_draft(draft: QuestionDraft, cache: dict | None = None) -> dict[str, A
             "pages": list(draft.source.get("pages", [])),
             "notebook": dict(draft.source.get("notebook", {})),
         },
+        "course_context": dict(draft.course_context or {}),
         "status": status,
         "source_status": source_status,
         "edited": draft.edited,
@@ -1414,6 +1532,13 @@ def approve_draft(
     if current.status == "approved":
         return {"draft": public_draft(current), "item_id": current.approved_item_id}
     _require_open(current, expected_revision)
+    # A course-factory draft is pinned to a course revision. Approval re-checks
+    # that the course still serves that revision, from this account's own store.
+    course_context = dict(current.course_context or {})
+    if course_context:
+        from deeptutor.learning.course_factory import practice as course_practice
+
+        course_context = course_practice.require_current_revision(course_context)
     try:
         source = _source_from_draft(current)
         citations = _verify_evidence(
@@ -1439,6 +1564,7 @@ def approve_draft(
         citation=citations[0],
         origin="learner_approved_ai_draft",
         draft_id=draft_id,
+        course_context=course_context,
     )
 
     def change(tx, draft):

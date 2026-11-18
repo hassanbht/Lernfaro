@@ -20,12 +20,14 @@ educational quality.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import json
 import os
 import re
 from typing import Protocol
 
+from deeptutor.learning import generation_contract as contract
 from deeptutor.learning.course_factory.models import SourcePage
 
 PROMPT_TEMPLATE_VERSION = "course-factory-prompt.v2"
@@ -51,6 +53,43 @@ PROVIDER_MAX_RETRIES = 1
 #: Present in the instructions only. Output that echoes it leaked the prompt and
 #: is refused rather than stored.
 _POLICY_CANARY = "DT-COURSE-POLICY-9c41"
+
+
+def _capabilities(info: GeneratorInfo) -> contract.ProviderCapabilities:
+    """What a course generator declares: the two course purposes, nothing else."""
+
+    return contract.ProviderCapabilities(
+        provider_id=info.provider_id,
+        model_id=info.model_id,
+        purposes=frozenset({"course_outline", "course_lesson"}),
+        languages=info.languages,
+        structured_output=True,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+        test_only=info.test_only,
+    )
+
+
+def _readiness_view(generator: CourseGenerator | None, reason: str) -> dict[str, object]:
+    """Configuration-only readiness; a status read never contacts a provider."""
+
+    info = generator.info if generator is not None else None
+    caps = _capabilities(info) if info is not None else None
+    declared = bool(
+        caps is not None
+        and not caps.problems("course_outline")
+        and not caps.problems("course_lesson")
+    )
+    facts = contract.ReadinessFacts(
+        configured=generator is not None,
+        credentials_present=False,  # the shared LLM factory holds the key, not this gate
+        endpoint_verified=False,
+        model_identified=bool(info and info.model_id),
+        capabilities_supported=declared,
+        test_request_passed=False,
+        approved_for_production=False,
+        test_only=bool(info and info.test_only),
+    )
+    return contract.assess_readiness(facts, reason=reason).public_view()
 
 
 class GenerationRefused(RuntimeError):
@@ -171,6 +210,8 @@ def status() -> dict[str, object]:
             "model": "",
             "languages": [],
             "test_provider": False,
+            "ready_for_production": False,
+            "readiness": _readiness_view(generator, reason),
         }
     info = generator.info
     return {
@@ -180,6 +221,8 @@ def status() -> dict[str, object]:
         "model": info.model_id,
         "languages": list(info.languages),
         "test_provider": info.test_only,
+        "ready_for_production": False,
+        "readiness": _readiness_view(generator, reason),
     }
 
 
@@ -198,27 +241,52 @@ class ConfiguredLLMGenerator:
             languages=languages,
         )
 
-    async def _complete(self, system_prompt: str, user_prompt: str) -> str:
-        from deeptutor.services.llm import get_llm_config
-        from deeptutor.services.llm.factory import complete_with_config
+    @property
+    def capabilities(self) -> contract.ProviderCapabilities:
+        return _capabilities(self.info)
 
-        config = get_llm_config()
+    async def _complete(
+        self, system_prompt: str, user_prompt: str, purpose: str | None = None
+    ) -> str:
+        from deeptutor.services.llm.factory import complete_with_config
+        from deeptutor.services.llm.types import CompletionOutcome
+
+        from deeptutor.learning.generation_provider import resolve_generation_model
+
+        # Resolve the administrator's active LLM model from DeepTutor's native
+        # Settings model catalog (server-side, trusted). Fail closed when no
+        # model is configured or it cannot produce structured JSON output.
+        resolved = resolve_generation_model(purpose)
+        config = resolved.config
         if str(getattr(config, "model", "") or "") != self.info.model_id:
             raise GenerationRefused("The approved model changed.")
-        return await complete_with_config(
-            config,
-            user_prompt,
-            system_prompt=system_prompt,
-            max_retries=PROVIDER_MAX_RETRIES,
-            response_format={"type": "json_object"},
-            max_tokens=MAX_OUTPUT_TOKENS,
-        )
+        outcome = CompletionOutcome()
+        # A course call is bounded like a draft call. Before this, an outline
+        # could wait on the provider indefinitely; the service's synchronous
+        # wrapper had no timeout of its own.
+        async with asyncio.timeout(GENERATION_TIMEOUT_SECONDS):
+            text = await complete_with_config(
+                config,
+                user_prompt,
+                system_prompt=system_prompt,
+                max_retries=PROVIDER_MAX_RETRIES,
+                response_format={"type": "json_object"},
+                max_tokens=MAX_OUTPUT_TOKENS,
+                outcome=outcome,
+            )
+        #: Token counts the provider reported for the last call (empty if none).
+        self.last_usage = dict(outcome.usage or {})
+        return text
 
     async def outline(self, request: OutlineRequest) -> str:
-        return await self._complete(*_outline_prompt(request))
+        return await self._complete(
+            *_outline_prompt(request), purpose="course_outline"
+        )
 
     async def lesson(self, request: LessonRequest) -> str:
-        return await self._complete(*_lesson_prompt(request))
+        return await self._complete(
+            *_lesson_prompt(request), purpose="course_lesson"
+        )
 
 
 def _fenced_pages(pages: tuple[SourcePage, ...]) -> str:
@@ -308,6 +376,10 @@ class DeterministicCourseGenerator:
         languages=OUTLINE_LANGUAGES,
         test_only=True,
     )
+
+    @property
+    def capabilities(self) -> contract.ProviderCapabilities:
+        return _capabilities(self.info)
 
     async def outline(self, request: OutlineRequest) -> str:
         modules = []

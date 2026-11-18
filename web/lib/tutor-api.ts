@@ -1,5 +1,18 @@
 import { apiFetch, apiUrl } from "@/lib/api";
 
+/**
+ * One objective concept as the course authored it.
+ *
+ * `evidence_refs` are opaque chunk ids the server resolved through retrieval.
+ * They are not text: a citation says where a claim came from, never what it
+ * says, so no source passage reaches the browser through this field.
+ */
+export interface TutorConcept {
+  id: string;
+  name: string;
+  evidence_refs: string[];
+}
+
 export interface TutorContext {
   learner_id: string;
   course_id: string;
@@ -14,6 +27,12 @@ export interface TutorContext {
   recommended_next?: string | null;
   source_refs: Array<Record<string, unknown>>;
   evidence_excerpts: string[];
+  /** The selected objective's own statement from the course revision. */
+  objective_text?: string;
+  /** The objective's concepts, each with the chunks retrieval found for it. */
+  concepts?: TutorConcept[];
+  /** Every chunk id retrieval considers evidence for this objective. */
+  evidence_refs?: string[];
 }
 
 export interface VisualNode {
@@ -21,6 +40,16 @@ export interface VisualNode {
   label: string;
   kind: string;
   evidence_refs: string[];
+  description?: string;
+  attributes?: Record<string, unknown>;
+  citation?: {
+    chunk_id: string;
+    document_title: string;
+    document_key: string;
+    source_digest: string;
+    section_title: string;
+    page: number | null;
+  } | null;
 }
 
 export interface VisualEdge {
@@ -28,6 +57,74 @@ export interface VisualEdge {
   target: string;
   label: string;
   relation: string;
+}
+
+export interface ComparisonEntity {
+  id: string;
+  label: string;
+  evidence_refs: string[];
+  description?: string;
+}
+
+export interface ComparisonDimension {
+  id: string;
+  label: string;
+  explanation?: string;
+}
+
+export interface Citation {
+  chunk_id: string;
+  document_title: string;
+  document_key: string;
+  source_digest: string;
+  section_title: string;
+  page: number | null;
+}
+
+export interface VisualNode {
+  id: string;
+  label: string;
+  kind: string;
+  evidence_refs: string[];
+  description?: string;
+  attributes?: Record<string, unknown>;
+  citation?: Citation | null;
+}
+
+export interface VisualEdge {
+  source: string;
+  target: string;
+  label: string;
+  relation: string;
+}
+
+export interface ComparisonEntity {
+  id: string;
+  label: string;
+  evidence_refs: string[];
+  description?: string;
+}
+
+export interface ComparisonDimension {
+  id: string;
+  label: string;
+  explanation?: string;
+}
+
+export interface ComparisonCellValue {
+  value: string;
+  evidence_refs: string[];
+  citation?: Citation | null;
+}
+
+export interface ComparisonCell {
+  entity_id: string;
+  dimension_id: string;
+  value: string;
+  evidence_refs: string[];
+  status?: "supported" | "conflict";
+  values?: ComparisonCellValue[];
+  citation?: Citation | null;
 }
 
 export interface VisualSpec {
@@ -39,6 +136,9 @@ export interface VisualSpec {
   steps: string[];
   columns: string[];
   rows: string[][];
+  entities?: ComparisonEntity[];
+  dimensions?: ComparisonDimension[];
+  cells?: ComparisonCell[];
   accessibility_text: string;
 }
 
@@ -76,7 +176,24 @@ export function fetchProviderStatus(): Promise<ProviderStatus> {
   return request<ProviderStatus>("/api/tutor/provider-status");
 }
 
-export function postContext(body: Partial<TutorContext> & { course_id: string; revision_id: string }): Promise<{ context: TutorContext }> {
+/**
+ * The request body for `/context`.
+ *
+ * It names *what* is being looked at and nothing about the learner: mastery,
+ * gaps, sources and evidence are server-resolved, so they are not part of this
+ * type and the backend rejects them as unknown fields.
+ */
+export interface TutorContextRequest {
+  course_id: string;
+  revision_id: string;
+  objective_id?: string;
+  lesson_id?: string;
+  concept_id?: string;
+  interaction_mode?: string;
+  question?: string;
+}
+
+export function postContext(body: TutorContextRequest): Promise<{ context: TutorContext }> {
   return request<{ context: TutorContext }>("/api/tutor/context", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

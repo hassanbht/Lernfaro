@@ -247,7 +247,14 @@ class ClaudeCodeProvider(LLMProvider):
                 if callable(close):
                     await close()
         except Exception as exc:
-            return LLMResponse(content=_friendly_error(exc), finish_reason="error")
+            from deeptutor.services.llm.error_mapping import classify_provider_failure
+
+            return LLMResponse(
+                content=None,
+                finish_reason="error",
+                error_category=classify_provider_failure(exc),
+                error_hint=_friendly_error(exc),
+            )
 
     async def _run_session(
         self,
@@ -586,7 +593,8 @@ def _friendly_error(exc: Exception) -> str:
         return (
             "Error calling Claude Code: not signed in. Run `claude` and enter `/login`, then retry."
         )
-    return f"Error calling Claude Code: {message}"
+    # Never interpolate the raw exception text: it can carry the prompt.
+    return "Error calling Claude Code: the CLI request failed."
 
 
 async def fetch_claude_code_catalog() -> list[dict[str, str]]:

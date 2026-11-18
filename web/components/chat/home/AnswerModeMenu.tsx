@@ -417,7 +417,7 @@ function Budget({ value, onChange }: { value: number | null; onChange: (value: n
   const current = value ?? BUDGET_MIN;
   return (
     <div className="dt-tray-budget">
-      <span>{t("Max rounds DeepTutor may ask")}</span>
+      <span>{t("Max rounds Lernfaro may ask")}</span>
       <span className="flex items-center gap-1">
         <button
           type="button"

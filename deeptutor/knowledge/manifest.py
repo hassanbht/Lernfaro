@@ -134,6 +134,15 @@ class KbManifest:
     total_is_lower_bound: bool = False
     """True when a bounded remote listing stopped early — ``total`` is "at least"."""
 
+    indexing_state: str = ""
+    """The vector index's own state, kept separate from source ``status``.
+
+    A sources-only knowledge base is ``status="ready"`` because its files are
+    stored and readable, yet it has no index at all. Consumers that describe
+    retrieval must read this field instead of assuming ``status="ready"`` means
+    "index ready". Empty for legacy records, which fall back to ``status``.
+    """
+
     @property
     def enumerable(self) -> bool:
         return not self.unavailable
@@ -208,12 +217,22 @@ def build_manifest(
     """
     record: Mapping[str, Any] = entry or {}
     kb_type = str(record.get("type") or "").strip()
+    source_only = bool(record.get("source_only"))
     manifest_fields: dict[str, Any] = {
         "name": name,
         "provider": str(record.get("rag_provider") or "").strip(),
         "status": str(record.get("status") or "").strip(),
         "kb_type": kb_type,
         "pattern": pattern.strip(),
+        # Sources-only KBs never build an index, so their index state is
+        # "not_configured" regardless of the (source) status. A persisted
+        # explicit value wins; legacy records leave it empty and consumers keep
+        # deriving it from ``status``.
+        "indexing_state": (
+            "not_configured"
+            if source_only
+            else str(record.get("indexing_state") or "").strip()
+        ),
     }
 
     reader = _REMOTE_INVENTORY_READERS.get(kb_type)
@@ -306,6 +325,7 @@ _STATUS_LABELS: dict[str, dict[str, str]] = {
         "processing": "still indexing, retrieval may be incomplete",
         "initializing": "still indexing, retrieval may be incomplete",
         "error": "indexing failed, retrieval may be unavailable",
+        "not_configured": "source files only, no search index",
     },
     "zh": {
         "ready": "索引就绪",
@@ -313,6 +333,7 @@ _STATUS_LABELS: dict[str, dict[str, str]] = {
         "processing": "正在索引，检索结果可能不完整",
         "initializing": "正在索引，检索结果可能不完整",
         "error": "索引失败，检索可能不可用",
+        "not_configured": "仅存源文件，没有搜索索引",
     },
 }
 
@@ -415,7 +436,10 @@ def _qualifier(manifest: KbManifest, language: str) -> str:
 
 
 def _status_label(manifest: KbManifest, language: str) -> str:
-    return _STATUS_LABELS[language].get(manifest.status, "")
+    # ``indexing_state`` is authoritative when present (a sources-only KB is
+    # ready as a source but has no index); legacy records fall back to status.
+    state = manifest.indexing_state or manifest.status
+    return _STATUS_LABELS[language].get(state, "")
 
 
 def render_manifest_note(manifests: Sequence[KbManifest], *, language: str) -> str:

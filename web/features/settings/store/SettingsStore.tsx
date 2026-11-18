@@ -26,7 +26,11 @@ import {
 
 import type { CodeBlockThemeId } from "@/components/common/code-block-themes";
 import {
+  hasStoredLanguage,
+  hasStoredResponseLanguage,
   normalizeCodeBlockTheme,
+  readStoredLanguage,
+  readStoredResponseLanguage,
   writeStoredCodeBlockShowLineNumbers,
   writeStoredCodeBlockTheme,
   writeStoredCodeBlockWrapLongLines,
@@ -831,9 +835,24 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       }
       serverThemeLoadedRef.current = true;
       setTheme(loadedTheme);
-      setLanguage(payload.ui.language);
+      // The browser's own choice outranks the server's copy of it.
+      //
+      // AppShellContext already treats a stored locale as the more specific
+      // signal and `LanguageScript` paints it before hydration. This load used
+      // to write the *server's* value into browser storage on every settings
+      // visit, which dispatched the language event and dragged the whole shell
+      // back to the account's locale — so a reader whose account still said
+      // `en` opened Settings and watched their Persian interface turn into
+      // English, and it stayed that way because the write persisted. Adopt the
+      // server value only when this browser has never recorded one.
+      const browserLanguage = hasStoredLanguage() ? readStoredLanguage() : null;
+      const hasBrowserResponseLanguage = hasStoredResponseLanguage();
+      const nextLanguage = browserLanguage ?? payload.ui.language;
       const loadedResponseLanguage =
-        payload.ui.response_language ?? payload.ui.language;
+        browserLanguage && hasBrowserResponseLanguage
+          ? readStoredResponseLanguage()
+          : (payload.ui.response_language ?? payload.ui.language);
+      setLanguage(nextLanguage);
       setResponseLanguage(loadedResponseLanguage);
       // Reconcile the browser's copy with the server's. Without this the two
       // inherit differently and drift permanently: the server derives
@@ -842,8 +861,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       // language alone therefore left the server (and this page) showing 中文
       // while every turn still shipped the "en" the bootstrap had stamped —
       // the "I set Chinese and it answers in English" report.
-      writeStoredLanguage(payload.ui.language);
-      writeStoredResponseLanguage(loadedResponseLanguage);
+      if (!browserLanguage) writeStoredLanguage(nextLanguage);
+      if (!hasBrowserResponseLanguage) {
+        writeStoredResponseLanguage(loadedResponseLanguage);
+      }
       // Writes the backend-loaded values into app-shell storage and dispatches
       // the code-block settings event; AppShellContext (the single source) picks
       // them up, so no separate copy needs seeding here.

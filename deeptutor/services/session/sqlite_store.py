@@ -2171,6 +2171,103 @@ class SQLiteSessionStore:
             conn.commit()
             return int(cur.lastrowid)
 
+    def _ensure_course_practice_card_sync(
+        self,
+        session_id: str,
+        path_id: str,
+        item_id: str,
+        event: dict[str, Any],
+    ) -> tuple[str, bool]:
+        """Atomically ensure exactly one course_practice card for ``(path_id, item_id)``.
+
+        The lookup and the append happen inside a single ``BEGIN IMMEDIATE``
+        transaction, so concurrent attaches cannot both observe "absent" and
+        both append.  Returns ``(card_id, created)``.
+        """
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                """
+                SELECT m.id, m.events_json
+                FROM messages AS m
+                WHERE m.session_id = ?
+                ORDER BY m.id ASC
+                """,
+                (session_id,),
+            ).fetchall()
+            for row in rows:
+                events = _json_loads(row["events_json"], [])
+                if not isinstance(events, list):
+                    continue
+                for ev in events:
+                    if not isinstance(ev, dict) or ev.get("type") != "course_practice":
+                        continue
+                    metadata = ev.get("metadata")
+                    if not isinstance(metadata, dict):
+                        continue
+                    payload = metadata.get("course_practice")
+                    if not isinstance(payload, dict):
+                        continue
+                    if (
+                        payload.get("learning_path_id") == path_id
+                        and payload.get("practice_item_id") == item_id
+                    ):
+                        card_id = payload.get("card_id")
+                        if isinstance(card_id, str) and card_id:
+                            return card_id, False
+
+            # No existing card: append one in the same transaction.
+            now = time.time()
+            resolved_parent_id: int | None = None
+            last_row = conn.execute(
+                "SELECT id FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            if last_row is not None:
+                resolved_parent_id = int(last_row["id"])
+
+            conn.execute(
+                """
+                INSERT INTO messages (
+                    session_id, role, content, capability, events_json,
+                    attachments_json, metadata_json, created_at, parent_message_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    session_id,
+                    "assistant",
+                    "",
+                    "",
+                    _json_dumps([event]),
+                    _json_dumps([]),
+                    _json_dumps({}),
+                    now,
+                    resolved_parent_id,
+                ),
+            )
+            conn.execute(
+                "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                (now, session_id),
+            )
+            card_id = str(event["metadata"]["course_practice"]["card_id"])
+            return card_id, True
+
+    async def ensure_course_practice_card(
+        self,
+        session_id: str,
+        path_id: str,
+        item_id: str,
+        event: dict[str, Any],
+    ) -> tuple[str, bool]:
+        """Async wrapper for :meth:`_ensure_course_practice_card_sync`."""
+        return await self._run(
+            self._ensure_course_practice_card_sync,
+            session_id,
+            path_id,
+            item_id,
+            event,
+        )
+
     async def add_message(
         self,
         session_id: str,
@@ -2664,7 +2761,9 @@ class SQLiteSessionStore:
         # critical query reserves older terminal/result/card state; the
         # semantic query fills the remaining tail with tool activity. Both card
         # channels are named: the generic ask_user one and the mastery course's
-        # own question card, which a settled message cannot render without.
+        # own question card, which a settled message cannot render without, and
+        # the server-originated course practice card, which is a pointer to a
+        # practice objective rather than working-out.
         columns = "turn_id, seq, type, source, stage, content, metadata_json, timestamp"
         cards = """
             json_extract(metadata_json, '$.ask_user') IS NOT NULL
@@ -2672,6 +2771,8 @@ class SQLiteSessionStore:
             OR json_extract(metadata_json, '$.tool_metadata.ask_user') IS NOT NULL
             OR json_extract(metadata_json, '$.mastery_question') IS NOT NULL
             OR json_extract(metadata_json, '$.tool_metadata.mastery_question') IS NOT NULL
+            OR json_extract(metadata_json, '$.course_practice') IS NOT NULL
+            OR json_extract(metadata_json, '$.tool_metadata.course_practice') IS NOT NULL
             OR json_extract(metadata_json, '$.trace_kind') = 'user_input'
         """
         conditions = (

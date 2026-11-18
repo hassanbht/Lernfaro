@@ -154,11 +154,20 @@ class AzureOpenAIProvider(LLMProvider):
 
     @staticmethod
     def _handle_error(exc: Exception) -> LLMResponse:
-        response = getattr(exc, "response", None)
-        body = getattr(exc, "body", None) or getattr(response, "text", None)
-        body_text = str(body).strip() if body is not None else ""
-        message = f"Error: {body_text[:500]}" if body_text else f"Error calling Azure OpenAI: {exc}"
-        return LLMResponse(content=message, finish_reason="error")
+        """No provider body or exception text is retained (Phase 4.46)."""
+
+        from deeptutor.services.llm.error_mapping import classify_provider_failure
+
+        status = getattr(exc, "status_code", None) or getattr(
+            getattr(exc, "response", None), "status_code", None
+        )
+        status = status if isinstance(status, int) and not isinstance(status, bool) else None
+        return LLMResponse(
+            content=None,
+            finish_reason="error",
+            error_status=status,
+            error_category=classify_provider_failure(exc, status=status),
+        )
 
     async def chat(
         self,
@@ -239,8 +248,10 @@ class AzureOpenAIProvider(LLMProvider):
             )
         except asyncio.TimeoutError:
             return LLMResponse(
-                content=f"Error calling Azure OpenAI: stream stalled for more than {idle_timeout_s} seconds",
+                content=None,
                 finish_reason="error",
+                error_category="provider_timeout",
+                error_hint=f"stream stalled after {idle_timeout_s}s",
             )
         except Exception as exc:
             return self._handle_error(exc)

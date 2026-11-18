@@ -22,10 +22,17 @@ from deeptutor.services.provider_registry import (
 from .capabilities import supports_response_format, supports_vision
 from .config import LLMConfig, get_llm_config
 from .error_mapping import map_error
+from .exceptions import (
+    LLMAPIError,
+    LLMAuthenticationError,
+    LLMError,
+    LLMRateLimitError,
+    LLMTimeoutError,
+)
 from .multimodal import prepare_multimodal_messages
 from .provider_core.base import LLMProvider
 from .provider_factory import build_isolated_provider, get_runtime_provider
-from .types import StreamOutcome
+from .types import CompletionOutcome, StreamOutcome
 from .utils import is_local_llm_server
 
 DEFAULT_MAX_RETRIES = settings.retry.max_retries
@@ -61,6 +68,70 @@ class LocalProviderPreset(TypedDict, total=False):
 ProviderPreset = ApiProviderPreset | LocalProviderPreset
 ProviderPresetMap = Mapping[str, ProviderPreset]
 ProviderPresetBundle = Mapping[str, ProviderPresetMap]
+
+
+def _provider_failure(response: Any, *, provider: str) -> LLMError:
+    """A content-free exception for a flattened provider failure response.
+
+    The provider no longer stores the response body anywhere, so the message is
+    built from the internal category and the HTTP status alone. The public
+    feature codes are preserved: authentication and permission map to
+    ``provider_unavailable``, rate limits to ``provider_rate_limited`` and
+    everything else to ``generation_error``.
+    """
+
+    status = getattr(response, "error_status", None)
+    if not isinstance(status, int) or isinstance(status, bool):
+        status = None
+    category = str(getattr(response, "error_category", "") or "")
+    hint = str(getattr(response, "error_hint", "") or "")
+    messages = {
+        "provider_authentication": f"{provider} rejected the credentials",
+        "provider_permission": f"{provider} denied the request",
+        "provider_rate_limit": f"{provider} rate limit reached",
+        "provider_timeout": f"{provider} request timed out",
+        "provider_server_error": f"{provider} returned a server error",
+        "provider_connection": f"{provider} connection failed",
+        "provider_invalid_response": f"{provider} returned an unusable response",
+        "provider_rejected_request": f"{provider} rejected the request",
+    }
+    message = messages.get(category, f"{provider} request failed")
+    if status is not None:
+        message = f"{message} (HTTP {status})."
+    else:
+        message = f"{message}."
+
+    error: LLMError
+    if category in ("provider_authentication", "provider_permission"):
+        error = LLMAuthenticationError(message, provider=provider)
+    elif category == "provider_rate_limit":
+        error = LLMRateLimitError(message, provider=provider)
+    elif category == "provider_timeout":
+        error = LLMTimeoutError(message, provider=provider)
+    else:
+        error = LLMAPIError(message, status_code=status, provider=provider)
+    # Operational fields: a category and a status, never provider text.
+    error.provider_category = category
+    error.http_status = status
+    error.error_hint = hint
+    return error
+
+
+def _escaped_failure(exc: BaseException, *, provider: str) -> LLMError:
+    """Sanitize an exception that escaped the provider's own error handling."""
+
+    from .error_mapping import classify_provider_failure
+
+    if isinstance(exc, LLMError):
+        if exc.provider is None:
+            exc.provider = provider
+        return exc
+    category = classify_provider_failure(exc if isinstance(exc, Exception) else None)
+    error = LLMAPIError(f"{provider} request failed.", provider=provider)
+    error.provider_category = category
+    error.http_status = None
+    error.error_hint = ""
+    return error
 
 
 def _build_retry_delays(
@@ -360,8 +431,13 @@ async def _complete_with_resolved_config(
     image_filename: str,
     kwargs: dict[str, Any],
     provider: LLMProvider | None = None,
+    outcome: CompletionOutcome | None = None,
 ) -> str:
-    """Execute one completion from an already resolved configuration."""
+    """Execute one completion from an already resolved configuration.
+
+    ``outcome``, when given, is filled from the parsed response so a caller can
+    report the provider's own token counts instead of estimating them.
+    """
     provider = provider or get_runtime_provider(config)
     capability_binding = _capability_binding(config, provider_spec)
     request_messages = _build_messages(prompt, system_prompt, messages)
@@ -393,12 +469,17 @@ async def _complete_with_resolved_config(
             **extra_kwargs,
         )
     except Exception as exc:
-        raise map_error(exc, provider=config.provider_name) from exc
+        # An egress refusal is a deliberate policy answer, not a provider fault:
+        # the feature classifies it as ``provider_not_permitted``.
+        if type(exc).__name__ == "ExternalProviderDenied":
+            raise exc from None
+        raise _escaped_failure(exc, provider=config.provider_name) from None
 
     if response.finish_reason == "error":
-        raise map_error(
-            RuntimeError(response.content or "LLM request failed"), provider=config.provider_name
-        )
+        raise _provider_failure(response, provider=config.provider_name) from None
+    if outcome is not None:
+        outcome.finish_reason = str(response.finish_reason or "")
+        outcome.usage = dict(response.usage or {})
     # Provider adapters keep hidden reasoning in ``reasoning_content``.  A
     # few gateways duplicate that field into ``content`` when no visible
     # answer is present; never let that duplicate become user-facing text.
@@ -464,9 +545,14 @@ async def complete_with_config(
     retry_delay: float = DEFAULT_RETRY_DELAY,
     exponential_backoff: bool = DEFAULT_EXPONENTIAL_BACKOFF,
     allow_image_fallback: bool | None = None,
+    outcome: CompletionOutcome | None = None,
     **kwargs: Any,
 ) -> str:
-    """Complete using only the supplied, fully resolved configuration."""
+    """Complete using only the supplied, fully resolved configuration.
+
+    ``outcome``, when given, is filled with the provider's finish reason and
+    token counts once the response is parsed.
+    """
     forbidden = {
         "model",
         "api_key",
@@ -511,6 +597,7 @@ async def complete_with_config(
             image_filename=str(image_filename or "image.png"),
             kwargs=kwargs,
             provider=provider,
+            outcome=outcome,
         )
     finally:
         await provider.aclose()
@@ -638,14 +725,12 @@ async def stream(
                 saw_output = True
                 await queue.put(response.content)
             if response.finish_reason == "error" and not saw_output:
-                await queue.put(
-                    map_error(
-                        RuntimeError(response.content or "LLM request failed"),
-                        provider=config.provider_name,
-                    )
-                )
+                await queue.put(_provider_failure(response, provider=config.provider_name))
         except Exception as exc:
-            await queue.put(map_error(exc, provider=config.provider_name))
+            if type(exc).__name__ == "ExternalProviderDenied":
+                await queue.put(exc)
+            else:
+                await queue.put(_escaped_failure(exc, provider=config.provider_name))
         finally:
             await queue.put(None)
 

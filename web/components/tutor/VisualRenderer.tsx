@@ -1,26 +1,30 @@
 "use client";
 
-import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
+
+import { InteractiveConceptMap } from "@/components/tutor/InteractiveConceptMap";
+import { InteractiveComparisonMatrix } from "@/components/tutor/InteractiveComparisonMatrix";
+import { InteractiveProcessFlow } from "@/components/tutor/InteractiveProcessFlow";
 import type { VisualSpec } from "@/lib/tutor-api";
 
-export function VisualRenderer({ visual }: { visual: VisualSpec }) {
-  const nodes = visual.nodes ?? [];
-  const edges = visual.edges ?? [];
-  const byId = useMemo(() => Object.fromEntries(nodes.map((n) => [n.id, n])), [nodes]);
+export function VisualRenderer({
+  visual,
+  onPracticeStart,
+}: {
+  visual: VisualSpec;
+  onPracticeStart?: (elementId: string, elementType: "concept" | "step" | "entity") => void;
+}) {
+  const { t } = useTranslation();
 
   if (visual.visual_type === "process_flow") {
     return (
-      <div className="space-y-2">
-        {visual.steps.map((s, i) => (
-          <div key={i} className="flex items-center gap-2">
-            <span className="rounded-full bg-[var(--primary)]/10 px-2 py-0.5 text-xs font-medium text-[var(--primary)]">
-              {i + 1}
-            </span>
-            <span className="text-sm text-[var(--foreground)]">{s}</span>
-          </div>
-        ))}
-        <p className="mt-2 text-xs text-[var(--muted-foreground)]">{visual.accessibility_text}</p>
-      </div>
+      <InteractiveProcessFlow visual={visual} onPracticeStart={onPracticeStart} />
+    );
+  }
+
+  if (visual.visual_type === "comparison_matrix") {
+    return (
+      <InteractiveComparisonMatrix visual={visual} onPracticeStart={onPracticeStart} />
     );
   }
 
@@ -54,28 +58,34 @@ export function VisualRenderer({ visual }: { visual: VisualSpec }) {
     );
   }
 
-  // concept_map / hierarchy / comparison / timeline: render as node list + edges (safe, no SVG injection)
+  // The concept map renders a concept_map, and the two other node-and-edge
+  // shapes the backend can produce from a course (`hierarchy`, `timeline`).
+  if (
+    visual.visual_type === "concept_map" ||
+    visual.visual_type === "hierarchy" ||
+    visual.visual_type === "timeline"
+  ) {
+    return (
+      <InteractiveConceptMap visual={visual} onPracticeStart={onPracticeStart} />
+    );
+  }
+
+  // Anything else is a shape this renderer does not know how to draw. Saying so
+  // is the honest answer: silently falling through to an empty concept map
+  // would look like a visual the server refused to fill in.
   return (
-    <div className="space-y-3">
-      <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        {nodes.map((n) => (
-          <li key={n.id} className="rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-sm">
-            <span className="font-medium text-[var(--foreground)]">{n.label}</span>
-            <span className="ml-2 text-xs text-[var(--muted-foreground)]">({n.kind})</span>
-          </li>
-        ))}
-      </ul>
-      {edges.length > 0 && (
-        <ul className="space-y-1 text-xs text-[var(--muted-foreground)]">
-          {edges.map((e, i) => (
-            <li key={i}>
-              {byId[e.source]?.label ?? e.source} → {byId[e.target]?.label ?? e.target}
-              {e.label ? ` (${e.label})` : ""}
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="text-xs text-[var(--muted-foreground)]">{visual.accessibility_text}</p>
+    <div
+      data-testid="visual-unsupported"
+      role="note"
+      className="rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-sm text-[var(--muted-foreground)]"
+    >
+      <p>
+        {t("visual.unsupportedType", {
+          defaultValue:
+            "This visual type ({{type}}) cannot be displayed here yet. No concept was dropped: the server sent a visual this renderer does not support.",
+          type: visual.visual_type,
+        })}
+      </p>
     </div>
   );
 }

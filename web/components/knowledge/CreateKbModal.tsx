@@ -70,6 +70,16 @@ const EXAMPLE_SERVER_URL = "http://localhost:9621";
 
 type Mode = "new" | "link";
 
+/**
+ * Two distinct capabilities share one knowledge-base store.
+ *
+ * "indexed" is the existing behaviour: files are uploaded and an embedding
+ * model builds a vector index. "sources" stores files for native extraction
+ * (Course Factory) and builds no index at all — so it must never be presented
+ * as, or silently downgraded from, an indexed knowledge base.
+ */
+type Capability = "indexed" | "sources";
+
 interface CreateKbModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -83,6 +93,8 @@ interface CreateKbModalProps {
     pageindexMode?: "flash" | "standard";
     searchMode?: string;
     embeddingModel?: EmbeddingModelSelection;
+    /** Store source files only; no embedding model and no vector index. */
+    sourceOnly?: boolean;
   }) => Promise<void>;
   /** Link a pre-built engine index folder in place (no copy, no re-index). */
   onConnectLinkedFolder: (params: {
@@ -144,6 +156,7 @@ export default function CreateKbModal({
 }: CreateKbModalProps) {
   const { t } = useTranslation();
   const [mode, setMode] = useState<Mode>("new");
+  const [capability, setCapability] = useState<Capability>("indexed");
   const [name, setName] = useState("");
   const [provider, setProvider] = useState("llamaindex");
   const [files, setFiles] = useState<File[]>([]);
@@ -271,6 +284,7 @@ export default function CreateKbModal({
     wasOpenRef.current = isOpen;
     if (!justOpened) return;
     setMode(initialMode);
+    setCapability("indexed");
     setName("");
     setFiles([]);
     setPageIndexMode("");
@@ -415,12 +429,13 @@ export default function CreateKbModal({
   // all today, which is how a "/" name got registered in the first place.
   const nameProblems = forbiddenKbNameChars(trimmed);
 
-  const needsEmbedding = ["llamaindex", "lightrag", "graphrag"].includes(
-    provider,
-  );
+  const isSourceOnly = mode === "new" && capability === "sources";
+  const needsEmbedding =
+    !isSourceOnly &&
+    ["llamaindex", "lightrag", "graphrag"].includes(provider);
   const embeddingCatalog = useEmbeddingModels(
     undefined,
-    isOpen && mode === "new" && needsEmbedding,
+    isOpen && mode === "new" && capability === "indexed" && needsEmbedding,
   );
 
   const canSubmit = (() => {
@@ -428,6 +443,12 @@ export default function CreateKbModal({
     if (!trimmed) return false;
     if (!isValidKbName(trimmed)) return false;
     if (mode === "new") {
+      if (isSourceOnly) {
+        // Sources-only stores files for native extraction. It needs no
+        // embedding model and no engine choice, so a missing model must not
+        // block creating it.
+        return true;
+      }
       if (isLightRagServer) {
         // The connection must pass the test before a KB is bound to it.
         return !!trimmedServerUrl && !!serverProbe?.ok;
@@ -555,16 +576,23 @@ export default function CreateKbModal({
         } else {
           await onCreate({
             name: trimmed,
-            provider,
+            // Sources-only never indexes, so it stores under the default
+            // engine that owns local `raw/` files. The engine picker is hidden
+            // in that mode precisely so the choice cannot look meaningful.
+            provider: isSourceOnly ? "llamaindex" : provider,
             files: selection.validFiles,
             // A new base is stored in the workspace the library is opened in.
             storageWorkspaceId: activeWorkspaceId(),
             pageindexMode:
-              isPageIndexOSS && pageIndexMode ? pageIndexMode : undefined,
-            searchMode: retrievalMode || undefined,
-            embeddingModel: needsEmbedding
-              ? embeddingCatalog.selection || undefined
-              : undefined,
+              !isSourceOnly && isPageIndexOSS && pageIndexMode
+                ? pageIndexMode
+                : undefined,
+            searchMode: isSourceOnly ? undefined : retrievalMode || undefined,
+            embeddingModel:
+              !isSourceOnly && needsEmbedding
+                ? embeddingCatalog.selection || undefined
+                : undefined,
+            sourceOnly: isSourceOnly || undefined,
           });
         }
       } else if (linkIsIma) {
@@ -673,6 +701,15 @@ export default function CreateKbModal({
           )}
         </div>
 
+        {mode === "new" && (
+          <CapabilityToggle
+            capability={capability}
+            onChange={setCapability}
+            disabled={submitting}
+            t={t}
+          />
+        )}
+
         {mode === "new" ? (
           <NewModeFields
             providers={createProviders(providers)}
@@ -694,30 +731,33 @@ export default function CreateKbModal({
             files={files}
             setFiles={setFiles}
             policyForProvider={policyForProvider}
+            sourceOnly={isSourceOnly}
             indexingModelField={
-              <div className="space-y-4">
-                {needsEmbedding && (
-                  <EmbeddingModelSelector
-                    catalog={embeddingCatalog}
-                    disabled={submitting}
-                  />
-                )}
-                {provider === "lightrag" &&
-                (lightRagConfigError ||
-                  llmCatalog.error ||
-                  (lightRagConfigLoaded &&
-                    !llmCatalog.loading &&
-                    !isCompleteIndexingSelection(
-                      lightRagIndexingDefaults,
-                      llmCatalog.options,
-                    ))) ? (
-                  <p role="alert" className="text-[12px] text-red-600">
-                    {t(
-                      "Configure valid LightRAG defaults in Settings before creating a knowledge base.",
-                    )}
-                  </p>
-                ) : null}
-              </div>
+              isSourceOnly ? undefined : (
+                <div className="space-y-4">
+                  {needsEmbedding && (
+                    <EmbeddingModelSelector
+                      catalog={embeddingCatalog}
+                      disabled={submitting}
+                    />
+                  )}
+                  {provider === "lightrag" &&
+                  (lightRagConfigError ||
+                    llmCatalog.error ||
+                    (lightRagConfigLoaded &&
+                      !llmCatalog.loading &&
+                      !isCompleteIndexingSelection(
+                        lightRagIndexingDefaults,
+                        llmCatalog.options,
+                      ))) ? (
+                    <p role="alert" className="text-[12px] text-red-600">
+                      {t(
+                        "Configure valid LightRAG defaults in Settings before creating a knowledge base.",
+                      )}
+                    </p>
+                  ) : null}
+                </div>
+              )
             }
             connectionForm={
               isLightRagServer ? (
@@ -859,6 +899,99 @@ function ModeToggle({
   );
 }
 
+function CapabilityToggle({
+  capability,
+  onChange,
+  disabled,
+  t,
+}: {
+  capability: Capability;
+  onChange: (capability: Capability) => void;
+  disabled: boolean;
+  t: TFn;
+}) {
+  const options: {
+    id: Capability;
+    label: string;
+    hint: string;
+    icon: typeof Database;
+  }[] = [
+    {
+      id: "indexed",
+      label: t("Indexed"),
+      hint: t(
+        "Upload documents and build a search index for retrieval and chat.",
+      ),
+      icon: Database,
+    },
+    {
+      id: "sources",
+      label: t("Sources only"),
+      hint: t(
+        "Store source files for course building and native text extraction. No search index is built.",
+      ),
+      icon: FolderSearch,
+    },
+  ];
+  return (
+    <div>
+      <div
+        role="radiogroup"
+        aria-label={t("Knowledge base capability")}
+        className="grid grid-cols-2 gap-2"
+      >
+        {options.map((opt) => {
+          const selected = capability === opt.id;
+          const Icon = opt.icon;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={disabled}
+              onClick={() => onChange(opt.id)}
+              className={`flex flex-col gap-1 rounded-2xl border p-3 text-left transition-colors disabled:opacity-50 ${
+                selected
+                  ? "border-[var(--primary)] bg-[var(--primary)]/5"
+                  : "border-[var(--border)] hover:border-[var(--ring)]"
+              }`}
+            >
+              <span className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--foreground)]">
+                <Icon className="h-3.5 w-3.5" />
+                {opt.label}
+                {selected && (
+                  <Check className="ml-auto h-3.5 w-3.5 text-[var(--primary)]" />
+                )}
+              </span>
+              <span className="text-[11px] leading-snug text-[var(--muted-foreground)]">
+                {opt.hint}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {capability === "sources" && (
+        <div
+          role="note"
+          className="mt-2 space-y-1 rounded-lg border border-[var(--border)] bg-[var(--muted)]/25 px-3 py-2 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]"
+        >
+          <p>
+            {t(
+              "Uploaded files can be used as Course Factory sources, and native document extraction stays available.",
+            )}
+          </p>
+          <p>
+            {t(
+              "There is no vector index, so semantic and embedding-based search are unavailable until an embedding model is configured and this knowledge base is indexed.",
+            )}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function NewModeFields({
   providers,
   provider,
@@ -881,6 +1014,7 @@ function NewModeFields({
   policyForProvider,
   indexingModelField,
   connectionForm,
+  sourceOnly,
   t,
 }: {
   providers: RagProviderSummary[];
@@ -905,6 +1039,8 @@ function NewModeFields({
   indexingModelField?: ReactNode;
   /** When set, replaces the upload step (e.g. a server connection form). */
   connectionForm?: ReactNode;
+  /** Sources-only mode: no engine, no embedding model, no index. */
+  sourceOnly: boolean;
   t: TFn;
 }) {
   const readinessReason = providers.find(
@@ -912,6 +1048,7 @@ function NewModeFields({
   )?.readiness_reason;
   return (
     <>
+      {!sourceOnly && (
       <div>
         <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
           {t("Index engine")}
@@ -997,8 +1134,9 @@ function NewModeFields({
           </div>
         )}
       </div>
+      )}
 
-      {activeProvider && (
+      {!sourceOnly && activeProvider && (
         <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/25 p-3">
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -1037,9 +1175,9 @@ function NewModeFields({
         </div>
       )}
 
-      {indexingModelField && <div>{indexingModelField}</div>}
+      {!sourceOnly && indexingModelField && <div>{indexingModelField}</div>}
 
-      {modeOptions.length > 0 && (
+      {!sourceOnly && modeOptions.length > 0 && (
         <div>
           <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
             {t("Retrieval mode")}
@@ -1069,7 +1207,7 @@ function NewModeFields({
         </div>
       )}
 
-      {isPageIndexOSS && (
+      {!sourceOnly && isPageIndexOSS && (
         <div>
           <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
             {t("Index mode")}

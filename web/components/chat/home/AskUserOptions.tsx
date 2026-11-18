@@ -18,7 +18,7 @@ import {
 } from "@/lib/mastery-source-pages";
 import { shouldAppendEventContent } from "@/lib/stream";
 import { hasRenderableCallTrace } from "@/features/chat/trace/selectors";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent, StreamEventType } from "@/features/chat/model/protocol";
 
 /**
  * v3 ``ask_user`` payload. Mirrors ``deeptutor.tools.ask_user.AskUserPayload``.
@@ -313,11 +313,48 @@ export type MessageSegment =
    */
   | { kind: "trace"; events: StreamEvent[]; key: string }
   /**
+   * A server-originated course practice card: a safe reference to a published
+   * course practice objective. The question itself is never stored here — the
+   * card resolves the canonical practice session (and its graded result) when
+   * the conversation loads, so the answer key stays server-side.
+   */
+  | {
+      kind: "course_practice";
+      data: CoursePracticeCardData;
+      key: string;
+    }
+  /**
    * What the learner sent while the turn was running, at the step where the
    * turn read it. It splits the message there: the work above it was done
    * without it, everything below it was done knowing it.
    */
   | { kind: "user_input"; messages: string[]; key: string };
+
+/**
+ * Safe server-resolved reference carried by a ``course_practice`` segment.
+ * Only identifiers and display metadata travel here — never the question
+ * text, answer key, choice map, explanation or any grading data.
+ */
+export interface CoursePracticeCardData {
+  card_id: string;
+  schema_version: number;
+  card_type: "course_practice";
+  course_id: string;
+  course_title: string;
+  course_revision: number;
+  module_id: string;
+  module_title: string;
+  concept_id: string;
+  concept_name: string;
+  objective_id: string;
+  objective_name: string;
+  practice_item_id: string;
+  learning_path_id: string;
+  knowledge_point_id: string;
+  origin: "server";
+  /** Populated only after the learner explicitly starts the interaction. */
+  practice_session_id: string | null;
+}
 
 /** The messages a ``user_input`` row says the turn read, if it is one. */
 function readUserInputs(event: StreamEvent): string[] | null {
@@ -699,6 +736,23 @@ export function extractMessageSegments(
       segments.push({ kind: "user_input", messages: said, key: `u${seq++}` });
       continue;
     }
+    if (event.type === ("course_practice" as StreamEventType)) {
+      const meta = (event.metadata ?? {}) as Record<string, unknown>;
+      const coursePractice = meta.course_practice;
+      if (coursePractice && typeof coursePractice === "object") {
+        // A server-originated card is not working-out: close the text and
+        // trace runs so it stands as its own segment in the timeline.
+        pendingTextIdx = null;
+        pendingTraceIdx = null;
+        const idx = segments.length;
+        segments.push({
+          kind: "course_practice",
+          data: coursePractice as CoursePracticeCardData,
+          key: `cp${seq++}`,
+        });
+        continue;
+      }
+    }
     appendTraceEvent(event);
   }
 
@@ -835,6 +889,7 @@ function snapToLineStart(content: string, offset: number): number {
  */
 function producesCard(event: StreamEvent): boolean {
   const meta = (event.metadata ?? {}) as Record<string, unknown>;
+  if (event.type === ("course_practice" as StreamEventType)) return true;
   if (event.type === "progress") {
     return Boolean(meta.ask_user_resolved) || readAskUserDraft(event) !== null;
   }

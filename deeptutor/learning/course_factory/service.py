@@ -30,6 +30,7 @@ import uuid
 from typing import Any
 
 from deeptutor.learning.course_factory import chunks as chunker
+from deeptutor.learning.course_factory import continuity
 from deeptutor.learning.course_factory import document as doc
 from deeptutor.learning.course_factory import generator as gen
 from deeptutor.learning.course_factory import retrieval
@@ -56,6 +57,7 @@ from deeptutor.learning.course_factory.models import (
     SourcePin,
 )
 from deeptutor.learning.course_factory.store import CourseStore
+from deeptutor.license import license_service as _license_service
 
 MAX_MODULES = gen.MAX_OUTLINE_MODULES
 MAX_TITLE = 200
@@ -1089,6 +1091,17 @@ def generate_outline(
             raise CourseFactoryUnavailable(
                 "language_not_approved", "That language is not approved for this generator."
             )
+        # License entitlement + generation enablement (fail closed when enforced).
+        provider_capable = bool(
+            getattr(generator, "capabilities", None)
+            and generator.capabilities.structured_output
+        )
+        if not _license_service.can_generate("course_factory", provider_capable=provider_capable):
+            record = _license_service.verify()
+            raise CourseFactoryUnavailable(
+                "generation_not_licensed",
+                record.reason or "Course generation is not licensed in this deployment.",
+            )
         store.update_job(job.id, state="running", stage="reading_source")
         course = _ensure_extracted(store, course)
         _require_sources_unchanged(course)
@@ -1631,6 +1644,17 @@ def generate_lessons(
                 reason or "provider_not_approved",
                 "Course generation is not enabled in this deployment.",
             )
+        # License entitlement + generation enablement (fail closed when enforced).
+        provider_capable = bool(
+            getattr(generator, "capabilities", None)
+            and generator.capabilities.structured_output
+        )
+        if not _license_service.can_generate("course_factory", provider_capable=provider_capable):
+            record = _license_service.verify()
+            raise CourseFactoryUnavailable(
+                "generation_not_licensed",
+                record.reason or "Course generation is not licensed in this deployment.",
+            )
         store.update_job(job.id, state="running", stage="reading_source")
         course = _ensure_extracted(store, course)
         _require_sources_unchanged(course)
@@ -2050,6 +2074,14 @@ def publish(store: CourseStore | None = None, course_id: str = "", *, request_id
         draft = current.current().model_copy(
             update={"state": "published", "published_at": now, "evidence": verified}
         )
+        # The outgoing published revision, captured before it is superseded:
+        # this publication's continuity is defined against it. The first
+        # publication has nothing to map from and stores no mapping.
+        outgoing = current.published()
+        if outgoing is not None and outgoing.number != draft.number:
+            draft = draft.model_copy(
+                update={"continuity": continuity.map_revisions(outgoing, draft)}
+            )
         revisions = [
             item.model_copy(update={"state": "superseded", "superseded_by": draft.number})
             if item.number != draft.number and item.state == "published"
@@ -2070,6 +2102,89 @@ def publish(store: CourseStore | None = None, course_id: str = "", *, request_id
 
     course, _ = store.mutate(course.id, apply)
     return course
+
+
+def ensure_learning_path(course: Course, revision: CourseRevision) -> tuple[str, bool]:
+    """Create (or retrieve) the learning path a published course is learned on.
+
+    One implementation, used by explicit enrollment and by practice authoring,
+    because the item store is that same path aggregate. Building KnowledgePoints
+    from the published revision is therefore never duplicated: each concept gets
+    its stable ``CourseConceptRef`` here and nowhere else, and repeating the call
+    is a no-op. It records no attempt, mastery or review state.
+    """
+
+    from deeptutor.learning.models import KnowledgePoint, LearningModule
+    from deeptutor.learning.service import LearningService
+    from deeptutor.learning.storage import LearningConflictError, LearningStore
+
+    modules = []
+    for i, mod in enumerate(revision.outline.modules):
+        adaptive_module_id = f"{course.id}_m{i}"
+        kps = []
+        seen_concepts: set[str] = set()
+        for j, concept in enumerate(mod.concepts):
+            if concept.id in seen_concepts:
+                continue
+            seen_concepts.add(concept.id)
+            kps.append(
+                KnowledgePoint(
+                    id=f"{adaptive_module_id}_kp{j}",
+                    name=concept.name,
+                    type="concept",
+                    module_id=adaptive_module_id,
+                    course_id=course.id,
+                    course_module_id=mod.id,
+                    course_concept_id=concept.id,
+                )
+            )
+        if not kps:
+            continue
+        modules.append(
+            LearningModule(
+                id=adaptive_module_id,
+                name=mod.title or f"Module {i + 1}",
+                order=mod.order if hasattr(mod, "order") else i,
+                pass_threshold=0.7,
+                knowledge_points=kps,
+            )
+        )
+
+    if not modules:
+        raise CourseFactoryConflict("no_learnable_concepts", "Course has no learnable concepts.")
+
+    path_id = f"course-{course.id}"
+    learning_store = LearningStore()
+    learning_service = LearningService(learning_store)
+    created_flag = {"value": True}
+
+    def mutation(tx):
+        if tx.progress.source_course_id == course.id:
+            created_flag["value"] = False
+            return None
+        learning_service._replace_module_set(
+            tx,
+            modules,
+            name=course.title or course.id,
+            identity_mode="explicit",
+        )
+        tx.progress.source_course_id = course.id
+        tx.progress.source_course_revision = revision.number
+        created_flag["value"] = True
+        return None
+
+    try:
+        progress, _ = learning_store.mutate(path_id, mutation, create=True)
+    except LearningConflictError:
+        progress = learning_store.load(path_id)
+        created_flag["value"] = False
+
+    if progress is not None and progress.source_course_id != course.id:
+        progress.source_course_id = course.id
+        progress.source_course_revision = revision.number
+        learning_store.save(progress)
+
+    return path_id, bool(created_flag["value"])
 
 
 def revise(store: CourseStore | None = None, course_id: str = "") -> Course:

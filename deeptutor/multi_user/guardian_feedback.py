@@ -222,9 +222,9 @@ def list_focus_requests(learner_user_id: str) -> list[dict[str, Any]]:
 
     Only the two machine-readable fields matter to a caller; the accompanying
     note is still addressed to the learner and is never parsed as an
-    instruction. The relationship behind each request is re-verified by the
-    reader (:func:`deeptutor.learning.adaptive.guardian_focus_path_ids`), so a
-    revoked relationship's request silently stops counting.
+    instruction. The notes are learner-facing messages about learning
+    relationships and are not consulted by the recommendation engine, which
+    reads the learner's own evidence (adaptive.v2) only.
     """
     return [
         entry

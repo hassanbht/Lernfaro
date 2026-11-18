@@ -251,6 +251,72 @@ class EvidencePackRecord(BaseModel):
     created_at: float = Field(default_factory=time.time)
 
 
+#: How one objective of a superseded revision relates to the new revision.
+#: ``unchanged`` / ``compatible`` are the only kinds that may carry a
+#: learner's prior evidence forward; everything else refuses the carry-over
+#: explicitly (``materially_changed``, ``new``, ``removed``) or is refused
+#: as ambiguous rather than guessed (``review_required``).
+ContinuityKind = Literal[
+    "unchanged",
+    "compatible",
+    "materially_changed",
+    "new",
+    "removed",
+    "review_required",
+]
+
+
+class ObjectiveContinuity(BaseModel):
+    """The verdict for one objective id across a revision boundary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    objective_id: str
+    kind: ContinuityKind
+    #: Whether evidence recorded against this id in the previous revision may
+    #: be treated as evidence for the same objective in the new revision.
+    #: True only when the same id still carries the same statement and the
+    #: same required knowledge — never on a text-similarity judgement.
+    transfer: bool = False
+    previous_text: str = ""
+    current_text: str = ""
+    previous_module_id: str = ""
+    current_module_id: str = ""
+    #: Stable codes for what changed without breaking identity
+    #: (``module_changed``, ``grounding_changed``, ``dependencies_changed``)
+    #: or why a carry-over was refused (``statement_changed``,
+    #: ``concept_changed``, ``possible_reidentification``). Never free text.
+    notes: list[str] = Field(default_factory=list)
+
+
+class ContinuityMapping(BaseModel):
+    """Objective-level map from one published revision to its successor.
+
+    Computed once, at publication, and stored with the revision it describes:
+    a revision is immutable, so the mapping is immutable too. ``None`` on the
+    first publication (there is nothing to map from) and on revisions created
+    before this field existed — readers treat both the same way, so no
+    migration is needed.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    policy_version: str = "continuity.v1"
+    from_revision: int = Field(ge=1)
+    to_revision: int = Field(ge=1)
+    created_at: float = Field(default_factory=time.time)
+    objectives: list[ObjectiveContinuity] = Field(default_factory=list)
+
+    def kind_of(self, objective_id: str) -> ContinuityKind | None:
+        for entry in self.objectives:
+            if entry.objective_id == objective_id:
+                return entry.kind
+        return None
+
+    def transferable_ids(self) -> list[str]:
+        return [entry.objective_id for entry in self.objectives if entry.transfer]
+
+
 class CourseRevision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -271,6 +337,10 @@ class CourseRevision(BaseModel):
     #: One record per generation request: which chunks supplied the outline and
     #: each lesson. Empty for revisions created before retrieval existed.
     evidence_packs: list[EvidencePackRecord] = Field(default_factory=list)
+    #: How this revision's objectives map back to the revision it superseded.
+    #: Set at publication (never edited afterwards); ``None`` on a first
+    #: publication and on revisions written before continuity existed.
+    continuity: ContinuityMapping | None = None
 
     def evidence_map(self) -> dict[str, Evidence]:
         return {item.id: item for item in self.evidence}
@@ -532,7 +602,10 @@ __all__ = [
     "Course",
     "CourseGenerationJob",
     "CourseOutline",
+    "ContinuityKind",
+    "ContinuityMapping",
     "CourseRevision",
+    "ObjectiveContinuity",
     "BookSection",
     "CourseState",
     "DocumentManifest",

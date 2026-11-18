@@ -83,6 +83,8 @@ export function indexStateLabel(indexing: string): string {
       return 'Search index needs rebuilding'
     case 'error':
       return 'Search index failed — the pages are still readable here'
+    case 'not_configured':
+      return 'Source files only — no search index'
     default:
       return 'Search index state unknown'
   }

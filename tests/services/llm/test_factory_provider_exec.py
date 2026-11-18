@@ -377,10 +377,14 @@ async def test_stream_raises_when_provider_reports_error_before_any_output(monke
     )
 
     chunks = []
-    with pytest.raises(LLMAPIError, match="boom"):
+    with pytest.raises(LLMAPIError) as excinfo:
         async for chunk in stream("hello"):
             chunks.append(chunk)
 
+    # Phase 4.46: even a provider that still puts text in ``content`` cannot get
+    # it into the raised exception.
+    assert "boom" not in str(excinfo.value)
+    assert "request failed" in str(excinfo.value)
     assert chunks == []
 
 

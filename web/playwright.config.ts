@@ -31,9 +31,14 @@ export default defineConfig({
     {
       // Opt-in suite against a real backend (see docs-for-user/PHASE_4_16_6_E2E_CLOSURE.md).
       // Every test skips unless E2E_LIVE_API and E2E_LIVE_WEB are set.
+      //
+      // Tracing stays off here on purpose: in CI `trace: "on-first-retry"` would
+      // record request headers and cookies for signed-in sessions, and those
+      // artifacts are uploaded on failure. Screenshots and Playwright's result
+      // files are enough to diagnose a live-suite failure.
       name: "live-e2e",
       testMatch: "**/*.live.ts",
-      use: { ...devices["Desktop Chrome"] },
+      use: { ...devices["Desktop Chrome"], trace: "off" },
     },
     {
       name: "critical-turns",

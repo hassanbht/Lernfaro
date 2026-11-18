@@ -890,7 +890,11 @@ class OpenAICompatProvider(LLMProvider):
             return LLMResponse(content=response, finish_reason="stop")
 
         if not response.choices:
-            return LLMResponse(content="Error: API returned empty choices.", finish_reason="error")
+            return LLMResponse(
+                content=None,
+                finish_reason="error",
+                error_category="provider_invalid_response",
+            )
 
         choice = response.choices[0]
         msg = choice.message
@@ -1006,16 +1010,27 @@ class OpenAICompatProvider(LLMProvider):
 
     @staticmethod
     def _handle_error(e: Exception) -> LLMResponse:
-        body = (
-            getattr(e, "doc", None)
-            or getattr(e, "body", None)
-            or getattr(getattr(e, "response", None), "text", None)
+        """A failure response that carries no provider content at all.
+
+        The old implementation copied up to 500 characters of the response body
+        into ``content``. Provider bodies routinely echo the prompt, the source
+        document or the authorization header, and ``content`` is handed to
+        callers as assistant text, so that was a content channel. Only the
+        status and a provider-neutral category survive.
+        """
+
+        from deeptutor.services.llm.error_mapping import classify_provider_failure
+
+        status = getattr(e, "status_code", None) or getattr(
+            getattr(e, "response", None), "status_code", None
         )
-        body_text = body if isinstance(body, str) else str(body) if body is not None else ""
-        msg = (
-            f"Error: {body_text.strip()[:500]}" if body_text.strip() else f"Error calling LLM: {e}"
+        status = status if isinstance(status, int) and not isinstance(status, bool) else None
+        return LLMResponse(
+            content=None,
+            finish_reason="error",
+            error_status=status,
+            error_category=classify_provider_failure(e, status=status),
         )
-        return LLMResponse(content=msg, finish_reason="error")
 
     # ------------------------------------------------------------------
     # Public API
@@ -1306,8 +1321,10 @@ class OpenAICompatProvider(LLMProvider):
             return self._parse_chunks(chunks)
         except asyncio.TimeoutError:
             return LLMResponse(
-                content=f"Error calling LLM: stream stalled for more than {idle_timeout_s} seconds",
+                content=None,
                 finish_reason="error",
+                error_category="provider_timeout",
+                error_hint=f"stream stalled after {idle_timeout_s}s",
             )
         except Exception as e:
             if self._note_forced_tool_choice_rejected(e, tool_choice, model):

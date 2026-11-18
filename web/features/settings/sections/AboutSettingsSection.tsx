@@ -115,7 +115,7 @@ export default function AboutSettingsPage() {
       }
       if (cancelled) return;
       if (Date.now() >= deadline) {
-        setError(t("DeepTutor did not reconnect before the update timeout."));
+        setError(t("Lernfaro did not reconnect before the update timeout."));
         return;
       }
       timer = setTimeout(poll, POLL_INTERVAL_MS);
@@ -203,7 +203,7 @@ export default function AboutSettingsPage() {
       <SettingsPageHeader
         title={t("About")}
         description={t(
-          "DeepTutor version, release channel, and the safest update path for this installation.",
+          "Lernfaro version, release channel, and the safest update path for this installation.",
         )}
       />
 
@@ -279,7 +279,7 @@ export default function AboutSettingsPage() {
         <SettingRow
           title={t("Installation")}
           description={t(
-            status?.installation.reason || "How DeepTutor is installed here.",
+            status?.installation.reason || "How Lernfaro is installed here.",
           )}
           control={
             <span className="text-[12.5px] text-[var(--foreground)]">
@@ -290,7 +290,7 @@ export default function AboutSettingsPage() {
         <SettingRow
           title={t("Release channel")}
           description={t(
-            "Only stable, published DeepTutor releases are considered.",
+            "Only stable, published Lernfaro releases are considered.",
           )}
           control={
             <span className="text-[12.5px] text-[var(--foreground)]">
@@ -303,7 +303,7 @@ export default function AboutSettingsPage() {
       <SettingSection
         title={t("Updates")}
         description={t(
-          "Version checks are cached for 24 hours. DeepTutor never installs an update without confirmation.",
+          "Version checks are cached for 24 hours. Lernfaro never installs an update without confirmation.",
         )}
       >
         <SettingRow
@@ -418,9 +418,37 @@ export default function AboutSettingsPage() {
         />
       </SettingSection>
 
+      <SettingSection title={t("Legal & Notices")} description={t("Third-party notices and licensing.")}>
+        <div className="border border-[var(--border)]/50 rounded-lg p-4 text-[12px] leading-relaxed text-[var(--muted-foreground)]">
+          <p className="mb-2 font-medium text-[var(--foreground)]">
+            {t("Lernfaro is an independently branded educational software product derived from HKUDS/DeepTutor.")}
+          </p>
+          <p className="mb-2">
+            {t("Portions of the underlying software are licensed under the Apache License 2.0.")}
+          </p>
+          <p className="mb-2">
+            {t("Lernfaro is not affiliated with or endorsed by HKUDS or The University of Hong Kong.")}
+          </p>
+          <p className="mb-2">
+            {t("Upstream attribution: Based on DeepTutor (HKUDS).")}
+          </p>
+          <p className="mb-2">
+            {t("Full license text: Apache-2.0")}
+          </p>
+          <a
+            href="https://www.apache.org/licenses/LICENSE-2.0"
+            target="_blank"
+            rel="noreferrer noopener"
+            className="text-[var(--accent)] hover:underline"
+          >
+            {t("Apache License 2.0")}
+          </a>
+        </div>
+      </SettingSection>
+
       <ConfirmDialog
         open={confirmOpen}
-        title={t("Update and restart DeepTutor?")}
+        title={t("Update and restart Lernfaro?")}
         confirmLabel={t("Update and restart")}
         busy={requesting}
         busyLabel={t("Preparing update…")}
@@ -428,7 +456,7 @@ export default function AboutSettingsPage() {
         onCancel={() => setConfirmOpen(false)}
       >
         {t(
-          "DeepTutor will briefly stop, install {{version}}, and reopen with the same settings. Active conversations must finish first.",
+          "Lernfaro will briefly stop, install {{version}}, and reopen with the same settings. Active conversations must finish first.",
           { version: latestVersion ?? "" },
         )}
       </ConfirmDialog>

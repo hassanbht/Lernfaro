@@ -18,8 +18,10 @@ import {
   dismissRecommendation,
   fetchNextRecommendation,
   fetchRecommendationHistory,
+  fetchAdaptiveDashboard,
   type AdaptiveNext,
   type AdaptiveRecommendation,
+  type AdaptiveDashboard,
 } from "@/lib/adaptive-api";
 import {
   confidenceLabelKey,
@@ -64,6 +66,7 @@ export default function AdaptiveStudyPage() {
   const { enabled, authenticated, loading: authLoading } = useAuthStatus();
 
   const [data, setData] = useState<AdaptiveNext | null>(null);
+  const [dashboard, setDashboard] = useState<AdaptiveDashboard | null>(null);
   const [history, setHistory] = useState<AdaptiveRecommendation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -73,12 +76,14 @@ export default function AdaptiveStudyPage() {
   const load = useCallback(async () => {
     setError("");
     try {
-      const [next, past] = await Promise.all([
+      const [next, past, dash] = await Promise.all([
         fetchNextRecommendation(),
         fetchRecommendationHistory(8),
+        fetchAdaptiveDashboard(),
       ]);
       setData(next);
       setHistory(past);
+      setDashboard(dash);
     } catch (reason) {
       setError(
         reason instanceof AdaptiveError && reason.status === 503
@@ -242,6 +247,27 @@ export default function AdaptiveStudyPage() {
               </dl>
             )}
 
+            {dashboard && dashboard.objectives && dashboard.objectives.length > 0 && (
+              <section className="mt-6">
+                <h2 className="text-sm font-semibold">{t("Learning objectives")}</h2>
+                <ul className="mt-2 space-y-2">
+                  {dashboard.objectives.map((o: any, i: number) => (
+                    <li key={i} className="rounded border p-3 text-sm">
+                      <div className="font-medium">{o.objective_name}</div>
+                      <div className="text-xs text-[var(--muted-foreground)]">
+                        {o.module_name} — {o.adaptive_state} — {t("Current mastery")} {Math.round((o.mastery || 0) * 100)}%
+                      </div>
+                      {o.evidence_summary && (
+                        <div className="text-xs text-[var(--muted-foreground)]">
+                          {t("Attempts recorded")}: {o.evidence_summary.total_attempts}, {t("Current mastery")}: {Math.round((o.evidence_summary.accuracy || 0) * 100)}%, {t("Based on your learning records")}: {o.evidence_summary.confidence}
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             {mastery !== null && (
               <div
                 className="mt-4 max-w-xl"
@@ -310,6 +336,69 @@ export default function AdaptiveStudyPage() {
               </p>
             )}
           </section>
+
+          {dashboard &&
+            dashboard.course_objectives &&
+            dashboard.course_objectives.length > 0 && (
+              <section
+                aria-labelledby="course-objectives-heading"
+                className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6"
+              >
+                <h2
+                  id="course-objectives-heading"
+                  className="text-sm font-semibold text-[var(--foreground)]"
+                >
+                  {t("Course objectives")}
+                </h2>
+                <p className="mt-2 max-w-2xl text-xs text-[var(--muted-foreground)]">
+                  {t(
+                    "Published objectives from your own courses. A visual is drawn from the source that was published with them.",
+                  )}
+                </p>
+                <ul className="mt-3 space-y-2">
+                  {dashboard.course_objectives.map((objective) => (
+                    <li
+                      key={`${objective.course_id}:${objective.objective_id}`}
+                      data-testid="course-objective-card"
+                      data-course-id={objective.course_id}
+                      data-objective-id={objective.objective_id}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--background)]/40 px-3 py-2.5"
+                    >
+                      <div className="flex flex-wrap items-start gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium text-[var(--foreground)]">
+                            {objective.objective_text}
+                          </p>
+                          <p className="mt-0.5 text-xs text-[var(--muted-foreground)]">
+                            {objective.course_title} · {objective.module_name}
+                          </p>
+                        </div>
+                        <Link
+                          data-testid="open-visual-tutor"
+                          href={{
+                            pathname: "/tutor",
+                            query: {
+                              course_id: objective.course_id,
+                              revision_id: String(objective.revision_id),
+                              objective_id: objective.objective_id,
+                              from: "adaptive",
+                            },
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]/60"
+                        >
+                          {t("Open Visual Tutor")}
+                          <ArrowRight
+                            size={12}
+                            className="rtl:rotate-180"
+                            aria-hidden="true"
+                          />
+                        </Link>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
           {recommendation && recommendation.sources.length > 0 && (
             <section

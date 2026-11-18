@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "description": "Canonical live acceptance suite registry. scripts/e2e/run_live_acceptance.sh, the result report and the GitHub Actions live job all read this file; no other place lists the suites.",
+  "defaults": {
+    "api_port": 8331,
+    "web_port": 3331
+  },
+  "suites": [
+    {
+      "id": "authentication",
+      "name": "Authentication",
+      "mandatory": true,
+      "playwright": {
+        "project": "live-e2e",
+        "spec": "tests/e2e-live/authentication.live.ts"
+      },
+      "requires": ["backend", "frontend"]
+    },
+    {
+      "id": "tutor-practice",
+      "name": "Tutor Practice",
+      "mandatory": true,
+      "playwright": {
+        "project": "live-e2e",
+        "spec": "tests/e2e-live/tutor-practice.live.ts"
+      },
+      "requires": ["backend", "frontend"]
+    },
+    {
+      "id": "source-to-course-adaptive",
+      "name": "Source-to-Course Adaptive",
+      "mandatory": true,
+      "playwright": {
+        "project": "live-e2e",
+        "spec": "tests/e2e-live/source-to-course-adaptive.live.ts"
+      },
+      "requires": ["backend", "frontend"]
+    },
+    {
+      "id": "mastery-progression",
+      "name": "Mastery Progression",
+      "mandatory": true,
+      "playwright": {
+        "project": "live-e2e",
+        "spec": "tests/e2e-live/mastery-progression.live.ts"
+      },
+      "requires": ["backend", "frontend"]
+    },
+    {
+      "id": "course-factory-practice-authoring",
+      "name": "Course Factory Practice Authoring",
+      "mandatory": true,
+      "playwright": {
+        "project": "live-e2e",
+        "spec": "tests/e2e-live/course-factory-practice-authoring.live.ts"
+      },
+      "requires": ["backend", "frontend"]
+    },
+    {
+      "id": "chat-practice",
+      "name": "Persisted Chat Practice Card",
+      "mandatory": true,
+      "playwright": {
+        "config": "playwright.chat-practice.config.ts"
+      },
+      "requires": ["backend", "frontend"]
+    },
+    {
+      "id": "onboarding",
+      "name": "Customer onboarding and licensing",
+      "mandatory": true,
+      "playwright": {
+        "project": "live-e2e",
+        "spec": "tests/e2e-live/onboarding.live.ts"
+      },
+      "requires": ["backend", "frontend"]
+    }
+  ]
+}

@@ -705,7 +705,16 @@ class TestTopicProductApi:
         assert waypoint["mastery_source"] == "learner"
         assert waypoint["override_note"] == "Already studied this"
 
-    def test_topic_websocket_replays_then_streams_committed_changes(self, client):
+    def test_topic_websocket_replays_then_streams_committed_changes(self, client, mu_isolated_root, monkeypatch):
+        from deeptutor.multi_user.identity import save_user
+        from deeptutor.services import auth as auth_service
+        from deeptutor.services.auth import hash_password
+
+        monkeypatch.setattr(auth_service, "AUTH_SECRET", "test-secret-phase-44")
+        record = save_user("ws-learner", hash_password("password"), role="user")
+        token = auth_service.create_token("ws-learner", "user", str(record["id"]))
+        client.cookies.set("dt_token", token)
+
         created = client.post(
             "/api/mastery-paths/topics",
             json={
@@ -736,7 +745,16 @@ class TestTopicProductApi:
             assert pushed["revision"] > subscribed["revision"]
             assert pushed["events"][-1]["event_type"] == "mastery.overridden"
 
-    def test_topic_websocket_reconnects_from_cursor_and_rejects_invalid_topics(self, client):
+    def test_topic_websocket_reconnects_from_cursor_and_rejects_invalid_topics(self, client, mu_isolated_root, monkeypatch):
+        from deeptutor.multi_user.identity import save_user
+        from deeptutor.services import auth as auth_service
+        from deeptutor.services.auth import hash_password
+
+        monkeypatch.setattr(auth_service, "AUTH_SECRET", "test-secret-phase-44")
+        record = save_user("ws-learner-2", hash_password("password"), role="user")
+        token = auth_service.create_token("ws-learner-2", "user", str(record["id"]))
+        client.cookies.set("dt_token", token)
+
         created = client.post(
             "/api/mastery-paths/topics",
             json={

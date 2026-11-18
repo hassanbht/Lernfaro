@@ -132,6 +132,29 @@ class RAGService:
         rewrite: bool | None = None,
         **kwargs,
     ) -> Dict[str, Any]:
+        # A sources-only KB has files but no index by construction. Say so
+        # instead of letting a pipeline raise a storage error that looks like
+        # corruption, and never imply that retrieval was attempted.
+        from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigService
+
+        entry = KnowledgeBaseConfigService(
+            Path(self.kb_base_dir) / "kb_config.json"
+        ).get_kb_config(kb_name)
+        if entry.get("source_only"):
+            provider = self._resolve_provider(kb_name)
+            return {
+                "query": query,
+                "answer": (
+                    "This knowledge base stores source files only, so it has no "
+                    "search index. Configure an embedding model and index it "
+                    "before searching."
+                ),
+                "content": "",
+                "sources": [],
+                "provider": provider,
+                "error_type": "source_only_no_index",
+            }
+
         provider = self._resolve_provider(kb_name)
         from .factory import PAGEINDEX_OSS_PROVIDER, PAGEINDEX_PROVIDER
 

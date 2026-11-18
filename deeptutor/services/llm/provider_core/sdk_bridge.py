@@ -28,9 +28,13 @@ async def _consume_messages(
     pending_result_text = ""
     async for message in messages:
         if _is_error_result(message):
+            # The SDK's result text can echo request content; keep only a
+            # controlled hint and the internal category.
             return LLMResponse(
-                content=f"Error calling {label}: {_result_text(message)}",
+                content=None,
                 finish_reason="error",
+                error_category="provider_invalid_response",
+                error_hint=f"{label} reported an error result",
             )
         if _is_result_message(message):
             pending_result_text = _result_text(message)

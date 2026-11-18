@@ -1,6 +1,7 @@
-"""Command line: ``python -m deeptutor.learning.drafting_eval run|summarize``.
+"""Command line: ``python -m deeptutor.learning.drafting_eval run|course|summarize``.
 
 run --generator fake --out DIR
+course --out DIR                       # course outline/lesson, deterministic and offline
 run --generator replay --responses DIR/responses.json --out DIR2
 run --generator approved --out DIR     # only after owner approval (see the guide)
 summarize --run DIR --scorecards DIR/scorecard.csv [more.csv ...]
@@ -37,10 +38,34 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--out", type=Path, required=True, help="new, empty output directory")
     run.add_argument("--languages", default="", help="comma-separated subset, e.g. en,de-AT")
     run.add_argument("--docs", default="", help="comma-separated document ids")
+    course_cmd = commands.add_parser("course", help="evaluate course outline and lesson generation")
+    course_cmd.add_argument("--out", type=Path, required=True, help="new, empty output directory")
     summarize = commands.add_parser("summarize", help="judge filled reviewer scorecards")
     summarize.add_argument("--run", type=Path, required=True)
     summarize.add_argument("--scorecards", type=Path, nargs="+", required=True)
     args = parser.parse_args(argv)
+
+    if args.command == "course":
+        from deeptutor.learning.drafting_eval import course
+
+        try:
+            report = course.run_course_evaluation(args.out)
+        except FileExistsError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(
+            json.dumps(
+                {
+                    "out": str(args.out),
+                    "cases": report["cases"],
+                    "passed": report["passed"],
+                    "automated_gate": report["automated_gate"],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0 if report["automated_gate"] == "pass" else 1
 
     if args.command == "summarize":
         report = json.loads((args.run / "report.json").read_text(encoding="utf-8"))

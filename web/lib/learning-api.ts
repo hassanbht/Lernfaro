@@ -333,6 +333,8 @@ export interface ProgressSummary {
   current_stage: string;
   avg_mastery_pct: number;
   updated_at: number;
+  source_course_id?: string;
+  source_course_revision?: number;
 }
 
 export interface ProgressListResult {

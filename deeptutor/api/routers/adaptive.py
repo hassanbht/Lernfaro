@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from deeptutor.api.routers.auth import require_auth
+from deeptutor.learning import adaptive as adaptive_engine
 from deeptutor.multi_user.adaptive_store import (
     AdaptiveStorageError,
     TransitionError,
@@ -41,6 +42,63 @@ def _learner_context(payload: object):
     except PermissionError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     return identity
+
+
+def _course_objectives() -> list[dict[str, Any]]:
+    """Published course objectives this learner may open in the Visual Tutor.
+
+    A read-only projection of the learner's own ``CourseStore``: it owns no
+    state, writes nothing, and contributes nothing to mastery or to a
+    recommendation. Draft and in-review revisions are excluded on purpose — a
+    learner studies what was published, not what is still being written.
+
+    The objectives are the course's own objectives, carried with the course id,
+    published revision and objective id they belong to. The Adaptive Learning
+    page must not synthesise a second objective identity to reach the tutor.
+    """
+
+    from deeptutor.learning.course_factory.store import CourseStore
+
+    items: list[dict[str, Any]] = []
+    try:
+        courses = CourseStore().list_courses()
+    except Exception:
+        # The course store is optional for Adaptive Learning. Unreadable course
+        # state must leave the recommendation untouched, not fail the dashboard.
+        return items
+    for course in courses:
+        published = course.published()
+        if published is None:
+            continue
+        source_count = len(course.sources)
+        for module in published.outline.modules:
+            for objective in module.objectives:
+                items.append(
+                    {
+                        "course_id": course.id,
+                        "course_title": course.title,
+                        "revision_id": published.number,
+                        "module_id": module.id,
+                        "module_name": module.title,
+                        "objective_id": objective.id,
+                        "objective_text": objective.text,
+                        "source_count": source_count,
+                    }
+                )
+    return items
+
+
+@router.get("/dashboard")
+async def adaptive_dashboard(current: object = Depends(require_auth)) -> dict[str, Any]:
+    """Objective-level mastery and recommendation dashboard for this learner."""
+    identity = _learner_context(current)
+    try:
+        with user_context(identity):
+            data = adaptive_engine.learning_dashboard(learner_id=identity.id)
+            data["course_objectives"] = _course_objectives()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {**data, "learner": {"id": identity.id, "username": identity.username}}
 
 
 @router.get("/next")

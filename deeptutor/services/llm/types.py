@@ -39,6 +39,26 @@ class StreamOutcome:
         return finish_was_truncated(self.finish_reason)
 
 
+@dataclass
+class CompletionOutcome:
+    """What a non-streamed call actually reported back.
+
+    ``complete_with_config`` returns only the text, so a caller that records
+    generation telemetry had no way to see the provider's own token counts and
+    had to estimate them. Pass one of these in and the factory fills it from the
+    parsed response. An empty ``usage`` means the provider reported none: it is
+    *not* zero, and a caller must keep marking its counts as estimated.
+    """
+
+    finish_reason: str = ""
+    usage: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def truncated(self) -> bool:
+        """Whether the provider stopped at an output cap."""
+        return finish_was_truncated(self.finish_reason)
+
+
 class TutorResponse(BaseModel):
     """LLM completion response container."""
 

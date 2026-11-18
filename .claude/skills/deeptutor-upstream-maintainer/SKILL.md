@@ -1,6 +1,6 @@
 ---
 name: deeptutor-upstream-maintainer
-description: Keep this SmartTutor product (a private customization of HKUDS/DeepTutor) in step with the official upstream. Use at the start of any substantial development phase, whenever the user mentions upstream, HKUDS, a new DeepTutor release, syncing, rebasing or merging the official source, and before committing or pushing product work.
+description: Keep this Lernfaro product (a private customization of HKUDS/DeepTutor) in step with the official upstream. Use at the start of any substantial development phase, whenever the user mentions upstream, HKUDS, a new DeepTutor release, syncing, rebasing or merging the official source, and before committing or pushing product work.
 ---
 
 # DeepTutor upstream maintainer

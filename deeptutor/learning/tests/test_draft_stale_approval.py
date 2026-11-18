@@ -5,6 +5,12 @@ item) and relied on unit tests for the refusals. These are integration tests
 over the real ``approve_draft`` transaction and a real ``LearningStore``: the
 source is unresolvable, so nothing may be published, no citation may reach a
 learner, and unrelated drafts must be left exactly as they were.
+
+``approve_draft`` re-resolves the pinned source through the multi-user
+knowledge-access layer, which requires an authenticated identity. The tests
+therefore bind a learner identity (via the shared ``mu_isolated_root`` /
+``as_user`` fixtures) before calling it. Production authorization is not
+weakened: an unset context still raises ``MissingIdentityError``.
 """
 
 from __future__ import annotations
@@ -61,7 +67,7 @@ def _draft(draft_id: str, *, document_key: str = "missing.pdf", page: int = 1) -
 
 
 @pytest.fixture
-def service(tmp_path) -> LearningService:
+def service(tmp_path, mu_isolated_root) -> LearningService:
     return LearningService(LearningStore(root=tmp_path))
 
 
@@ -72,13 +78,18 @@ def _path(service: LearningService, drafts: list[QuestionDraft]) -> LearningProg
     return progress
 
 
-def test_approval_refuses_a_source_that_no_longer_resolves(service: LearningService) -> None:
+def _approve(service, path_id: str, draft_id: str, expected_revision=None):
+    return question_drafting.approve_draft(
+        service, path_id=path_id, draft_id=draft_id, expected_revision=expected_revision
+    )
+
+
+def test_approval_refuses_a_source_that_no_longer_resolves(service, mu_isolated_root, as_user):
     _path(service, [_draft("draft-gone")])
 
-    with pytest.raises(question_drafting.DraftingConflict) as refusal:
-        question_drafting.approve_draft(
-            service, path_id=PATH, draft_id="draft-gone", expected_revision=None
-        )
+    with as_user("learner"):
+        with pytest.raises(question_drafting.DraftingConflict) as refusal:
+            _approve(service, PATH, "draft-gone", None)
     assert refusal.value.code == "stale_source"
 
     stored = service.store.load(PATH)
@@ -90,32 +101,30 @@ def test_approval_refuses_a_source_that_no_longer_resolves(service: LearningServ
     assert stored.question_drafts[0].approved_item_id == ""
 
 
-def test_a_repeated_approval_still_publishes_nothing(service: LearningService) -> None:
+def test_a_repeated_approval_still_publishes_nothing(service, mu_isolated_root, as_user):
     _path(service, [_draft("draft-gone")])
 
     for _attempt in range(2):
-        with pytest.raises(question_drafting.DraftingConflict):
-            question_drafting.approve_draft(
-                service, path_id=PATH, draft_id="draft-gone", expected_revision=None
-            )
+        with as_user("learner"):
+            with pytest.raises(question_drafting.DraftingConflict):
+                _approve(service, PATH, "draft-gone", None)
         stored = service.store.load(PATH)
         assert stored is not None
         assert stored.practice_items == []
 
 
-def test_an_unreachable_page_locator_is_refused_too(service: LearningService) -> None:
+def test_an_unreachable_page_locator_is_refused_too(service, mu_isolated_root, as_user):
     _path(service, [_draft("draft-page", page=99)])
 
-    with pytest.raises(question_drafting.DraftingConflict) as refusal:
-        question_drafting.approve_draft(
-            service, path_id=PATH, draft_id="draft-page", expected_revision=None
-        )
+    with as_user("learner"):
+        with pytest.raises(question_drafting.DraftingConflict) as refusal:
+            _approve(service, PATH, "draft-page", None)
     assert refusal.value.code == "stale_source"
     stored = service.store.load(PATH)
     assert stored is not None and stored.practice_items == []
 
 
-def test_a_stale_refusal_leaves_unrelated_drafts_untouched(service: LearningService) -> None:
+def test_a_stale_refusal_leaves_unrelated_drafts_untouched(service, mu_isolated_root, as_user):
     """A refusal is scoped to the draft that cited the gone source."""
 
     _path(
@@ -126,10 +135,9 @@ def test_a_stale_refusal_leaves_unrelated_drafts_untouched(service: LearningServ
         ],
     )
 
-    with pytest.raises(question_drafting.DraftingConflict):
-        question_drafting.approve_draft(
-            service, path_id=PATH, draft_id="draft-gone", expected_revision=None
-        )
+    with as_user("learner"):
+        with pytest.raises(question_drafting.DraftingConflict):
+            _approve(service, PATH, "draft-gone", None)
 
     stored = service.store.load(PATH)
     assert stored is not None

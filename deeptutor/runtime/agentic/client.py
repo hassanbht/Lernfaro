@@ -588,8 +588,17 @@ class _ProviderOpenAIStream:
         """
         if str(getattr(response, "finish_reason", "") or "") != "error":
             return
+        # Providers no longer place error text in ``content`` (Phase 4.46), so
+        # the controlled hint and the HTTP status are what remain.
         message = str(getattr(response, "content", "") or "").strip()
-        detail = message or "The model provider returned an error."
+        hint = str(getattr(response, "error_hint", "") or "").strip()
+        status = getattr(response, "error_status", None)
+        detail = (
+            hint
+            or message
+            or (f"The model provider returned HTTP {status}." if status else "")
+            or "The model provider returned an error."
+        )
         # A provider may narrow the marker list; fall back to the shared one
         # rather than treating an unclassifiable failure as permanent, which
         # would skip a retry that the base policy would have granted.
@@ -598,7 +607,10 @@ class _ProviderOpenAIStream:
             from deeptutor.services.llm.provider_core.base import LLMProvider
 
             is_transient = LLMProvider._is_transient_error
-        if is_transient(message):
+        if is_transient(
+            hint or message,
+            status_code=status if isinstance(status, int) and not isinstance(status, bool) else None,
+        ):
             raise LLMProviderTransportError(detail, partial_response=self._emitted_content)
         raise LLMProviderError(detail)
 

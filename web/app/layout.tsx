@@ -32,14 +32,31 @@ const fontSerif = Lora({
 export const viewport: Viewport = { interactiveWidget: "resizes-content" };
 
 export const metadata: Metadata = {
-  title: PRODUCT_IDENTITY.applicationTitle,
+  title: {
+    default: PRODUCT_IDENTITY.applicationTitle,
+    template: `%s · ${PRODUCT_IDENTITY.titleSuffix}`,
+  },
+  applicationName: PRODUCT_IDENTITY.displayName,
   description: PRODUCT_IDENTITY.description,
+  openGraph: {
+    type: "website",
+    title: PRODUCT_IDENTITY.applicationTitle,
+    description: PRODUCT_IDENTITY.subtitle,
+  },
+  twitter: {
+    card: "summary",
+    title: PRODUCT_IDENTITY.applicationTitle,
+    description: PRODUCT_IDENTITY.subtitle,
+  },
   icons: {
     icon: [
-      { url: "/brand/favicon-16x16.png", sizes: "16x16", type: "image/png" },
-      { url: "/brand/favicon-32x32.png", sizes: "32x32", type: "image/png" },
+      {
+        url: PRODUCT_IDENTITY.faviconSrc,
+        sizes: "32x32",
+        type: "image/svg+xml",
+      },
     ],
-    apple: "/brand/apple-touch-icon.png",
+    apple: PRODUCT_IDENTITY.faviconSrc,
   },
 };
 

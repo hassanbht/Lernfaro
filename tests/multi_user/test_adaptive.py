@@ -132,22 +132,6 @@ def test_due_review_outranks_other_work():
     assert decision["candidate"]["reason_key"] == "reviewDue"
 
 
-def test_guardian_focus_changes_which_path_is_first_not_the_evidence():
-    plain = adaptive.path_evidence(_progress(path_id="a", updated_at=10_000.0))
-    focused = adaptive.path_evidence(_progress(path_id="b", updated_at=1.0), guardian_focus=True)
-
-    decision = adaptive.decide([plain, focused])
-    chosen = decision["candidate"]
-
-    assert chosen["path_id"] == "b"
-    assert "guardian_focus" in chosen["sources"]
-    # The focus moved the ranking and nothing else: the same measured mastery
-    # and the same threshold as the identical, unfocused path.
-    assert chosen["mastery"] == plain["mastery"] == 0.4
-    assert chosen["threshold"] == plain["threshold"] == 0.9
-    assert chosen["kp_id"] == plain["kp_id"] == "kp1"
-
-
 def test_identical_evidence_produces_identical_advice():
     first = adaptive.decide([adaptive.path_evidence(_progress(path_id="x"))])
     second = adaptive.decide([adaptive.path_evidence(_progress(path_id="x"))])
@@ -498,103 +482,6 @@ def test_completion_requires_evidence_and_records_the_outcome(mu_isolated_root, 
     assert closed["outcome"]["mastery_before"] == 0.4
     assert closed["outcome"]["mastery_after"] == 1.0
     assert closed["outcome"]["attempts_added"] == 1
-
-
-def test_guardian_focus_applies_only_while_the_relationship_is_active(
-    mu_isolated_root, monkeypatch
-):
-    client, users = _client(mu_isolated_root, monkeypatch)
-    learner_id = users["learner"]["id"]
-    _seed_path(learner_id, _progress(path_id="p1", name="Algebra", updated_at=100.0))
-    _seed_path(
-        learner_id,
-        _progress(path_id="p2", name="Geometry", updated_at=9_000.0, mastery=0.5),
-    )
-
-    # Without guardian input the most recently touched path wins.
-    baseline = client.get("/api/adaptive/next", headers=_auth("learner-token")).json()
-    assert baseline["recommendation"]["path_id"] == "p2"
-
-    created = client.post(
-        "/api/multi-user/guardian-links",
-        headers=_auth("guardian-token"),
-        json={"learner_user_id": learner_id, "permissions": ["view_reports"]},
-    )
-    assert created.status_code == 201, created.text
-    relationship_id = created.json()["relationship"]["id"]
-    accepted = client.post(
-        f"/api/multi-user/guardian-links/{relationship_id}/accept",
-        headers=_auth("learner-token"),
-        json={"code": created.json()["code"]},
-    )
-    assert accepted.status_code == 200, accepted.text
-
-    sent = client.post(
-        f"/api/multi-user/learners/{learner_id}/feedback",
-        headers=_auth("guardian-token"),
-        json={
-            "message": "Please spend some time on equations this week.",
-            "focus_path_id": "p1",
-        },
-    )
-    assert sent.status_code == 201, sent.text
-    assert sent.json()["feedback"]["kind"] == "practice_focus"
-    assert sent.json()["feedback"]["focus_path_id"] == "p1"
-
-    # The new advice follows the authorized request instead of recency, and
-    # says so in its sources — never as evidence about the learner.
-    focused = client.get("/api/adaptive/next", headers=_auth("learner-token")).json()
-    assert focused["recommendation"]["path_id"] == "p1"
-    assert "guardian_focus" in focused["recommendation"]["sources"]
-    assert focused["recommendation"]["evidence"]["mastery"] == 0.4
-
-    # The note is learner-facing text and still reaches the learner's inbox.
-    inbox = client.get("/api/multi-user/me/feedback", headers=_auth("learner-token")).json()
-    assert "equations this week" in inbox["feedback"][0]["message"]
-
-    # Revocation drops the signal at the authorization boundary, even though the
-    # note stays in the learner's inbox.
-    assert (
-        client.delete(
-            f"/api/multi-user/guardian-links/{relationship_id}",
-            headers=_auth("learner-token"),
-        ).status_code
-        == 200
-    )
-    from deeptutor.multi_user.paths import user_context
-
-    with user_context(_identity(learner_id, "learner")):
-        assert adaptive.guardian_focus_path_ids(learner_id, ["p1", "p2"]) == set()
-
-    inbox_after = client.get("/api/multi-user/me/feedback", headers=_auth("learner-token")).json()
-    assert len(inbox_after["feedback"]) == 1
-
-
-def test_a_guardian_focus_pointing_at_a_foreign_path_is_ignored(mu_isolated_root, monkeypatch):
-    from deeptutor.multi_user.guardians import authorize_guardian
-    from deeptutor.multi_user.paths import user_context
-
-    client, users = _client(mu_isolated_root, monkeypatch)
-    learner_id = users["learner"]["id"]
-    _seed_path(learner_id, _progress(path_id="p1", name="Algebra"))
-
-    relationship = authorize_guardian(users["guardian"]["id"], learner_id, ["view_reports"])
-    assert relationship["status"] == "active"
-
-    sent = client.post(
-        f"/api/multi-user/learners/{learner_id}/feedback",
-        headers=_auth("guardian-token"),
-        json={"message": "More practice please.", "focus_path_id": "not-a-real-path"},
-    )
-    assert sent.status_code == 201, sent.text
-
-    with user_context(_identity(learner_id, "learner")):
-        # The path is not one of this learner's paths: no signal is produced.
-        assert adaptive.guardian_focus_path_ids(learner_id, ["p1"]) == set()
-
-    body = client.get("/api/adaptive/next", headers=_auth("learner-token")).json()
-    assert body["recommendation"]["path_id"] == "p1"
-    assert "guardian_focus" not in body["recommendation"]["sources"]
 
 
 def test_responding_to_advice_never_touches_the_learning_store(mu_isolated_root, monkeypatch):

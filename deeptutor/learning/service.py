@@ -390,9 +390,24 @@ class LearningService:
             sources=sources,
         )
 
-    def replace_modules(self, progress: LearningProgress, modules: list[LearningModule]) -> None:
-        """Replace all modules and clean stale KP state."""
+    def replace_modules(
+        self,
+        progress: LearningProgress,
+        modules: list[LearningModule],
+        *,
+        preserve_history_ids: set[str] | None = None,
+    ) -> None:
+        """Replace all modules and clean stale KP state.
+
+        ``preserve_history_ids`` names objectives that left the curriculum but
+        whose *recorded* history must survive: a confirmed course-revision
+        update never deletes the assessments a learner already sat, even for an
+        objective the new revision dropped. Live state (mastery, review
+        schedule, deferrals) is still retired with the objective — only the
+        historical rows are kept, and they stay attributable by id.
+        """
         new_kp_ids = {kp.id for m in modules for kp in m.knowledge_points}
+        archived_ids = {str(item) for item in (preserve_history_ids or ())} - new_kp_ids
 
         # Clean stale KP state
         for key in list(progress.mastery_levels.keys()):
@@ -417,15 +432,22 @@ class LearningService:
             if key not in new_kp_ids:
                 del progress.explained_objectives[key]
         progress.error_records = [
-            r for r in progress.error_records if r.knowledge_point_id in new_kp_ids
+            r
+            for r in progress.error_records
+            if r.knowledge_point_id in new_kp_ids
+            or r.knowledge_point_id in archived_ids
         ]
         progress.quiz_attempts = [
             attempt
             for attempt in progress.quiz_attempts
             if attempt.knowledge_point_id in new_kp_ids
+            or attempt.knowledge_point_id in archived_ids
         ]
         progress.learning_evidence = [
-            event for event in progress.learning_evidence if event.knowledge_point_id in new_kp_ids
+            event
+            for event in progress.learning_evidence
+            if event.knowledge_point_id in new_kp_ids
+            or event.knowledge_point_id in archived_ids
         ]
         progress.feynman_retries = {
             k: v for k, v in progress.feynman_retries.items() if k in new_kp_ids
@@ -1746,6 +1768,7 @@ class LearningService:
         source_aliases: dict[str, str] | None = None,
         topic_sources: list[TopicSource] | None = None,
         fresh_identity: bool = False,
+        preserve_history_ids: set[str] | None = None,
         dry_run: bool = False,
     ) -> dict[str, Any]:
         """Shared identity, relation and question effects for preview and save."""
@@ -1842,7 +1865,11 @@ class LearningService:
                 sources,
             )
             validate_objective_relations(applied_modules, sources)
-            self.replace_modules(tx.progress, applied_modules)
+            self.replace_modules(
+                tx.progress,
+                applied_modules,
+                preserve_history_ids=preserve_history_ids,
+            )
             objective_locations = {
                 kp.id: (module.id, kp_index)
                 for module in applied_modules
@@ -3031,6 +3058,8 @@ class LearningService:
                         if total_kps
                         else 0,
                         "updated_at": progress.updated_at,
+                        "source_course_id": progress.source_course_id,
+                        "source_course_revision": progress.source_course_revision,
                     }
                 )
             except Exception:
