@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+import contextlib
 import hashlib
+import inspect
 import re
 import secrets
 import string
@@ -166,6 +168,108 @@ def _provider_state_output_items(message: dict[str, Any]) -> list[dict[str, Any]
     if not isinstance(items, list):
         return []
     return [dict(item) for item in items if isinstance(item, dict)]
+
+
+def _chunk_has_payload(chunk: Any) -> bool:
+    """Whether a streamed event carries model output rather than lifecycle only.
+
+    A role-only opening frame, an empty delta and a usage/report trailer all
+    arrive as ordinary events. They prove the transport is alive, but they are
+    not an answer, so they must not satisfy the first-content deadline.
+    """
+
+    if isinstance(chunk, str):
+        return bool(chunk)
+    for choice in getattr(chunk, "choices", None) or []:
+        delta = getattr(choice, "delta", None)
+        if delta is None:
+            if getattr(choice, "message", None) is not None:
+                return True
+            continue
+        if getattr(delta, "content", None):
+            return True
+        if getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None):
+            return True
+        if getattr(delta, "tool_calls", None):
+            return True
+    return False
+
+
+def _stream_wait_bounds(
+    *,
+    idle_timeout_s: float,
+    first_event_pending: bool,
+    first_content_pending: bool,
+    first_response_s: float | None,
+    first_content_deadline: float | None,
+    total_remaining_s: float | None = None,
+) -> tuple[float, str]:
+    """The next wait actually in force, and the window it belongs to.
+
+    Every window is independent and the shortest one wins, so a stalled stream
+    cannot be kept open by the longest configured number. The first-response and
+    first-content budgets share one origin and one configured length, so which
+    of the two expired is decided by what arrived, not by which timer was a
+    microsecond smaller.
+    """
+
+    idle_wait = float(idle_timeout_s)
+    if total_remaining_s is not None:
+        if total_remaining_s <= 0:
+            return 0.001, "total"
+        idle_wait = min(idle_wait, total_remaining_s)
+    if (
+        first_response_s is not None
+        and first_content_deadline is not None
+        and (first_event_pending or first_content_pending)
+    ):
+        first_wait = max(0.001, first_content_deadline - time.monotonic())
+        if first_wait <= idle_wait:
+            return first_wait, ("first_response" if first_event_pending else "first_content")
+    return idle_wait, ("total" if total_remaining_s is not None and idle_wait < float(idle_timeout_s) else "stream_idle")
+
+
+def _stream_deadline_response(bound: str, timeout_s: float) -> LLMResponse:
+    """One typed terminal failure for an expired stream window.
+
+    Carries the product's provider-neutral category and a controlled hint: no
+    provider text, prompt, credential or endpoint. ``timed out`` is deliberate,
+    because the base provider classifies that marker as transient, which keeps
+    direct-provider retry behaviour intact while gateway calls never retry.
+    """
+
+    seconds = f"{timeout_s:g}s"
+    hints = {
+        "first_response": f"no first response event within {seconds}",
+        "first_content": f"no content within {seconds}",
+        "stream_idle": f"stream stalled for more than {seconds}",
+        "total": f"provider invocation exceeded {seconds}",
+    }
+    return LLMResponse(
+        content=None,
+        finish_reason="error",
+        error_category="provider_timeout",
+        error_hint=hints.get(bound, hints["stream_idle"]),
+    )
+
+
+class LLMStreamFirstResponseDeadline(Exception):
+    """The provider produced no protocol response inside the first-response budget."""
+
+    def __init__(self, timeout_s: float):
+        super().__init__("first response deadline exceeded")
+        self.timeout_s = timeout_s
+
+
+async def _close_provider_stream(stream: Any) -> None:
+    """Close an owned stream so an abandoned response stops holding a socket."""
+
+    closer = getattr(stream, "close", None)
+    if callable(closer):
+        with contextlib.suppress(Exception):
+            result = closer()
+            if inspect.isawaitable(result):
+                await result
 
 
 def _is_direct_openai_base(api_base: str | None) -> bool:
@@ -1177,7 +1281,44 @@ class OpenAICompatProvider(LLMProvider):
             tool_choice,
         )
         request_kwargs.update({k: v for k, v in extra_kwargs.items() if v is not None})
-        idle_timeout_s = 90
+        idle_timeout_s = self._stream_idle_seconds()
+        # One absolute origin for every window: transitioning from "waiting for
+        # the first event" to "waiting between content" must not restart a
+        # clock, or a slow provider would get a fresh budget at each stage.
+        request_started_at = time.monotonic()
+        first_response_s = self._policy_seconds("first_response_timeout_seconds")
+        first_content_deadline = (
+            request_started_at + float(first_response_s) if first_response_s is not None else None
+        )
+        total_deadline = self._total_deadline_seconds()
+        total_deadline_at = (
+            request_started_at + float(total_deadline) if total_deadline is not None else None
+        )
+
+        def _remaining_total() -> float | None:
+            if total_deadline_at is None:
+                return None
+            return max(0.0, total_deadline_at - time.monotonic())
+
+        def _bounded(wait_s: float) -> float:
+            remaining = _remaining_total()
+            return wait_s if remaining is None else min(wait_s, max(0.001, remaining))
+
+        async def _open_stream(awaitable: Any) -> Any:
+            """Bound stream creation, which is where the first response is awaited.
+
+            Headers arrive during ``create``, before the iteration loop exists,
+            so a provider that stays silent never reaches a per-event wait. The
+            first-response budget therefore has to cover this call, otherwise
+            the setting would look enforced while nothing bounded it.
+            """
+            budget = _bounded(first_response_s) if first_response_s is not None else None
+            if budget is None:
+                return await awaitable
+            try:
+                return await asyncio.wait_for(awaitable, timeout=budget)
+            except asyncio.TimeoutError:
+                raise LLMStreamFirstResponseDeadline(float(first_response_s)) from None
         try:
             if self._should_use_responses_api(model, reasoning_effort, tools):
                 try:
@@ -1192,15 +1333,19 @@ class OpenAICompatProvider(LLMProvider):
                     )
                     body.update(adapt_chat_kwargs_to_responses(extra_kwargs))
                     body["stream"] = True
-                    stream = await self._create_responses_with_status_retry(body)
+                    stream = await _open_stream(
+                        self._create_responses_with_status_retry(body)
+                    )
 
                     async def _timed_stream():
                         stream_iter = stream.__aiter__()
                         while True:
+                            if (remaining := _remaining_total()) is not None and remaining <= 0:
+                                raise asyncio.TimeoutError
                             try:
                                 yield await asyncio.wait_for(
                                     stream_iter.__anext__(),
-                                    timeout=idle_timeout_s,
+                                    timeout=_bounded(idle_timeout_s),
                                 )
                             except StopAsyncIteration:
                                 break
@@ -1265,9 +1410,13 @@ class OpenAICompatProvider(LLMProvider):
             if self._spec is None or self._spec.supports_stream_options:
                 request_kwargs["stream_options"] = {"include_usage": True}
             try:
-                stream = await self._create_with_key_rotation(
-                    self._client.chat.completions.create, request_kwargs
+                stream = await _open_stream(
+                    self._create_with_key_rotation(
+                        self._client.chat.completions.create, request_kwargs
+                    )
                 )
+            except LLMStreamFirstResponseDeadline:
+                return _stream_deadline_response("first_response", float(first_response_s or 0))
             except Exception as exc:
                 if request_kwargs.get(
                     "response_format"
@@ -1284,18 +1433,47 @@ class OpenAICompatProvider(LLMProvider):
 
             chunks: list[Any] = []
             stream_iter = stream.__aiter__()
+            # Receiving HTTP headers only proves a connection, and an opening
+            # role-only frame only proves the stream opened, so the first event
+            # and the first *content* are bounded separately, both from
+            # ``request_started_at``.
+            first_event_pending = first_response_s is not None
+            first_content_pending = first_response_s is not None
             # Mirrors the accumulation ``_parse_chunks`` does after the fact,
             # but live, so ``on_tool_args_delta`` can report a call while it is
             # still being written. The authoritative parse stays below.
             streaming_tool_args: dict[int, dict[str, str]] = {}
+            bound = "stream_idle"
             while True:
+                wait_s, bound = _stream_wait_bounds(
+                    idle_timeout_s=idle_timeout_s,
+                    first_event_pending=first_event_pending,
+                    first_content_pending=first_content_pending,
+                    first_response_s=first_response_s,
+                    first_content_deadline=first_content_deadline,
+                    total_remaining_s=_remaining_total(),
+                )
                 try:
                     chunk = await asyncio.wait_for(
                         stream_iter.__anext__(),
-                        timeout=idle_timeout_s,
+                        timeout=wait_s,
                     )
                 except StopAsyncIteration:
                     break
+                except asyncio.TimeoutError:
+                    await _close_provider_stream(stream)
+                    reported = float(first_response_s or wait_s)
+                    if bound == "stream_idle":
+                        reported = float(wait_s)
+                    elif bound == "total":
+                        # Report the configured budget, not the few milliseconds
+                        # that happened to remain when the wait began.
+                        reported = float(total_deadline or wait_s)
+                    return _stream_deadline_response(bound, reported)
+                if first_event_pending:
+                    first_event_pending = False
+                if first_content_pending and _chunk_has_payload(chunk):
+                    first_content_pending = False
                 chunks.append(chunk)
                 if chunk.choices:
                     delta = chunk.choices[0].delta
@@ -1320,12 +1498,9 @@ class OpenAICompatProvider(LLMProvider):
                                 )
             return self._parse_chunks(chunks)
         except asyncio.TimeoutError:
-            return LLMResponse(
-                content=None,
-                finish_reason="error",
-                error_category="provider_timeout",
-                error_hint=f"stream stalled after {idle_timeout_s}s",
-            )
+            # Reached only by the initial dispatch: a per-event expiry is
+            # handled with its window name inside the loop above.
+            return _stream_deadline_response("total", float(total_deadline or idle_timeout_s))
         except Exception as e:
             if self._note_forced_tool_choice_rejected(e, tool_choice, model):
                 # Safe to replay: the refusal happens when the request is

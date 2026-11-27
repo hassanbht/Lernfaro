@@ -701,6 +701,10 @@ class ResolvedLLMConfig:
     first_response_timeout_seconds: float | None = None
     stream_idle_timeout_seconds: float | None = None
     total_request_timeout_seconds: float | None = None
+    #: A state flag, not a derived value: a gateway request is billable even if
+    #: a deadline is inherited, absent or malformed, so retry safety keys off
+    #: this and never off "some deadline happened to parse".
+    gateway_governed: bool = False
     # The active model's explicit capability overrides (see MODEL_CAPABILITY_KEYS).
     capabilities: dict[str, bool] = field(default_factory=dict)
 
@@ -1086,6 +1090,7 @@ def _apply_gateway_policy(resolved: ResolvedLLMConfig) -> ResolvedLLMConfig:
         first_response_timeout_seconds=gateway.first_response_timeout_seconds,
         stream_idle_timeout_seconds=gateway.stream_idle_timeout_seconds,
         total_request_timeout_seconds=gateway.total_request_timeout_seconds,
+        gateway_governed=True,
     )
 
 

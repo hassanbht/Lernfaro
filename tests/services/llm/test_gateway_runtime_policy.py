@@ -119,6 +119,7 @@ def _provider_stub(*, total_deadline):
     stub._normalize_retry_delays = lambda delays: LLMProvider._normalize_retry_delays(delays)
     stub._status_code_from_exception = lambda exc: LLMProvider._status_code_from_exception(exc)
     stub._total_deadline_seconds = lambda: LLMProvider._total_deadline_seconds(stub)
+    stub._gateway_governed = lambda: False
     stub.get_default_model = lambda: "stub-model"
     # The classification itself is covered by the product's provider-error
     # tests; here the stub only needs to answer "transient" for a connection

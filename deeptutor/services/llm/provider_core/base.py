@@ -235,6 +235,56 @@ class LLMProvider(ABC):
             sanitized.append(clean)
         return sanitized
 
+    def _policy_seconds(self, name: str) -> float | None:
+        """One gateway policy bound, from this instance or the active config.
+
+        Providers are built per configuration, but a provider can be reused with
+        an explicit config; the instance wins and the resolved config is the
+        fallback. ``None`` means the policy does not set that bound.
+        """
+        explicit = getattr(self, name, None)
+        if explicit is not None:
+            try:
+                return float(explicit)
+            except (TypeError, ValueError):
+                return None
+        try:
+            from deeptutor.services.llm.config import get_llm_config
+
+            config = get_llm_config()
+        except Exception:
+            return None
+        value = getattr(config, name, None)
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    def _stream_idle_seconds(self) -> float:
+        """The between-events bound: the policy value, else the historical 90 s."""
+        configured = self._policy_seconds("stream_idle_timeout_seconds")
+        return configured if configured is not None else 90.0
+
+    def _gateway_governed(self) -> bool:
+        """Whether this invocation is bound to the installation gateway.
+
+        Deliberately a state flag rather than ``total_deadline is not None``: a
+        gateway request is billable even if its deadline was inherited, absent
+        or invalid, so replay safety must not depend on that value parsing.
+        """
+        flag = getattr(self, "gateway_governed", None)
+        if flag is not None:
+            return bool(flag)
+        try:
+            from deeptutor.services.llm.config import get_llm_config
+
+            config = get_llm_config()
+        except Exception:
+            return False
+        return bool(getattr(config, "gateway_governed", False))
+
     def _total_deadline_seconds(self) -> float | None:
         """The installation gateway's total bound for one provider invocation.
 
@@ -408,7 +458,7 @@ class LLMProvider(ABC):
         # retries automatically. The bound is the presence of a total deadline,
         # which only the installation gateway policy sets.
         total_deadline = self._total_deadline_seconds()
-        if total_deadline is not None:
+        if total_deadline is not None or self._gateway_governed():
             delays = ()
         attempt = 0
 

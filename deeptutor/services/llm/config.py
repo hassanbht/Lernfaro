@@ -55,6 +55,7 @@ class LLMConfigUpdate(TypedDict, total=False):
     first_response_timeout_seconds: float | None
     stream_idle_timeout_seconds: float | None
     total_request_timeout_seconds: float | None
+    gateway_governed: bool
     max_tokens: int
     temperature: float
     max_concurrency: int
@@ -134,6 +135,9 @@ class LLMConfig:
     first_response_timeout_seconds: float | None = None
     stream_idle_timeout_seconds: float | None = None
     total_request_timeout_seconds: float | None = None
+    #: True when the installation gateway owns this invocation. Retry policy
+    #: keys off this flag, never off the presence of a deadline.
+    gateway_governed: bool = False
     max_tokens: int = 4096
     temperature: float = 0.7
     max_concurrency: int = 20
@@ -239,6 +243,15 @@ def _get_llm_config_from_resolver() -> LLMConfig:
         api_format=resolved.api_format,
         reasoning_effort=resolved.reasoning_effort,
         context_window=resolved.context_window,
+        # The runtime bounds are part of the resolved policy. Carrying them only
+        # in ``llm_config_from_resolved`` left this constructor -- the one every
+        # native call actually uses -- with ``None`` for all four, so the
+        # settings existed and never applied.
+        connect_timeout_seconds=resolved.connect_timeout_seconds,
+        first_response_timeout_seconds=resolved.first_response_timeout_seconds,
+        stream_idle_timeout_seconds=resolved.stream_idle_timeout_seconds,
+        total_request_timeout_seconds=resolved.total_request_timeout_seconds,
+        gateway_governed=resolved.gateway_governed,
     )
 
 

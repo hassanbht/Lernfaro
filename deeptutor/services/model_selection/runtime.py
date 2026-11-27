@@ -32,6 +32,7 @@ def llm_config_from_resolved(resolved: ResolvedLLMConfig) -> LLMConfig:
         first_response_timeout_seconds=resolved.first_response_timeout_seconds,
         stream_idle_timeout_seconds=resolved.stream_idle_timeout_seconds,
         total_request_timeout_seconds=resolved.total_request_timeout_seconds,
+        gateway_governed=resolved.gateway_governed,
     )
 
 
