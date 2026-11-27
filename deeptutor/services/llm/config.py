@@ -51,6 +51,10 @@ class LLMConfigUpdate(TypedDict, total=False):
     api_format: str
     reasoning_effort: str | None
     context_window: int | None
+    connect_timeout_seconds: float | None
+    first_response_timeout_seconds: float | None
+    stream_idle_timeout_seconds: float | None
+    total_request_timeout_seconds: float | None
     max_tokens: int
     temperature: float
     max_concurrency: int
@@ -124,6 +128,12 @@ class LLMConfig:
     api_format: str = "auto"
     reasoning_effort: str | None = None
     context_window: int | None = None
+    # Runtime bounds set by the installation gateway policy. ``None`` keeps the
+    # native provider's historical behavior (no gateway deadline, retries on).
+    connect_timeout_seconds: float | None = None
+    first_response_timeout_seconds: float | None = None
+    stream_idle_timeout_seconds: float | None = None
+    total_request_timeout_seconds: float | None = None
     max_tokens: int = 4096
     temperature: float = 0.7
     max_concurrency: int = 20

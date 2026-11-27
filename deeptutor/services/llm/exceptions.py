@@ -108,6 +108,24 @@ class LLMTimeoutError(LLMAPIError):
         self.timeout = timeout
 
 
+class LLMServerDeadlineExceeded(LLMTimeoutError):
+    """A gateway-governed provider invocation exceeded its total deadline.
+
+    Distinct from a transport timeout: this is the installation policy bound
+    on the whole invocation, it is terminal, and it must never be translated
+    into a retryable provider error (a replay after dispatch can duplicate
+    output and upstream usage).
+    """
+
+    def __init__(self, timeout: float, provider: str | None = None):
+        super().__init__(
+            f"Provider invocation exceeded the {timeout:g}s organization gateway deadline",
+            timeout=timeout,
+            provider=provider,
+        )
+        self.retryable = False
+
+
 class LLMRateLimitError(LLMAPIError):
     """Raised when rate limited by the API."""
 

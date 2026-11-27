@@ -235,6 +235,34 @@ class LLMProvider(ABC):
             sanitized.append(clean)
         return sanitized
 
+    def _total_deadline_seconds(self) -> float | None:
+        """The installation gateway's total bound for one provider invocation.
+
+        ``None`` means the native provider is in direct mode and keeps its
+        historical behavior. The provider itself never decides the policy: the
+        bound comes from the resolved runtime config, which only carries one
+        when an organization gateway is active.
+        """
+        explicit = getattr(self, "total_request_timeout_seconds", None)
+        if explicit is not None:
+            try:
+                return float(explicit)
+            except (TypeError, ValueError):
+                return None
+        try:
+            from deeptutor.services.llm.config import get_llm_config
+
+            config = get_llm_config()
+        except Exception:
+            return None
+        value = getattr(config, "total_request_timeout_seconds", None)
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
     @staticmethod
     def _normalize_retry_delays(retry_delays: Sequence[float] | None) -> tuple[float, ...]:
         if retry_delays is None:
@@ -374,6 +402,14 @@ class LLMProvider(ABC):
             )
 
         delays = self._normalize_retry_delays(retry_delays)
+        # A gateway-governed invocation may have reached the upstream before a
+        # connection failure is observed. Replaying it risks duplicate output,
+        # duplicate usage and duplicate billing, so a bounded invocation never
+        # retries automatically. The bound is the presence of a total deadline,
+        # which only the installation gateway policy sets.
+        total_deadline = self._total_deadline_seconds()
+        if total_deadline is not None:
+            delays = ()
         attempt = 0
 
         while True:
@@ -381,7 +417,7 @@ class LLMProvider(ABC):
             status_code = None
             caught_exception = None
             try:
-                response = await measured_call(
+                call_kwargs = dict(
                     messages=messages,
                     tools=tools,
                     model=model,
@@ -391,10 +427,35 @@ class LLMProvider(ABC):
                     tool_choice=tool_choice,
                     **kwargs,
                 )
+                if total_deadline is None:
+                    response = await measured_call(**call_kwargs)
+                else:
+                    try:
+                        response = await asyncio.wait_for(
+                            measured_call(**call_kwargs), timeout=float(total_deadline)
+                        )
+                    except asyncio.TimeoutError as exc:
+                        from deeptutor.services.llm.exceptions import (
+                            LLMServerDeadlineExceeded,
+                        )
+
+                        raise LLMServerDeadlineExceeded(
+                            float(total_deadline),
+                            provider=getattr(
+                                self, "provider_name", self.__class__.__name__
+                            ),
+                        ) from exc
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 from deeptutor.services.llm.error_mapping import classify_provider_failure
+                from deeptutor.services.llm.exceptions import LLMServerDeadlineExceeded
+
+                if isinstance(exc, LLMServerDeadlineExceeded):
+                    # An installation policy decision, not a transient provider
+                    # signal: keep the typed terminal outcome, never flatten it
+                    # into a retryable ``finish_reason="error"`` response.
+                    raise
 
                 status_code = self._status_code_from_exception(exc)
                 caught_exception = exc

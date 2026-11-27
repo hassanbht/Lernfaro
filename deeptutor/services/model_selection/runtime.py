@@ -26,6 +26,12 @@ def llm_config_from_resolved(resolved: ResolvedLLMConfig) -> LLMConfig:
         api_format=resolved.api_format,
         reasoning_effort=resolved.reasoning_effort,
         context_window=resolved.context_window,
+        # Installation gateway deadlines travel with the config so the provider
+        # enforces them on the actual dispatch, not just at the API boundary.
+        connect_timeout_seconds=resolved.connect_timeout_seconds,
+        first_response_timeout_seconds=resolved.first_response_timeout_seconds,
+        stream_idle_timeout_seconds=resolved.stream_idle_timeout_seconds,
+        total_request_timeout_seconds=resolved.total_request_timeout_seconds,
     )
 
 
