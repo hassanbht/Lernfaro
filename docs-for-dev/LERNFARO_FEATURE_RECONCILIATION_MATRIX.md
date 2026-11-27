@@ -1,0 +1,44 @@
+# Lernfaro feature reconciliation matrix
+
+Source of truth for ownership decisions between the two lines. Both descends from
+DeepTutor `v1.7.1` (`f7aed0744c36c5afef16a4261c31ebee1208cac2`).
+
+* **Product** = `D:\Project\DeepTutor-Product` @ `0f4e2629ef6a5600548ffdd2001b68661b965ee2` (58 unique commits, phases 4.16–4.19).
+* **Upstream** = `D:\Project\DeepTutor-Upstream-Phase1J3C` @ `e416c974b4bea2a0da451be46e33b79dbbcb6e73` (branch `product/phase-1j3c-usage-dashboard-reconciliation`, 685 unique commits).
+* **Integration** = branch `product/lernfaro-consolidated-j3c`, worktree `D:\AI\integration\lernfaro`, based on the Product HEAD.
+
+Decisions are made from source and tests, not from recency.
+
+| # | Feature | Product | Upstream (1B–1J3) | Survives | Preferred base | Adaptation | Migration risk | Proof | Open |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Branding / installation identity | dedicated brand layer, fork containment, self-update off | upstream identity only | Product | **Product** | none | low | product branding tests | — |
+| 2 | Auth and roles | own auth service + audience/adult gate, guardian surfaces dormant | multi-user identity store, first-user admin, org membership | Product auth **+** Upstream's admin/learner role split for usage surfaces | **Product** | map usage authorization onto Product roles | medium | `deeptutor/services/auth.py` product tests + new role tests | role names differ; must confirm one vocabulary |
+| 3 | Localization fa-IR / de-AT / en | Persian + Austrian, RTL, catalogs complete | Persian UI strings for its own surfaces | Product catalogs | **Product** | add gateway/usage strings to Product catalogs | medium | i18n catalog tests (Product `fix(i18n)` commits) | usage dashboards need fa/de keys |
+| 4 | Course Factory | 4.17 series: whole-book read, per-document lanes, retrieval-evidence generation | 1E/1E1/1E2: own course factory with policy closure | Product | **Product** | port only Upstream policy-closure behaviour if it is missing | high (duplicate subsystem) | `deeptutor/learning/tests/test_course_factory.py` (both) | decide which store schema wins |
+| 5 | Practice Authoring | authored questions, progressive hints, AI drafting review | 1F/1F1/1F2/1F3 practice authoring + provider-error work | Product | **Product** | keep Upstream provider-error classification | high | `test_practice_authoring.py` | schema drift in question drafts |
+| 6 | Adaptive Learning | 4.18 mastery states, recommendations, lesson_empty resilience | 1C/1D adaptive core + UI | Product | **Product** | port Upstream adaptive core only where Product lacks a case | high | adaptive tests (both trees) | two recommendation engines |
+| 7 | Guided Practice / Visual Tutor | 4.19 provider-independent Visual Tutor, server-authoritative tutor context | 1G1/1G2/1G3 guided practice backend + visual tutor frontend | Product | **Product** | adopt Upstream 1G3 acceptance checks as tests | medium | visual tutor tests | tutor context trust boundary already in Product |
+| 8 | KnowledgePoint / mastery persistence | Product mastery store | Upstream mastery states | Product | **Product** | verify Upstream writes are not required by reservations | medium | knowledge tests | unify table names |
+| 9 | Provider catalog / credentials | Product provider resolver + registry | org-owned gateway credentials, redaction | both, Product catalog is the resolver | **Product resolver**, Upstream gateway as a provider source | adapt gateway to Product's resolver | medium | provider tests | credential precedence |
+| 10 | Strict structured-output validation | Product contract validation | request_policy / request_compat hardening | both | **Product**, port Upstream policy module | keep Upstream `request_policy` as the policy engine | low | structured-output tests | — |
+| 11 | Gateway config / get-tok | **absent** | organization AI admission + get-tok stack | Upstream only | **Upstream** | mount into Product settings and auth | medium | 1J1/1J2 evidence + R3 get-tok | settings schema ownership |
+| 12 | Deadlines / Agent Loop retry safety | Product agent loop, no gateway | R9 deadlines, first-response, idle/total stream, no auto retry | Upstream behaviour | **Upstream** | apply to Product agent loop without changing educational flows | medium | R9 evidence | loop policy snapshot format |
+| 13 | Token reservations / ledger | **absent** | 1J3A atomic reservations, audit-only default | Upstream | **Upstream** | reuse Product authenticated identity | low (additive files) | 24 reconciliation + reservation tests | identity adapter |
+| 14 | Usage reporting APIs | **absent** | 1J3B reporting, filters, `/model-eligibility` | Upstream | **Upstream** | adapt auth dependency + router index | low | 18 API tests | router index regeneration |
+| 15 | Admin reconciliation | **absent** | 1J3C append-only, idempotent, triggers | Upstream | **Upstream** | authorization via Product admin | low | 24 reconciliation tests | admin claim mapping |
+| 16 | Learner/admin dashboards | Product UI conventions, nav, i18n | `web/features/usage/*`, admin page | Upstream features, Product shell | **Product shell** | rebuild on Product components and catalogs | medium | Playwright (open) | empty/error/cost-unavailable states |
+| 17 | License / setup wizard | private licensing layer, inactive, setup wizard | none | Product | **Product** | none | none | license non-enforcement tests | keep inactive |
+
+## Dependency finding (source-verified)
+
+`deeptutor/services/llm/reconciliation.py` imports only `deeptutor.services.llm.usage_reporting`,
+which imports `reservations`; the chain is otherwise self-contained apart from the
+authenticated identity and the settings store. This is why slices C–E are additive
+and low-risk, while slices A–B (gateway + runtime safety) must be adapted to
+Product's provider resolver and agent loop first.
+
+## Integration order
+
+A (gateway) → B (runtime safety) → C (reservations) → D (reporting) → E (reconciliation)
+→ F (dashboards) → G (learning compatibility). Slice G is a regression gate over the
+Product-owned features, not a port.
