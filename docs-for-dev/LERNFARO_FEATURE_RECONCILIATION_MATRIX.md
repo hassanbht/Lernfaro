@@ -37,6 +37,15 @@ authenticated identity and the settings store. This is why slices C–E are addi
 and low-risk, while slices A–B (gateway + runtime safety) must be adapted to
 Product's provider resolver and agent loop first.
 
+## C3 outcome (implementation status)
+
+| # | Feature | Status after C3 |
+| --- | --- | --- |
+| 9 | Provider catalog / credentials | ported as an installation override on the product resolver (`_apply_gateway_policy`); one registry, product catalog still authoritative |
+| 11 | Gateway config / get-tok | **ported and verified end to end** against image `lernfaro-gettok:30a9779` |
+| 12 | Deadlines / retry safety | **partial**: total invocation bound + typed terminal timeout + no replay; first-response, first-content, idle and connect-timeout windows remain unported |
+| 13–16 | Reservations, reporting, reconciliation, dashboards | untouched in C3 |
+
 ## Integration order
 
 A (gateway) → B (runtime safety) → C (reservations) → D (reporting) → E (reconciliation)
