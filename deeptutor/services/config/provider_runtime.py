@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import ipaddress
 import json
+import logging
 from typing import Any
 from urllib.parse import urlparse
 
@@ -51,6 +52,13 @@ from .model_catalog import (
     get_model_catalog_service,
 )
 from .provider_links import resolve_profile_provider
+
+logger = logging.getLogger(__name__)
+
+#: The gateway policy is on unless a test (or an explicit operator override)
+#: disables it. It is a module constant rather than an env read so a resolved
+#: config is deterministic inside one process.
+GATEWAY_POLICY_ENABLED = True
 
 
 @dataclass(frozen=True)
@@ -687,6 +695,12 @@ class ResolvedLLMConfig:
     api_format: str = "auto"
     reasoning_effort: str | None = None
     context_window: int | None = None
+    # Installation-owned gateway runtime policy. ``None`` means the native
+    # provider is in direct mode and must keep its existing behavior.
+    connect_timeout_seconds: float | None = None
+    first_response_timeout_seconds: float | None = None
+    stream_idle_timeout_seconds: float | None = None
+    total_request_timeout_seconds: float | None = None
     # The active model's explicit capability overrides (see MODEL_CAPABILITY_KEYS).
     capabilities: dict[str, bool] = field(default_factory=dict)
 
@@ -1005,7 +1019,7 @@ def resolve_llm_runtime_config(
     extra_headers = active_extra_headers or ((mapped.extra_headers or {}) if mapped else {})
     _register_catalog_capabilities(loaded)
 
-    return ResolvedLLMConfig(
+    resolved = ResolvedLLMConfig(
         model=resolved_model,
         provider_name=spec.name,
         provider_mode=spec.mode,
@@ -1021,6 +1035,57 @@ def resolve_llm_runtime_config(
         reasoning_effort=reasoning_effort,
         context_window=context_window,
         capabilities=_model_capabilities(model),
+    )
+    return _apply_gateway_policy(resolved)
+
+
+def _apply_gateway_policy(resolved: ResolvedLLMConfig) -> ResolvedLLMConfig:
+    """Layer the installation's gateway policy over the selected native profile.
+
+    The catalog, provider registry, completion contract and structured-output
+    path are deliberately untouched: a gateway request is the same request with
+    a different endpoint, a different credential and enforced deadlines. In
+    ``direct`` mode the native profile is returned unchanged, so an install that
+    never configures a gateway behaves exactly as before.
+
+    A settings file that cannot be read is treated as direct mode rather than
+    raising: a corrupt policy file must not take every AI call down with it.
+    """
+    if not GATEWAY_POLICY_ENABLED:
+        return resolved
+    try:
+        from deeptutor.services.ai_gateway import load_gateway_settings
+
+        gateway = load_gateway_settings()
+    except Exception as exc:  # pragma: no cover - defensive, logged not raised
+        logger.warning("Ignoring unreadable organization AI gateway settings: %s", exc)
+        return resolved
+    if gateway.gateway_type == "direct":
+        return resolved
+    if gateway.enabled_models and resolved.model not in gateway.enabled_models:
+        raise ValueError(
+            "The selected model is not enabled by the organization AI gateway."
+        )
+    return ResolvedLLMConfig(
+        model=(gateway.model_mapping or {}).get(resolved.model, resolved.model),
+        provider_name="openai",
+        provider_mode="standard",
+        binding_hint="openai",
+        binding="openai",
+        api_key=gateway.credential,
+        base_url=gateway.base_url,
+        effective_url=gateway.base_url,
+        api_version=None,
+        extra_headers=resolved.extra_headers,
+        wire_api="chat_completions",
+        api_format="openai_chat_completions",
+        reasoning_effort=resolved.reasoning_effort,
+        context_window=resolved.context_window,
+        capabilities=resolved.capabilities,
+        connect_timeout_seconds=gateway.connect_timeout_seconds,
+        first_response_timeout_seconds=gateway.first_response_timeout_seconds,
+        stream_idle_timeout_seconds=gateway.stream_idle_timeout_seconds,
+        total_request_timeout_seconds=gateway.total_request_timeout_seconds,
     )
 
 

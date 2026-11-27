@@ -672,6 +672,16 @@ def _mount_product_routes(loader: RouterLoader) -> None:
         tags=["commerce-webhook"],
     )
 
+    # Organization AI gateway: an installation policy that decides whether
+    # native AI calls route through a shared gateway. The handlers enforce
+    # require_admin themselves; the credential never leaves this surface.
+    loader.include(
+        "deeptutor.api.routers.ai_gateway:router",
+        prefix="/api/ai-gateway",
+        tags=["ai-gateway"],
+        dependencies=[Depends(require_auth)],
+    )
+
 
 _mount_product_routes(_router_loader)
 
