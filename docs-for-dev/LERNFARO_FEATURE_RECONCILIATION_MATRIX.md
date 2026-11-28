@@ -43,8 +43,16 @@ Product's provider resolver and agent loop first.
 | --- | --- | --- |
 | 9 | Provider catalog / credentials | ported as an installation override on the product resolver (`_apply_gateway_policy`); one registry, product catalog still authoritative |
 | 11 | Gateway config / get-tok | **ported and verified end to end** against image `lernfaro-gettok:30a9779` |
-| 12 | Deadlines / retry safety | **partial**: total invocation bound + typed terminal timeout + no replay; first-response, first-content, idle and connect-timeout windows remain unported |
+| 12 | Deadlines / retry safety | **ported** (C3R1): connect, first-response, first-content, stream-idle and total windows enforced on the services provider **and** on the agent loop's own client; typed terminal timeout, no application-level replay at either layer |
 | 13–16 | Reservations, reporting, reconciliation, dashboards | untouched in C3 |
+
+## C3R1 outcome (runtime safety closed)
+
+| # | Feature | Status after C3R1 |
+| --- | --- | --- |
+| 12 | Deadlines / retry safety | connect budget at the transport, four stream windows, absolute total deadline, `gateway_governed` flag instead of a parseable deadline, loop-layer replay suppression. P1–P13 against `lernfaro-gettok:30a9779`; one complete Course Factory workflow through the gateway |
+| 11 | Gateway config / get-tok | unchanged since C3; policy updates now also reach the learner-turn client without a catalog change |
+| 13 | Reservations | **next**; the ledger can be mounted on the per-dispatch identity and single terminal outcome that C3R1 established |
 
 ## Integration order
 
