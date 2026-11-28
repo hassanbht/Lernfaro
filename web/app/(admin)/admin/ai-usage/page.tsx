@@ -144,6 +144,9 @@ export default function AdminAiUsagePage() {
   const [history, setHistory] = useState<UsageRequestPage | null>(null);
   const [queue, setQueue] = useState<ReconciliationQueue | null>(null);
   const [detail, setDetail] = useState<ReconciliationDetail | null>(null);
+  // The queue row's own proposals: the server's verdict for *that* row, so the
+  // buttons cannot follow a stale detail response from a previously reviewed one.
+  const [rowProposals, setRowProposals] = useState<ReconciliationProposal[]>([]);
   const [selected, setSelected] = useState<string>("");
   const [ownerFilter, setOwnerFilter] = useState("");
   const [capabilityFilter, setCapabilityFilter] = useState("");
@@ -220,8 +223,13 @@ export default function AdminAiUsagePage() {
   }, [tab, loadQueue]);
 
   const openDetail = useCallback(
-    async (reservationId: string, ownerId: string) => {
+    async (
+      reservationId: string,
+      ownerId: string,
+      proposals: ReconciliationProposal[] = [],
+    ) => {
       setSelected(reservationId);
+      setRowProposals(proposals);
       setDetail(null);
       setError("");
       try {
@@ -269,6 +277,9 @@ export default function AdminAiUsagePage() {
   const capabilityEntries = useMemo(() => Object.entries(summary?.by_capability || {}), [summary]);
   const modelEntries = useMemo(() => Object.entries(summary?.by_model || {}), [summary]);
   const providerEntries = useMemo(() => Object.entries(summary?.by_provider || {}), [summary]);
+  const releaseAllowed = rowProposals.some(
+    (item) => item.action === "release_proven_non_dispatched" && item.allowed,
+  );
   const statusEntries = useMemo(
     () => Object.entries(summary?.totals.request_status || {}),
     [summary],
@@ -589,7 +600,9 @@ export default function AdminAiUsagePage() {
                         <button
                           type="button"
                           data-testid="review-row"
-                          onClick={() => void openDetail(row.reservation_id, row.owner_id)}
+                          onClick={() =>
+                            void openDetail(row.reservation_id, row.owner_id, row.proposals)
+                          }
                           className="shrink-0 rounded-lg border border-neutral-200 px-3 py-1 text-xs dark:border-neutral-700"
                         >
                           {t("Review")}
@@ -731,17 +744,14 @@ export default function AdminAiUsagePage() {
                   <button
                     type="button"
                     data-testid="action-release"
-                    disabled={
-                      busy ||
-                      !detail.allowed_actions.includes("release_proven_non_dispatched")
-                    }
+                    disabled={busy || !releaseAllowed}
                     onClick={() => void applyDecision("release_proven_non_dispatched")}
                     className="rounded-lg border border-red-200 px-3 py-1.5 text-red-700 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-900 dark:text-red-300"
                   >
                     {t("Release capacity")}
                   </button>
                 </div>
-                {!detail.allowed_actions.includes("release_proven_non_dispatched") ? (
+                {!releaseAllowed ? (
                   <p
                     data-testid="release-unavailable"
                     className="text-xs text-neutral-500 dark:text-neutral-400"

@@ -198,8 +198,102 @@ def _dispatch(username: str, owner_id: str, model: str, *, timeout: int = 60) ->
     return outcome
 
 
+def _accept_audience(accounts: dict[str, Any]) -> None:
+    """Accept the deployment's age declaration for every fixture account.
+
+    Without this the product refuses a session its own login just created, so the
+    browser stays on the login page with a valid cookie — which is precisely how
+    a working backend can still look like a broken login.
+    """
+    from deeptutor.multi_user import audience_acceptance
+
+    for key in ("admin", "learner_a", "learner_b"):
+        account = accounts[key]
+        try:
+            audience_acceptance.record_acceptance(
+                account["id"], username=account["username"]
+            )
+        except ValueError:
+            # No adult-only declaration in force: nothing to accept.
+            return
+
+
+def _seed_accounting_cases(username: str, owner_id: str) -> dict[str, Any]:
+    """Bounded cases for every capacity category, through the real state machine.
+
+    Each row starts with ``reserve()`` and moves with the same transitions a
+    dispatch uses. The single exception is the legacy row, which exists to
+    exercise the C5 migration path and is marked as such.
+    """
+    import time as _time
+
+    from deeptutor.multi_user.paths import user_context
+    from deeptutor.services.llm import reservations
+
+    learner = _learner(username, owner_id)
+
+    def request(key: str):
+        return reservations.ReservationRequest(
+            capability="chat",
+            provider="openai",
+            model=FLOW_MODEL,
+            gateway_type="gateway",
+            parent_id=f"c5r1-{key}",
+            bound=reservations.TokenBound(
+                input_tokens=20, output_tokens=40, kind="cap"
+            ),
+            idempotency_key=f"c5r1-{key}",
+        )
+
+    made: dict[str, Any] = {}
+    with user_context(learner):
+        timed_out = reservations.reserve(request("timeout"))
+        reservations.mark_dispatch_intent(timed_out.reservation_id)
+        reservations.settle(timed_out.reservation_id, status="timed_out")
+        made["timed_out"] = timed_out.reservation_id
+
+        cancelled = reservations.reserve(request("cancel"))
+        reservations.mark_dispatch_intent(cancelled.reservation_id)
+        reservations.settle(cancelled.reservation_id, status="cancelled")
+        made["cancelled"] = cancelled.reservation_id
+
+        ambiguous = reservations.reserve(request("ambiguous"))
+        reservations.mark_dispatch_intent(ambiguous.reservation_id)
+        # Age it past the recovery grace, then let recovery resolve it.
+        with reservations.connect() as conn:
+            conn.execute(
+                "UPDATE ai_reservations SET created_at = ? WHERE reservation_id = ?",
+                (_time.time() - 7200, ambiguous.reservation_id),
+            )
+        reservations.recover_stale(older_than_seconds=900)
+        made["ambiguous"] = ambiguous.reservation_id
+
+        # Created after recovery so these stay exactly as reserved.
+        active = reservations.reserve(request("active"))
+        made["active"] = active.reservation_id
+
+        # Never dispatched and never will be: the one row release is meant for.
+        # Unique per seed, because a release consumes it and the next run needs
+        # its own row rather than a fixed idempotency key that now dedupes.
+        releasable = reservations.reserve(request(f"releasable-{int(_time.time())}"))
+        made["releasable"] = releasable.reservation_id
+
+        # Explicit migration case: a row written before dispatch_state existed
+        # cannot prove non-dispatch, so it must stay held and un-releasable.
+        legacy = reservations.reserve(request("legacy"))
+        with reservations.connect() as conn:
+            conn.execute(
+                "UPDATE ai_reservations SET dispatch_state = ? WHERE reservation_id = ?",
+                (reservations.DISPATCH_UNKNOWN_LEGACY, legacy.reservation_id),
+            )
+        made["legacy"] = legacy.reservation_id
+
+    return made
+
+
 def seed() -> dict[str, Any]:
     accounts = _provision()
+    _accept_audience(accounts)
     learner_id = accounts["learner_a"]["id"]
     ledger = _ledger_path(learner_id)
     before = len(_rows(ledger))
@@ -207,8 +301,11 @@ def seed() -> dict[str, Any]:
     completed = _dispatch(LEARNER_A, learner_id, FLOW_MODEL)
     # A real timeout: the slow scenario never finishes inside two seconds.
     timed_out = _dispatch(LEARNER_A, learner_id, SLOW_MODEL, timeout=2)
+    cases = _seed_accounting_cases(LEARNER_A, learner_id)
 
-    rows = _rows(ledger)[before:]
+    # Totals are the ledger's, not this call's delta: the browser reads the whole
+    # ledger, and a second seed must not make the dashboard disagree with it.
+    rows = _rows(ledger)
     confirmed = sum(
         int(row.get("reported_total_tokens") or 0)
         for row in rows
@@ -238,6 +335,13 @@ def seed() -> dict[str, Any]:
         ],
         "confirmed_tokens": confirmed,
         "held_tokens": held,
+        "cases": cases,
+        "reserved_tokens": sum(
+            int(row.get("reserved_total_tokens") or 0)
+            for row in rows
+            if row.get("reservation_state") == "reserved"
+        ),
+        "row_count": len(rows),
         "learner_ledger": str(ledger),
         "learner_b_ledger": str(_ledger_path(accounts["learner_b"]["id"])),
     }

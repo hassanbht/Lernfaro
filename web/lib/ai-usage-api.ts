@@ -9,7 +9,7 @@ import { apiFetch, apiUrl } from "@/lib/api";
  * here would invent a number no ledger records.
  */
 
-export type UsagePeriod = "today" | "last7" | "last30" | "all" | "custom";
+export type UsagePeriod = "today" | "last7" | "last30" | "all";
 
 export interface UsageCounts {
   requests: number;
@@ -138,6 +138,17 @@ export interface ReconciliationDetail {
 }
 
 function query(params: Record<string, string | number | undefined>): string {
+  // The backend's periods are today | yesterday | last7 | last30 | range; there
+  // is no "all". Translate the open-ended choice into a range that starts before
+  // this product existed, so "All time" cannot become a 400.
+  if (params.period === "all") {
+    params = {
+      ...params,
+      period: "range",
+      start: params.start || "2020-01-01",
+      end: params.end || new Date().toISOString().slice(0, 10),
+    };
+  }
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined || value === "") continue;

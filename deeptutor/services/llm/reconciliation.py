@@ -269,6 +269,9 @@ def _public_row(row: dict[str, Any], now: float) -> dict[str, Any]:
         "usage_source": str(row.get("usage_source") or ""),
         "usage_confidence": str(row.get("usage_confidence") or ""),
         "dispatch_proven": bool(row.get("dispatch_proven")),
+        # Exposed so an operator can see whether release is even conceivable for
+        # this row; empty for a ledger that predates the column.
+        "dispatch_state": str(row.get("dispatch_state") or ""),
         "attempt_index": int(row.get("attempt_index") or 0),
         "bound_kind": str(row.get("bound_kind") or ""),
         "reserved_tokens": int(row.get("reserved_total_tokens") or 0),

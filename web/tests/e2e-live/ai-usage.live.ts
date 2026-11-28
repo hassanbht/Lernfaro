@@ -18,7 +18,7 @@ const WEB = process.env.E2E_LIVE_WEB || "";
 const SUITE = "ai-usage";
 const EVIDENCE = path.resolve(
   process.env.E2E_EVIDENCE_DIR ||
-    path.join(REPO_ROOT, "evidence", "c5", "screenshots"),
+    path.join(REPO_ROOT, "evidence", "c5r1", "screenshots"),
 );
 fs.mkdirSync(EVIDENCE, { recursive: true });
 
@@ -30,6 +30,15 @@ interface Fixture {
   };
   confirmed_tokens: number;
   held_tokens: number;
+  reserved_tokens: number;
+  cases: {
+    timed_out: string;
+    cancelled: string;
+    ambiguous: string;
+    active: string;
+    releasable: string;
+    legacy: string;
+  };
   reservations: Array<{ reservation_id: string; state: string; status: string }>;
   learner_ledger: string;
   learner_b_ledger: string;
@@ -68,9 +77,11 @@ test("B1/B2 learner reaches their own usage and sees nonzero consumption", async
 
   const confirmed = page.getByTestId("confirmed-total");
   await expect(confirmed).toContainText(/\d/);
+  // Exactly what the real dispatches settled: the dashboard reads the ledger,
+  // it does not receive a number from the test.
   await expect
     .poll(async () => num(await confirmed.textContent()))
-    .toBeGreaterThan(0);
+    .toBe(F.confirmed_tokens);
   await shot(page, "B1-learner-ai-usage");
 });
 
@@ -80,6 +91,10 @@ test("B3 confirmed and estimated stay separate", async ({ page }) => {
   await expect(page.getByTestId("confirmed-total")).toBeVisible();
   // Both categories exist as their own figures; neither is folded into the other.
   await expect(page.getByTestId("estimated-usage")).toBeVisible();
+  // Both cards fill from the same fetch; wait for it rather than sampling once.
+  await expect
+    .poll(async () => num(await page.getByTestId("confirmed-total").textContent()))
+    .toBeGreaterThan(0);
   const confirmed = num(await page.getByTestId("confirmed-total").textContent());
   const estimated = num(await page.getByTestId("estimated-usage").textContent());
   expect(confirmed).toBeGreaterThan(0);
@@ -97,8 +112,17 @@ test("B4 reserved and held capacity are labelled, never shown as consumption", a
   await expect(page.getByTestId("reserved-capacity")).toBeVisible();
   await expect(page.getByTestId("held-capacity")).toBeVisible();
   await expect(page.getByTestId("released-capacity")).toBeVisible();
+
+  // Nonzero, live values: three conservative holds and two live reservations.
+  expect(num(await page.getByTestId("held-capacity").textContent())).toBeGreaterThan(0);
+  expect(num(await page.getByTestId("reserved-capacity").textContent())).toBeGreaterThan(0);
+  // Conservative capacity is never mixed into the measured figure.
+  expect(num(await page.getByTestId("confirmed-total").textContent())).toBe(
+    F.confirmed_tokens,
+  );
   // The labels must say these are not consumption.
   await expect(page.locator("body")).toContainText(/not consumption|unknown|never sent/i);
+  await shot(page, "B4-categories-nonzero");
 });
 
 test("B5 reporting-period filters work", async ({ page }) => {
@@ -109,7 +133,11 @@ test("B5 reporting-period filters work", async ({ page }) => {
   await expect(page.getByTestId("period-today")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("confirmed-total")).toBeVisible();
   await page.getByTestId("period-all").click();
+  await page.getByTestId("period-all").click();
   await expect(page.getByTestId("period-all")).toHaveAttribute("aria-pressed", "true");
+  // "All time" must not be a rejected period: no error banner, and the figure
+  // stays a real one.
+  await expect(page.getByTestId("ai-usage-error")).toHaveCount(0);
   await expect.poll(async () => num(await page.getByTestId("confirmed-total").textContent())).toBeGreaterThan(0);
   await shot(page, "B5-period-filter");
 });
@@ -124,7 +152,11 @@ test("B6 request pagination works", async ({ page }) => {
   // Page size is 10; with fewer rows the next control is correctly disabled.
   if (count >= 10) {
     await page.getByTestId("history-next").click();
-    await expect(page.getByTestId("history-range")).not.toContainText("1–");
+    // The window moved off the first page, and the page now knows it can go back.
+    await expect
+      .poll(async () => num(await page.getByTestId("history-range").textContent()))
+      .toBeGreaterThan(1);
+    await expect(page.getByTestId("history-prev")).toBeEnabled();
   } else {
     await expect(page.getByTestId("history-next")).toBeDisabled();
     await expect(page.getByTestId("history-prev")).toBeDisabled();
@@ -155,8 +187,10 @@ test("B7/B8 administrator sees installation usage that matches the backend", asy
   await expect(page).toHaveURL(/\/admin\/ai-usage/);
   await expect(page.getByTestId("admin-ai-usage-page")).toBeVisible();
   await expect(page.getByTestId("admin-confirmed")).toBeVisible();
-  const shown = num(await page.getByTestId("admin-confirmed").textContent());
-  expect(shown).toBe(backend.totals.confirmed.total_tokens);
+  // The card fills from its own fetch, so wait for it rather than sampling once.
+  await expect
+    .poll(async () => num(await page.getByTestId("admin-confirmed").textContent()))
+    .toBe(backend.totals.confirmed.total_tokens);
   await expect(page.getByTestId("admin-coverage-notice")).toContainText(/spending|instrumented/i);
   await shot(page, "B7-admin-installation-usage");
 });
@@ -167,21 +201,39 @@ test("B9 reconciliation review works and B10 unsafe release is unavailable", asy
   await page.getByTestId("tab-reconciliation").click();
   await expect(page.getByTestId("reconciliation-queue")).toBeVisible();
 
-  const reviewButtons = page.getByTestId("review-row");
-  if ((await reviewButtons.count()) === 0) {
-    await expect(page.getByTestId("queue-empty")).toBeVisible();
-    return;
-  }
-  await reviewButtons.first().click();
+  // R3/B10: a request that may have been dispatched offers no release.
+  await page.locator("li", { hasText: F.cases.timed_out }).getByTestId("review-row").click();
   await expect(page.getByTestId("reconciliation-detail")).toBeVisible();
-  // A dispatched reservation must never offer release.
   await expect(page.getByTestId("action-release")).toBeDisabled();
   await expect(page.getByTestId("release-unavailable")).toBeVisible();
 
-  await page.getByTestId("justification").fill("e2e review: confirmed dispatch, hold retained");
+  // R4: a reason is required before any decision is applied.
+  await page.getByTestId("action-review").click();
+  await expect(page.getByTestId("admin-ai-usage-error")).toContainText(/reason is required/i);
+
+  // R1: review keeps the capacity charged.
+  await page.getByTestId("justification").fill("e2e review: dispatch ambiguous, hold retained");
   await page.getByTestId("action-review").click();
   await expect(page.getByTestId("audit-events")).toBeVisible();
   await shot(page, "B9-reconciliation-review");
+
+  // R2: the one row that proves it was never sent can be released.
+  // The queue re-fetches after a decision, so a single click can land on the
+  // previous list; retry until the panel actually shows the active row.
+  await expect(async () => {
+    await page
+      .locator("li", { hasText: F.cases.releasable })
+      .getByTestId("review-row")
+      .click({ timeout: 5_000 });
+    await expect(page.getByTestId("reconciliation-detail")).toContainText("reserved", {
+      timeout: 5_000,
+    });
+  }).toPass({ timeout: 30_000, intervals: [500, 1_000, 2_000] });
+  await expect(page.getByTestId("action-release")).toBeEnabled();
+  await page.getByTestId("justification").fill("e2e release: reservation never dispatched");
+  await page.getByTestId("action-release").click();
+  await expect(page.getByTestId("admin-ai-usage-error")).toHaveCount(0);
+  await shot(page, "B10-reconciliation-release");
 });
 
 test("B11 a learner cannot read administrator usage", async ({ page, playwright }) => {
@@ -192,22 +244,74 @@ test("B11 a learner cannot read administrator usage", async ({ page, playwright 
   });
   expect([401, 403]).toContain(anonymousAdmin);
 
-  await page.goto(`${WEB}/admin/ai-usage`, { waitUntil: "domcontentloaded" });
-  await expect(page).not.toHaveURL(/\/admin\/ai-usage/);
-
-  // The other learner's ledger is never reachable through the learner surface.
+  // Read the learner surface while still on a page the learner may see: after a
+  // redirect to /login the fetch would sample the wrong document.
+  await page.goto(`${WEB}/settings/general`, { waitUntil: "domcontentloaded" });
   const other = await page.evaluate(
     async ({ id }) => {
-      const response = await fetch(`/api/ai/usage/me?period=all`, { credentials: "include" });
+      const response = await fetch(`/api/ai/usage/me?period=last30`, {
+        credentials: "include",
+      });
       const body = await response.json();
-      return { owner: body?.scope?.owner_id ?? null, leaked: JSON.stringify(body).includes(id) };
+      return {
+        ok: response.ok,
+        owner: body?.scope?.owner_id ?? null,
+        leaked: JSON.stringify(body).includes(id),
+      };
     },
     { id: F.accounts.learner_b.id },
   );
+  expect(other.ok, "the learner can read their own usage").toBe(true);
   expect(other.owner).toBe(F.accounts.learner_a.id);
   expect(other.leaked).toBe(false);
+
+  await page.goto(`${WEB}/admin/ai-usage`, { waitUntil: "domcontentloaded" });
+  await expect(page).not.toHaveURL(/\/admin\/ai-usage/);
   const request = await playwright.request.newContext({ baseURL: API });
   await request.dispose();
+});
+
+test("R5/R6/R8 reconciliation is idempotent and closed to learners", async ({ playwright }) => {
+  const admin = await playwright.request.newContext({ baseURL: API });
+  await admin.post("/api/auth/login", {
+    data: { username: F.accounts.admin.username, password: F.accounts.admin.password },
+  });
+  const body = {
+    owner_id: F.accounts.learner_a.id,
+    action: "mark_reviewed_hold_retained",
+    reason_code: "ambiguous_usage",
+    idempotency_key: "c5r1-replay-1",
+    justification: "e2e idempotency check",
+  };
+  const first = await admin.post(
+    `/api/admin/ai/usage/reconciliation/${F.cases.ambiguous}`,
+    { data: body },
+  );
+  expect(first.status(), await first.text()).toBe(200);
+  const replay = await admin.post(
+    `/api/admin/ai/usage/reconciliation/${F.cases.ambiguous}`,
+    { data: body },
+  );
+  expect(replay.status()).toBe(200);
+  const replayBody = (await replay.json()) as { duplicate: boolean; applied: boolean };
+  expect(replayBody.duplicate).toBe(true);
+  expect(replayBody.applied).toBe(false);
+  await admin.dispose();
+
+  // R8: a learner is refused server-side, not merely hidden from.
+  const learner = await playwright.request.newContext({ baseURL: API });
+  await learner.post("/api/auth/login", {
+    data: {
+      username: F.accounts.learner_a.username,
+      password: F.accounts.learner_a.password,
+    },
+  });
+  const denied = await learner.post(
+    `/api/admin/ai/usage/reconciliation/${F.cases.releasable}`,
+    { data: { ...body, idempotency_key: "c5r1-learner-1" } },
+  );
+  expect([401, 403]).toContain(denied.status());
+  await learner.dispose();
 });
 
 test("B12 empty history and missing pricing display correctly", async ({ page }) => {
@@ -226,7 +330,8 @@ test("B13 localization works in a supported locale", async ({ page }) => {
   const englishHeading = await page.getByRole("heading", { level: 1 }).first().textContent();
 
   await page.evaluate(() => {
-    window.localStorage.setItem("i18nextLng", "de");
+    window.      // The product's own key, applied by <LanguageScript> before hydration.
+      localStorage.setItem("deeptutor-language", "de");
   });
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect

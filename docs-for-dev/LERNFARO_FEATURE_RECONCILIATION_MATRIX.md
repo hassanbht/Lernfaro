@@ -93,7 +93,29 @@ Product-owned features, not a port.
 | --- | --- | --- |
 | 13 | Atomic reservations | **hardened.** `begin_dispatch` no longer swallows a failed intent write: the possible-dispatch marker is verified before the transport and a failure refuses to dispatch. `dispatch_state` makes "never attempted" a fact on the row instead of the absence of a flag |
 | 15 | Reconciliation | **narrowed.** Release now requires the positive `not_attempted` record; pre-C5 rows migrate to `unknown_legacy` and are held |
-| 16 | Dashboards | **built, not verified.** Learner `/settings/ai-usage`, admin `/admin/ai-usage` and a reconciliation view exist, typecheck/lint/build clean, and are reachable from the product's own navigation. Browser acceptance failed at login, so no claim is made that they render correctly |
+| 16 | Dashboards | **verified in a browser (C5R1).** Learner `/settings/ai-usage`, admin `/admin/ai-usage` and the reconciliation view are reachable through the product's own navigation and pass 12/12 live Playwright tests against the real ledger |
 | 14 | Usage reporting | unchanged contracts; summaries now carry a `coverage` block naming embeddings as unmetered |
 
 The embedding gap is unchanged and still the reason hard quotas are NO-GO.
+
+## C5R1 outcome (browser acceptance)
+
+| # | Feature | Status after C5R1 |
+| --- | --- | --- |
+| 16 | Dashboards | **verified.** Production build, isolated backend, real browser: 12/12 live tests cover learner usage, categories, periods, pagination, admin totals, reconciliation, learner/admin isolation, empty and error states and German localization. Screenshots in `evidence/c5r1/screenshots` |
+| 15 | Reconciliation | **verified in the UI.** Review-with-reason, release only for a proven `not_attempted` row, refusal for dispatched/held rows, idempotent replay, audited history, learner denial (401/403 from the server) |
+| 13 | Atomic reservations | unchanged; safety tests still pass |
+| — | Product login | the C5 "inlined API base" explanation was wrong: the login failure was `proxy.ts` resolving `resolveBackendApiBase()` to the default `127.0.0.1:8001` because `DEEPTUTOR_API_BASE_URL` was not set when `next start` ran. Fixed by configuration, not by a rebuild, and the C5 note is superseded by `PHASE_1J3_C5R1_BROWSER_ACCEPTANCE.md` |
+
+UI defects found only by the browser and fixed: the invented `period=all` (backend
+accepts today/yesterday/last7/last30/range), the reconciliation panel binding the
+release button to a stale detail response instead of the queue row's own verdict,
+and `dispatch_state` missing from the reconciliation queue payload.
+
+The `ai-usage` settings leaf is now in the Personal navigation group, so the page is
+reachable from the sidebar rather than by URL alone.
+
+`i18n:check` remains red on pre-existing `vi`/`zh` parity (both already missing
+English keys at C5 HEAD); C5R1's scope is English, German and Persian, which the
+browser test exercises. The embedding gap is unchanged and still the reason hard
+quotas are NO-GO.
