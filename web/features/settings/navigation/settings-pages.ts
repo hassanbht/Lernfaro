@@ -94,6 +94,17 @@ const extraPages: SettingsLeaf[] = [
     tile: '',
   },
   {
+    key: 'ai-usage',
+    label: { en: 'AI usage', zh: 'AI 用量' },
+    blurb: {
+      en: 'Token consumption, reserved capacity and conservatively held capacity',
+      zh: 'Token 消耗、预留容量与保守计入的容量',
+    },
+    icon: BarChart3,
+    href: '/settings/ai-usage',
+    tile: '',
+  },
+  {
     key: 'archive',
     label: { en: 'Archived chats', zh: '已归档的聊天' },
     blurb: {

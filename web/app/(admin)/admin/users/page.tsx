@@ -25,6 +25,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { filterUsersByQuery } from "@/lib/admin-users";
 import { accountRoleLabelKey } from "@/lib/account-role";
 import {
+  Activity,
   CreditCard,
   Search,
   Shield,
@@ -319,6 +320,16 @@ export default function AdminUsersPage() {
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              <Link
+                href="/admin/ai-usage"
+                data-testid="admin-ai-usage-link"
+                className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm
+                           border border-[var(--border)] text-[var(--foreground)]
+                           hover:bg-[var(--card)] transition-colors"
+              >
+                <Activity size={14} />
+                {t("AI usage")}
+              </Link>
               <Link
                 href="/admin/subscriptions"
                 className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm

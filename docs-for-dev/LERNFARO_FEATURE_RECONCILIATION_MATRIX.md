@@ -86,3 +86,14 @@ is why hard-quota enforcement remains NO-GO regardless of the reporting surface.
 A (gateway) → B (runtime safety) → C (reservations) → D (reporting) → E (reconciliation)
 → F (dashboards) → G (learning compatibility). Slice G is a regression gate over the
 Product-owned features, not a port.
+
+## C5 outcome (dispatch safety + dashboards)
+
+| # | Feature | Status after C5 |
+| --- | --- | --- |
+| 13 | Atomic reservations | **hardened.** `begin_dispatch` no longer swallows a failed intent write: the possible-dispatch marker is verified before the transport and a failure refuses to dispatch. `dispatch_state` makes "never attempted" a fact on the row instead of the absence of a flag |
+| 15 | Reconciliation | **narrowed.** Release now requires the positive `not_attempted` record; pre-C5 rows migrate to `unknown_legacy` and are held |
+| 16 | Dashboards | **built, not verified.** Learner `/settings/ai-usage`, admin `/admin/ai-usage` and a reconciliation view exist, typecheck/lint/build clean, and are reachable from the product's own navigation. Browser acceptance failed at login, so no claim is made that they render correctly |
+| 14 | Usage reporting | unchanged contracts; summaries now carry a `coverage` block naming embeddings as unmetered |
+
+The embedding gap is unchanged and still the reason hard quotas are NO-GO.
