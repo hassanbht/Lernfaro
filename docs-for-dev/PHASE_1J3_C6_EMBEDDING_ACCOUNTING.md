@@ -207,7 +207,7 @@ Requests tab.
 | --- | --- |
 | `pytest tests/services/embedding` | **176 passed**, three consecutive runs |
 | `pytest tests/services/embedding tests/services/llm tests/api/test_ai_usage_api.py` | **1029 passed, 3 failed** — the same three C5R1 pre-existing failures (claude_code missing-login, github_copilot unavailable-model ×2) |
-| `pytest tests/services/rag` | first attempt aborted with `No space left on device` / `disk I/O error` from the **system temp volume**, not from assertions; re-run with `TMPDIR`/`TMP`/`TEMP` on `D:\AI\tmp` (see `evidence/c6/pytest-rag.log`) |
+| `pytest tests/services/rag` | **1099 passed, 46 skipped** (exit 0). The first attempt aborted with `No space left on device` / `disk I/O error` from the **system temp volume**, not from assertions; the re-run with `TMPDIR`/`TMP`/`TEMP` on `D:\AI\tmp` completed cleanly (`evidence/c6/pytest-rag.log`) |
 | `tsc --noEmit` | 0 errors |
 | `eslint` | 0 errors, 56 warnings (C5R1: same 56) |
 | `contracts:check` | passes after `contracts:generate` |
@@ -251,7 +251,7 @@ Hard quotas remain **NO-GO**.
 | G. Learner/admin reports reflect embedding usage | PASS — E13, E14, browser C1/C2 |
 | H. Browser checks pass without regressing C5R1 | PASS — 14/14 |
 | I. Gateway compatibility honestly classified | PASS — unverified, offline transports, no compatibility invented |
-| J. No regressions, paid calls, quota, licence, Sub2API or public activity | PASS for code; RAG suite re-run is recorded as the one incomplete check |
+| J. No regressions, paid calls, quota, licence, Sub2API or public activity | PASS — RAG re-run clean (1099 passed), no paid provider, `audit_only` default retained |
 
 ## 16. Phase C7 prerequisites
 
