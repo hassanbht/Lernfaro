@@ -52,7 +52,28 @@ Product's provider resolver and agent loop first.
 | --- | --- | --- |
 | 12 | Deadlines / retry safety | connect budget at the transport, four stream windows, absolute total deadline, `gateway_governed` flag instead of a parseable deadline, loop-layer replay suppression. P1–P13 against `lernfaro-gettok:30a9779`; one complete Course Factory workflow through the gateway |
 | 11 | Gateway config / get-tok | unchanged since C3; policy updates now also reach the learner-turn client without a catalog change |
-| 13 | Reservations | **next**; the ledger can be mounted on the per-dispatch identity and single terminal outcome that C3R1 established |
+| 13 | Reservations | **ported in C4** on the per-dispatch identity and single terminal outcome that C3R1 established |
+
+## C4 outcome (backend accounting, reporting, reconciliation)
+
+| # | Feature | Status after C4 |
+| --- | --- | --- |
+| 13 | Atomic reservations | **ported and verified.** `services/llm/reservations.py` mounted on `metrics.CallMeasurement`, the one seam both approved dispatch families already pass through (native provider via `measure_provider_call`, agent loop via `instrument_client`). Reserve → dispatch intent → settle; `BEGIN IMMEDIATE` + WAL; one table added to the **existing** per-owner `usage.sqlite3` |
+| 14 | Usage reporting | **ported and verified.** Eight read-only endpoints: `/api/ai/usage/me`, `/me/requests`, and `/api/admin/ai/usage/{summary,users,capabilities,models,requests,diagnostics}`. Learner owner from `require_auth`; admin gated by `require_admin` plus a handler re-assertion. `mode=ro` only; categories never summed |
+| 15 | Reconciliation | **ported and verified.** Two evidence-gated actions only, immutable audit table with abort triggers, transactional state change, idempotent replay, dispatched rows refused |
+| 16 | Dashboards | **next (C5).** Backend contracts, authorization and evidence are in place; no UI was ported in C4 |
+| 9 | Provider catalog / credentials | unchanged since C3 |
+| 11 | Gateway config / get-tok | unchanged since C3; C4 accounts every dispatch made through it |
+| 12 | Deadlines / retry safety | unchanged since C3R1; accounting does not weaken it (`AdmissionDenied` now propagates instead of being folded into a provider error response) |
+
+Identity: Product already owned the per-owner ledger (`usage_ledger.ledger_path()`) and
+request-scoped identity (`current_owner_id()`), so J3A's per-owner SQLite design mapped
+onto the existing storage rather than adding a second one. Two seams were adapted:
+an unowned operation is classified `unowned` (never the last logged-in user) and the
+admission policy resolves the **installation** settings directory, not the caller's.
+
+Evidence: `evidence/c4-e2e.json` (E1–E10 against `lernfaro-gettok:30a9779`), plus
+`tests/services/llm/test_reservations.py` and `tests/api/test_ai_usage_api.py`.
 
 ## Integration order
 
