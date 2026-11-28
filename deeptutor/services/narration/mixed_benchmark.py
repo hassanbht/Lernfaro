@@ -45,6 +45,7 @@ from deeptutor.services.narration import codemix
 from deeptutor.services.narration import gemini_tts as gem
 from deeptutor.services.narration import mixed_corpus as corpus
 from deeptutor.services.narration import voices as voice_map
+from deeptutor.services.narration.accounting import accounted_synthesize
 from deeptutor.services.narration.azure_speech import (
     AzureSpeechProvider,
     AzureSpeechSettings,
@@ -1233,7 +1234,7 @@ async def _run_gemini(
                 style=gem.PERSIAN_STYLE_INSTRUCTION,
             )
             try:
-                result = await provider.synthesize(request)
+                result = await accounted_synthesize(provider, request, operation="benchmark")
             except NarrationError as exc:
                 row.status = "failed"
                 row.error_code = exc.code

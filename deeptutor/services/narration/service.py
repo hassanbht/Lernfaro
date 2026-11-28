@@ -211,8 +211,41 @@ class NarrationService:
             # the spend: the adapter's, and this job's.
             self.budget.check(float(price_usd or 0.0))
 
-        result = await self.provider.synthesize(request)
+        # Accounting is part of the dispatch, not a report written afterwards: a
+        # narration request that is about to spend money reserves its identity
+        # first, exactly like chat, embeddings, image and video generation. It
+        # sits after every local refusal (validation, unknown price, cache hit,
+        # budget) so a request that is never sent reserves nothing.
+        dispatch = None
+        if not synthetic:
+            from deeptutor.services.narration.accounting import begin_narration_dispatch
+
+            dispatch = begin_narration_dispatch(
+                provider=self.provider.provider_id,
+                model=self.provider.model_version,
+                voice=request.voice,
+                characters=request.characters,
+                text=request.text,
+                locale=request.locale,
+                operation="synthesize",
+                detail={
+                    "output_format": request.output_format,
+                    "locale": request.locale,
+                    "priced": "self_priced" if self_pricing else "priced",
+                },
+            )
+
+        try:
+            result = await self.provider.synthesize(request)
+        except BaseException as exc:
+            # The request may have reached the provider, so the charge is not
+            # zero: keep the reservation conservatively rather than releasing it.
+            if dispatch is not None:
+                dispatch.failed(detail=type(exc).__name__)
+            raise
         if not result.audio or sniff_audio(result.audio) is None:
+            if dispatch is not None:
+                dispatch.failed(detail="invalid_audio")
             raise NarrationError(
                 "invalid_audio",
                 public_message="The speech provider returned something that is not audio.",
@@ -221,6 +254,27 @@ class NarrationService:
             measured, _container = audio_duration_seconds(result.audio)
             if measured is not None:
                 object.__setattr__(result, "duration_seconds", measured)
+
+        if dispatch is not None:
+            from deeptutor.services.narration.accounting import measured_units
+
+            audio_tokens = None
+            usage = getattr(self.provider, "last_usage", None)
+            if isinstance(usage, dict):
+                raw = usage.get("audio_tokens_from_measured_seconds")
+                audio_tokens = int(raw) if isinstance(raw, (int, float)) else None
+            dispatch.settled(
+                units=measured_units(
+                    characters=request.characters,
+                    duration_seconds=result.duration_seconds,
+                    audio_tokens=audio_tokens,
+                ),
+                extra={
+                    "measured_seconds": result.duration_seconds,
+                    "audio_tokens_derived": audio_tokens is not None,
+                    "cost_estimate_usd": round(float(result.cost_usd or 0.0), 6),
+                },
+            )
 
         actual_cost = 0.0 if synthetic else float(result.cost_usd or price_usd or 0.0)
         if self.budget is not None and not synthetic:

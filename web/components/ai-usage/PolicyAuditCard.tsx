@@ -1,0 +1,94 @@
+"use client";
+
+import type { PolicyAudit } from "@/lib/ai-usage-api";
+
+/**
+ * The configured usage thresholds, evaluated for audit.
+ *
+ * Nothing here is enforced: the card says so before it says anything else. Each
+ * row is stated in its own native unit, and a dimension whose number is derived
+ * (rather than measured directly) is marked ineligible for enforcement, because
+ * a limit built on a conversion would stack two estimates.
+ */
+export function PolicyAuditCard({
+  policy,
+  locale,
+  testId,
+  t,
+}: {
+  policy: PolicyAudit;
+  locale: string;
+  testId: string;
+  t: (key: string) => string;
+}) {
+  if (!policy?.configured) return null;
+
+  const nf = new Intl.NumberFormat(locale);
+  const rows = Object.values(policy.dimensions ?? {});
+
+  return (
+    <section
+      data-testid={testId}
+      className="mt-6 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"
+    >
+      <h2 className="text-sm font-medium">{t("Usage policy")}</h2>
+      <p
+        data-testid={`${testId}-banner`}
+        className="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-100"
+      >
+        {t("Audit only — not an enforced spending limit")}
+      </p>
+
+      <ul className="mt-3 space-y-2 text-sm">
+        {rows.map((row) => (
+          <li
+            key={row.dimension}
+            data-testid={`policy-row-${row.dimension}`}
+            className="border-t border-neutral-100 pt-2 first:border-t-0 first:pt-0 dark:border-neutral-800"
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="font-medium">{t(row.dimension)}</span>
+              <span className="tabular-nums text-neutral-600 dark:text-neutral-300">
+                {nf.format(row.upper_bound)} / {nf.format(row.threshold)} {t(row.unit)}
+                <span className="ml-2 text-xs">
+                  {row.window === "hourly" ? t("per UTC hour") : t("per UTC day")}
+                </span>
+              </span>
+            </div>
+            <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+              <span className="mr-3">
+                {t("Confirmed")}: {nf.format(row.confirmed)}
+              </span>
+              <span className="mr-3">
+                {t("Estimated")}: {nf.format(row.estimated)}
+              </span>
+              <span className="mr-3">
+                {t("Reserved")}: {nf.format(row.reserved)}
+              </span>
+              <span className="mr-3">
+                {t("Held")}: {nf.format(row.held_conservative)}
+              </span>
+              {row.enforcement_eligible ? null : (
+                <span className="mr-3 text-amber-700 dark:text-amber-300">
+                  {t("Derived — not enforceable")}
+                </span>
+              )}
+              {row.status !== "within_limit" ? (
+                <span
+                  data-testid={`policy-status-${row.dimension}`}
+                  className="text-amber-700 dark:text-amber-300"
+                >
+                  {row.status === "exceeded_by_confirmed"
+                    ? t("Over threshold")
+                    : t("Within threshold only if unconfirmed usage is zero")}
+                </span>
+              ) : null}
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <p className="mt-3 text-xs text-neutral-500 dark:text-neutral-400">{t(policy.statement)}</p>
+    </section>
+  );
+}

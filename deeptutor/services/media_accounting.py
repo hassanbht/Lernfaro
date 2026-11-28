@@ -40,15 +40,22 @@ logger = logging.getLogger(__name__)
 #: rows out of token totals.
 CAPABILITY_IMAGEGEN = "imagegen"
 CAPABILITY_VIDEOGEN = "videogen"
-MEDIA_CAPABILITIES = (CAPABILITY_IMAGEGEN, CAPABILITY_VIDEOGEN)
+CAPABILITY_NARRATION = "narration"
+#: Every capability whose usage is *not* text tokens. Rows with these labels are
+#: kept out of token totals and reported in their own units.
+MEDIA_CAPABILITIES = (CAPABILITY_IMAGEGEN, CAPABILITY_VIDEOGEN, CAPABILITY_NARRATION)
 
-Modality = Literal["image", "video"]
+Modality = Literal["image", "video", "audio"]
 
 #: How the stored numbers came to exist.
 PROVENANCE_PROVIDER = "provider_reported"
 PROVENANCE_REQUEST = "request_parameters"
 PROVENANCE_ABSENT = "provider_absent"
 PROVENANCE_CONSERVATIVE = "conservative_reservation"
+#: Measured from the artifact we received (audio duration from the bytes) or
+#: counted from what we sent, at a provider-published rate. It is evidence, but
+#: not the provider's own statement of what it charged.
+PROVENANCE_DERIVED = "derived_from_evidence"
 
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS ai_media_invocations (
@@ -72,7 +79,8 @@ _SCHEMA = (
         units_unknown INTEGER NOT NULL,
         provenance TEXT NOT NULL,
         status TEXT NOT NULL,
-        detail_json TEXT NOT NULL
+        detail_json TEXT NOT NULL,
+        units_json TEXT NOT NULL DEFAULT '{}'
     )""",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_media_reservation "
     "ON ai_media_invocations(reservation_id)",
@@ -86,7 +94,26 @@ def _connect():
     conn = reservations.connect()
     for statement in _SCHEMA:
         conn.execute(statement)
+    _ensure_columns(conn)
     return conn
+
+
+def _ensure_columns(conn) -> None:
+    """Add columns a pre-C8 ledger does not have. Idempotent by inspection.
+
+    ``CREATE TABLE IF NOT EXISTS`` cannot widen an existing table, so a ledger
+    written by C7 keeps its shape until this runs. A media row from C7 reads as
+    ``units_json = '{}'``, which the reporting path already handles, so no row is
+    rewritten and no existing value changes.
+    """
+    try:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(ai_media_invocations)")}
+    except Exception:  # table creation itself failed; the caller will surface it
+        return
+    if "units_json" not in existing:
+        conn.execute(
+            "ALTER TABLE ai_media_invocations ADD COLUMN units_json TEXT NOT NULL DEFAULT '{}'"
+        )
 
 
 def ensure_schema() -> None:
@@ -114,11 +141,16 @@ class MediaDispatch:
     tracked: bool = False
     reason: str = ""
     detail: dict[str, Any] = field(default_factory=dict)
+    #: Native units this dispatch is known to involve, keyed by unit name.
+    #: Speech reports several at once (characters in, seconds out), so one
+    #: ``unit_name`` column cannot carry them without losing one.
+    units: dict[str, float] = field(default_factory=dict)
 
     def settled(
         self,
         *,
         units_observed: float | None = None,
+        units: Mapping[str, float] | None = None,
         provider_units: Mapping[str, Any] | None = None,
         provider_task_id: str = "",
         extra: Mapping[str, Any] | None = None,
@@ -144,6 +176,12 @@ class MediaDispatch:
         provenance = PROVENANCE_PROVIDER if authoritative else PROVENANCE_ABSENT
         unknown = 0 if authoritative else 1
         task_id = provider_task_id or self.provider_task_id
+        final_units = dict(units) if units else dict(self.units)
+        if units_observed is None and final_units.get(unit_name) is not None:
+            # The primary unit column mirrors the unit map, so a caller that only
+            # supplies a map (speech, which reports several units at once) still
+            # fills the column reporting reads.
+            units_observed = float(final_units[unit_name])
         ok = reservations.settle(
             self.reservation_id,
             status="completed",
@@ -158,6 +196,7 @@ class MediaDispatch:
             provenance=provenance,
             provider_task_id=task_id,
             detail=operations,
+            units=final_units,
         )
         return ok
 
@@ -178,6 +217,7 @@ class MediaDispatch:
             provenance=PROVENANCE_CONSERVATIVE,
             provider_task_id=self.provider_task_id,
             detail=operations,
+            units=dict(self.units),
         )
         return ok
 
@@ -210,13 +250,14 @@ def _write_settlement(
     provenance: str,
     provider_task_id: str,
     detail: Mapping[str, Any],
+    units: Mapping[str, float] | None = None,
 ) -> None:
     with _connect() as conn:
         conn.execute(
             "UPDATE ai_media_invocations SET settled_at = ?, status = ?, unit_name = ?,"
             " units_observed = ?, units_unknown = ?, provenance = ?,"
             " provider_task_id = COALESCE(NULLIF(?, ''), provider_task_id),"
-            " detail_json = ? WHERE invocation_id = ?",
+            " detail_json = ?, units_json = ? WHERE invocation_id = ?",
             (
                 _now(),
                 status,
@@ -226,6 +267,7 @@ def _write_settlement(
                 provenance,
                 provider_task_id,
                 json.dumps(dict(detail))[:4000],
+                json.dumps({str(k): float(v) for k, v in (units or {}).items()})[:2000],
                 dispatch.invocation_id,
             ),
         )
@@ -240,6 +282,7 @@ def begin_media_dispatch(
     operation: str,
     unit_name: str,
     units_requested: float | None = None,
+    units: Mapping[str, float] | None = None,
     gateway_type: str = "direct",
     dispatch_key: str = "",
     detail: Mapping[str, Any] | None = None,
@@ -320,6 +363,7 @@ def begin_media_dispatch(
             tracked=True,
             reason="duplicate_idempotency_key",
             detail=dict(detail or {}),
+            units=dict(units or {}),
         )
 
     invocation_id = f"media_{uuid.uuid4().hex}"
@@ -328,9 +372,9 @@ def begin_media_dispatch(
             "INSERT INTO ai_media_invocations (invocation_id, reservation_id,"
             " created_at, settled_at, installation_scope, user_id, parent_id,"
             " capability, modality, provider, model, gateway_type, operation,"
-            " provider_task_id, unit_name, units_requested, units_observed,"
-            " units_unknown, provenance, status, detail_json)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            " provider_task_id, unit_name, units_requested, units_observed,"
+                " units_unknown, provenance, status, detail_json, units_json)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 invocation_id,
                 admission.reservation_id,
@@ -353,6 +397,7 @@ def begin_media_dispatch(
                 PROVENANCE_REQUEST,
                 "reserved",
                 json.dumps(dict(detail or {}))[:4000],
+                json.dumps({str(k): float(v) for k, v in (units or {}).items()})[:2000],
             ),
         )
 
@@ -366,6 +411,7 @@ def begin_media_dispatch(
         tracked=True,
         reason=admission.reason,
         detail=dict(detail or {}),
+        units=dict(units or {}),
     )
 
 

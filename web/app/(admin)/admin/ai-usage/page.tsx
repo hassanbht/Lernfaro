@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeft, Info, RefreshCw, ShieldAlert, TriangleAlert } from "lucide-react";
 
 import { MediaUsageCard } from "@/components/ai-usage/MediaUsageCard";
+import { PolicyAuditCard } from "@/components/ai-usage/PolicyAuditCard";
 import { fetchAuthStatus } from "@/lib/auth";
 import {
   fetchAdminRequests,
@@ -790,6 +791,15 @@ export default function AdminAiUsagePage() {
           media={summary.media}
           locale={locale}
           testId="admin-media-usage"
+          t={t}
+        />
+      ) : null}
+
+      {summary?.policy ? (
+        <PolicyAuditCard
+          policy={summary.policy}
+          locale={locale}
+          testId="admin-policy-audit"
           t={t}
         />
       ) : null}

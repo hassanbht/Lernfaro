@@ -384,7 +384,10 @@ def test_coverage_names_embeddings_as_instrumented_and_what_is_not(ledgers):
     # is instrumented *without* a confirmed charge, which the block must say.
     assert "image_generation" in instrumented
     assert {"image_generation", "video_generation"} & unmetered == set()
-    assert unmetered == {"narration_tts"}
+    # Narration joined the instrumented set in C8, so the unmetered list is empty
+    # while the statement still disclaims total provider spend.
+    assert "narration_tts" in instrumented
+    assert unmetered == set()
     assert block["hard_quota_ready"] is False
 
 

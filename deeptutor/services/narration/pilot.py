@@ -31,6 +31,7 @@ from urllib.parse import urlparse
 
 from deeptutor.services.narration import corpus
 from deeptutor.services.narration import voices as voice_map
+from deeptutor.services.narration.accounting import accounted_synthesize
 from deeptutor.services.narration.azure_speech import LESSON_LOCALE
 from deeptutor.services.narration.contract import (
     NarrationError,
@@ -324,7 +325,11 @@ async def run_pilot(
                 characters=request.characters,
             )
             try:
-                result: NarrationResult = await provider.synthesize(request)
+                # A pilot speaks through a real provider: it is a billable
+                # dispatch and is accounted exactly like a lesson request.
+                result: NarrationResult = await accounted_synthesize(
+                    provider, request, operation="pilot"
+                )
             except NarrationError as exc:
                 row.status = "failed"
                 row.error_code = exc.code

@@ -66,9 +66,13 @@ from __future__ import annotations
 
 from contextlib import closing
 from dataclasses import dataclass, field
+import json
+import logging
 from datetime import date, datetime, time, timedelta, timezone
 import sqlite3
 from typing import Any, Iterable, Literal
+
+logger = logging.getLogger(__name__)
 
 Period = Literal["today", "yesterday", "last7", "last30", "range"]
 
@@ -572,13 +576,37 @@ def summary(request: ReportRequest) -> dict[str, Any]:
             rows, request.window, "user_id", now=now, stale_seconds=request.stale_seconds
         )
     report["media"] = _media_section(ledgers, request.window)
+    report["policy"] = _policy_section(ledgers, request, now)
     report["coverage"] = coverage()
     return report
 
 
+def _policy_section(ledgers: Iterable[LedgerFile], request: "ReportRequest", now: float) -> dict[str, Any]:
+    """Audit-only threshold evaluation, included so a dashboard cannot imply
+    enforcement. Reporting must never fail because a policy file is unusable.
+    """
+
+    try:
+        from . import usage_policy
+
+        return usage_policy.evaluate(
+            now=now,
+            ledgers=ledgers,
+            owner_id=request.owner_id,
+            scope=(
+                usage_policy.SCOPE_USER
+                if request.owner_id
+                else usage_policy.SCOPE_INSTALLATION
+            ),
+        )
+    except Exception:
+        logger.exception("Unable to evaluate the organization usage policy")
+        return {"configured": False, "mode": "audit_only", "dimensions": {}}
+
+
 #: Capability labels stored by the media accounting module. Imported lazily by
 #: name so this module stays readable without the media dependency at import time.
-_MEDIA_CAPABILITIES = ("imagegen", "videogen")
+_MEDIA_CAPABILITIES = ("imagegen", "videogen", "narration")
 
 
 def _is_media(row: dict[str, Any]) -> bool:
@@ -603,9 +631,14 @@ def _media_section(ledgers: Iterable[LedgerFile], window: "UsageWindow") -> dict
             ).fetchone()
             if not found:
                 continue
+            columns = {
+                row[1]
+                for row in conn.execute("PRAGMA table_info(ai_media_invocations)").fetchall()
+            }
+            units_column = "units_json" if "units_json" in columns else "'{}'"
             rows = conn.execute(
                 "SELECT capability, modality, unit_name, units_requested,"
-                " units_observed, units_unknown, provenance, status"
+                f" units_observed, units_unknown, provenance, status, {units_column}"
                 " FROM ai_media_invocations WHERE created_at >= ?",
                 (start,),
             ).fetchall()
@@ -613,7 +646,17 @@ def _media_section(ledgers: Iterable[LedgerFile], window: "UsageWindow") -> dict
             continue
         finally:
             conn.close()
-        for capability, modality, unit_name, requested, observed, unknown, provenance, status in rows:
+        for (
+            capability,
+            modality,
+            unit_name,
+            requested,
+            observed,
+            unknown,
+            provenance,
+            status,
+            units_json,
+        ) in rows:
             bucket = buckets.setdefault(
                 str(capability or "unknown"),
                 {
@@ -638,6 +681,27 @@ def _media_section(ledgers: Iterable[LedgerFile], window: "UsageWindow") -> dict
             units = bucket["units"].setdefault(unit, {"requested": 0.0, "observed": 0.0})
             units["requested"] += float(requested or 0)
             units["observed"] += float(observed or 0)
+            # Speech reports several native units at once (characters in,
+            # measured seconds out, derived audio tokens). They are separate
+            # counters and are never summed into one number.
+            try:
+                extra_units = json.loads(units_json or "{}")
+            except (TypeError, ValueError):
+                extra_units = {}
+            if isinstance(extra_units, dict):
+                for extra_name, extra_value in extra_units.items():
+                    name = str(extra_name)
+                    try:
+                        amount = float(extra_value)
+                    except (TypeError, ValueError):
+                        continue
+                    if name == unit:
+                        continue
+                    target = bucket["units"].setdefault(
+                        name, {"requested": 0.0, "observed": 0.0}
+                    )
+                    target["observed"] += amount
+                    target["requested"] += amount
             source = str(provenance or "")
             bucket["provenance"][source] = bucket["provenance"].get(source, 0) + 1
     return {
@@ -696,36 +760,38 @@ INSTRUMENTED_PATHS = (
             "dispatch and never creates a second charge."
         ),
     },
+    {
+        "capability": "narration_tts",
+        "path": "deeptutor/services/narration/service.py",
+        "accounting_coverage": "instrumented_units_recorded_charge_unconfirmed",
+        "detail": (
+            "every narration provider dispatch reserves before transport and "
+            "records characters sent plus measured audio seconds; a cache hit "
+            "and a local/stub narrator dispatch nothing and write no row. No "
+            "provider returns a usage document, so the charge stays unknown."
+        ),
+    },
 )
 
 #: Billable provider surfaces this ledger does **not** measure. Kept as data, not
 #: prose, so every report carries the same caveat and a dashboard cannot quietly
 #: present these figures as total provider spend.
-UNMETERED_PATHS = (
-    {
-        "capability": "narration_tts",
-        "path": "deeptutor/services/narration/azure_speech.py",
-        "accounting_coverage": "unverified_or_unmetered",
-        "detail": (
-            "lesson narration calls Azure Speech / Gemini TTS and keeps its own "
-            "price and budget inside the narration service, outside this ledger."
-        ),
-    },
-)
+UNMETERED_PATHS: tuple[dict[str, Any], ...] = ()
 
 
 def coverage() -> dict[str, Any]:
     """What the reported numbers do and do not cover."""
     return {
         "instrumented": (
-            "llm_chat_agent_loop_embedding_and_media_generation_invocation_paths"
+            "llm_chat_agent_loop_embedding_media_generation_and_narration_paths"
         ),
         "instrumented_paths": [dict(item) for item in INSTRUMENTED_PATHS],
         "unmetered": [dict(item) for item in UNMETERED_PATHS],
         "statement": (
-            "Reported usage covers instrumented LLM chat, agent loop, embedding and "
-            "media generation invocation paths only. Media is recorded in provider "
-            "units without a confirmed charge. It is not total AI-provider spending."
+            "Reported usage covers instrumented LLM chat, agent loop, embedding, "
+            "media generation and narration invocation paths only. Media and speech "
+            "are recorded in provider units without a confirmed charge. It is not "
+            "total AI-provider spending."
         ),
         "hard_quota_ready": False,
     }

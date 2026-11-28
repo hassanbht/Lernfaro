@@ -434,10 +434,15 @@ def test_reporting_keeps_every_capacity_category_separate(ledger, monkeypatch):
     # Embeddings (C6) and media generation (C7) are instrumented; the report must
     # still name every surface it does not measure, so a reader cannot mistake
     # these figures for total provider spend.
+    # Chat, agent loop, embeddings, media generation and narration are all
+    # instrumented as of C8, so nothing is left to name as unmetered. The block
+    # must still say the figures are not total provider spend.
     unmetered = {item["capability"] for item in report["coverage"]["unmetered"]}
-    assert unmetered == {"narration_tts"}
+    assert unmetered == set()
     assert {
         "embedding",
         "image_generation",
         "video_generation",
+        "narration_tts",
     } <= {item["capability"] for item in report["coverage"]["instrumented_paths"]}
+    assert "not total AI-provider spending" in report["coverage"]["statement"]

@@ -63,6 +63,42 @@ export interface MediaSummary {
   statement: string;
 }
 
+export interface PolicyDimension {
+  dimension: string;
+  unit: string;
+  evidence: "measured" | "derived" | string;
+  window: string;
+  window_kind: string;
+  window_start: string;
+  window_end: string;
+  scope: string;
+  threshold: number;
+  confirmed: number;
+  estimated: number;
+  reserved: number;
+  held_conservative: number;
+  upper_bound: number;
+  remaining_from_confirmed: number;
+  remaining_from_upper_bound: number;
+  remaining_is_estimate: boolean;
+  charge_unknown_invocations: number;
+  status: string;
+  enforcement_eligible: boolean;
+  enforced: boolean;
+}
+
+/** The audit-only view of the organization's configured thresholds. */
+export interface PolicyAudit {
+  version: number;
+  mode: string;
+  audit_only: boolean;
+  configured: boolean;
+  evaluated_at: string;
+  scope: string;
+  dimensions: Record<string, PolicyDimension>;
+  statement: string;
+}
+
 export interface UsageSummary {
   window: {
     period: string;
@@ -82,6 +118,7 @@ export interface UsageSummary {
   sampled_requests: number;
   coverage: Coverage;
   media?: MediaSummary;
+  policy?: PolicyAudit;
 }
 
 export interface UsageRequestRow {

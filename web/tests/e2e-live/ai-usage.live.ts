@@ -364,7 +364,41 @@ test("C1 learner usage includes embedding consumption", async ({ page }) => {
   await expect(page.getByTestId("media-usage")).toBeVisible();
   await expect(page.getByTestId("media-row-imagegen")).toContainText(/images/i);
   await expect(page.getByTestId("media-unknown-imagegen")).toBeVisible();
+
+  // C8: speech is its own capability, in its own units, beside the tokens.
+  const narration = page.getByTestId("media-row-narration");
+  await expect(narration).toBeVisible();
+  await expect(narration).toContainText(/characters/i);
+  await expect(page.getByTestId("media-unknown-narration")).toBeVisible();
   await shot(page, "C1-learner-embedding-usage");
+});
+
+test("C4 the usage policy is presented as audit only", async ({ page }) => {
+  await loginThroughForm(
+    page,
+    WEB,
+    F.accounts.admin.username,
+    F.accounts.admin.password,
+  );
+  await page.goto(`${WEB}/admin/ai-usage`, { waitUntil: "domcontentloaded" });
+
+  const card = page.getByTestId("admin-policy-audit");
+  await expect(card).toBeVisible();
+  await expect(page.getByTestId("admin-policy-audit-banner")).toContainText(
+    /audit only/i,
+  );
+  await expect(page.getByTestId("admin-policy-audit-banner")).toContainText(
+    /not an enforced spending limit/i,
+  );
+  // The speech dimension is shown in characters, and a derived one says it
+  // cannot be enforced.
+  await expect(page.getByTestId("policy-row-tts_input_characters")).toContainText(
+    /characters/i,
+  );
+  await expect(page.getByTestId("policy-row-tts_audio_tokens")).toContainText(
+    /not enforceable/i,
+  );
+  await shot(page, "C4-admin-policy-audit");
 });
 
 test("C3 administrator sees media units and they stay out of token totals", async ({
@@ -386,6 +420,8 @@ test("C3 administrator sees media units and they stay out of token totals", asyn
   // No provider usage document exists, so the charge must read unknown.
   await expect(page.getByTestId("media-unknown-imagegen")).toBeVisible();
   await expect(page.getByTestId("media-row-videogen")).toBeVisible();
+  // Speech sits beside the image and video rows, in its own unit.
+  await expect(page.getByTestId("media-row-narration")).toContainText(/characters/i);
   await shot(page, "C3-admin-media-units");
 
   // The token total is unchanged by media rows: no image counts folded in.
@@ -424,10 +460,12 @@ test("C2 administrator can separate embedding from chat usage", async ({ page })
 
   // E15: what is still unmetered is named, and embeddings are no longer it.
   const noticeText = (await page.getByTestId("admin-coverage-notice").textContent()) || "";
-  // Coverage must name what this ledger still does not measure, and must not
-  // claim image generation (instrumented in C7) is among it.
-  expect(noticeText).toMatch(/not measured:[^.]*narration/i);
+  // Everything billable is instrumented as of C8, so nothing is listed as
+  // unmeasured — but the notice must still refuse to call the figures total
+  // provider spend, and must still say quotas are not enforced.
   expect(noticeText).not.toMatch(/not measured:[^.]*image_generation/i);
+  expect(noticeText).not.toMatch(/not measured:[^.]*narration/i);
+  expect(noticeText).toMatch(/not total|spending/i);
   expect(noticeText).toMatch(/hard quota/i);
   await shot(page, "C3-coverage-notice");
 });

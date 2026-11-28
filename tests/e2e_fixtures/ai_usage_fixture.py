@@ -406,6 +406,69 @@ def _seed_media_cases(username: str, owner_id: str) -> dict[str, Any]:
     return made
 
 
+def _seed_narration_cases(username: str, owner_id: str) -> dict[str, Any]:
+    """Narration invocations through the real TTS accounting path (C8).
+
+    Fixed dispatch keys, so re-seeding resolves to the existing dispatch instead
+    of recording another billable attempt. No provider is called.
+    """
+    from deeptutor.multi_user.paths import user_context
+    from deeptutor.services.narration.accounting import (
+        begin_narration_dispatch,
+        measured_units,
+    )
+
+    learner = _learner(username, owner_id)
+    made: dict[str, Any] = {}
+    with user_context(learner):
+        azure = begin_narration_dispatch(
+            provider="azure_speech",
+            model="neural-standard",
+            voice="fa-IR-DilaraNeural",
+            characters=24,
+            text="c8-azure-narration",
+            locale="fa-IR",
+            dispatch_key="c8-narration-azure",
+        )
+        azure.settled(units=measured_units(characters=24, duration_seconds=2.5))
+        made["azure"] = azure.reservation_id
+
+        gemini = begin_narration_dispatch(
+            provider="google_gemini_tts",
+            model="gemini-3.8-flash-tts",
+            voice="Kore",
+            characters=40,
+            text="c8-gemini-narration",
+            locale="fa-IR",
+            dispatch_key="c8-narration-gemini",
+        )
+        gemini.settled(
+            units=measured_units(characters=40, duration_seconds=4.0, audio_tokens=100)
+        )
+        made["gemini"] = gemini.reservation_id
+
+    return made
+
+
+def _seed_usage_policy() -> dict[str, Any]:
+    """Configure audit-only thresholds so the dashboard has something to show."""
+    from deeptutor.services.llm import usage_policy
+
+    policy = usage_policy.UsagePolicy.from_mapping(
+        {
+            "version": 1,
+            "mode": "audit_only",
+            "limits": [
+                {"dimension": "tts_input_characters", "limit": 5000, "window": "daily"},
+                {"dimension": "images_requested", "limit": 3, "window": "daily"},
+                {"dimension": "tts_audio_tokens", "limit": 1000, "window": "daily"},
+            ],
+        }
+    )
+    usage_policy.save_policy(policy)
+    return policy.as_dict()
+
+
 def seed() -> dict[str, Any]:
     accounts = _provision()
     _accept_audience(accounts)
@@ -430,6 +493,8 @@ def seed() -> dict[str, Any]:
     cases = _seed_accounting_cases(LEARNER_A, learner_id)
     embedding_cases = _seed_embedding_cases(LEARNER_A, learner_id)
     media_cases = _seed_media_cases(LEARNER_A, learner_id)
+    narration_cases = _seed_narration_cases(LEARNER_A, learner_id)
+    policy = _seed_usage_policy()
 
     # Totals are the ledger's, not this call's delta: the browser reads the whole
     # ledger, and a second seed must not make the dashboard disagree with it.
@@ -470,6 +535,8 @@ def seed() -> dict[str, Any]:
         "cases": cases,
         "embedding_cases": embedding_cases,
         "media_cases": media_cases,
+        "narration_cases": narration_cases,
+        "usage_policy": policy,
         "embedding_confirmed_tokens": sum(
             int(row.get("reported_total_tokens") or 0)
             for row in rows
