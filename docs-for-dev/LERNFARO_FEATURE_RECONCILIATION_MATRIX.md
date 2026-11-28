@@ -117,5 +117,17 @@ reachable from the sidebar rather than by URL alone.
 
 `i18n:check` remains red on pre-existing `vi`/`zh` parity (both already missing
 English keys at C5 HEAD); C5R1's scope is English, German and Persian, which the
-browser test exercises. The embedding gap is unchanged and still the reason hard
-quotas are NO-GO.
+browser test exercises.
+
+## C6 outcome (embedding accounting)
+
+| # | Feature | Status after C6 |
+| --- | --- | --- |
+| 14 | Usage reporting | **coverage extended.** Embedding dispatches now reserve before transport and settle once, in the same per-owner ledger, under `capability="embedding"`. Coverage names chat and embeddings as instrumented and image/video generation as unmetered |
+| 13 | Atomic reservations | unchanged; the embedding client reuses `reserve` / `mark_dispatch_intent` / `settle`, so an unrecordable intent still refuses the dispatch |
+| 16 | Dashboards | embedding usage is visible to the learner and separable from chat for the administrator (browser C1, C2), with 14/14 live tests |
+| — | Embedding providers | all seven adapters are covered because the lifecycle sits in `EmbeddingClient`, not in an adapter; local providers (`is_local`) write no row because they incur no provider charge |
+
+The embedding gap that blocked quotas is closed for the client path; **image and
+video generation remain unmetered**, and gateway embedding routing is unverified,
+so hard quotas are still NO-GO.

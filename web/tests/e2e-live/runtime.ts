@@ -86,6 +86,9 @@ export async function loginThroughForm(
   username: string,
   password: string,
 ): Promise<void> {
+  // Start from no session: a page that already holds one redirects away from
+  // /login, and a second account could never be signed in on the same page.
+  await page.context().clearCookies();
   await page.goto(`${web}/login`, { waitUntil: "domcontentloaded" });
   await expect(async () => {
     // A previous attempt can have navigated away (a redirect, or an aborted
@@ -97,6 +100,15 @@ export async function loginThroughForm(
     await page.locator("#password").fill(password);
     await page.locator('form button[type="submit"]').click();
     await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 10_000 });
+    // An adults-only deployment gates the session behind an explicit declaration.
+    // That is consent, not authentication, so the journey completes it through the
+    // product's own button instead of skipping it — and instead of stranding every
+    // later step behind a modal.
+    const declare = page.getByRole("button", { name: /I am 18 or older/i });
+    if (await declare.isVisible().catch(() => false)) {
+      await declare.click();
+      await expect(declare).toBeHidden({ timeout: 15_000 });
+    }
     // Leaving /login is not proof of a session: assert the cookie the journey
     // depends on, so a bounce back to /login can never be mistaken for success.
     const authenticated = await page.evaluate(async () => {

@@ -571,17 +571,48 @@ def summary(request: ReportRequest) -> dict[str, Any]:
     return report
 
 
+#: Billable provider surfaces this ledger **does** measure, and how. A surface
+    #: moves here only after its dispatch path was instrumented and tested; the
+    #: embedding entry was verified in phase C6.
+INSTRUMENTED_PATHS = (
+    {
+        "capability": "chat",
+        "path": "deeptutor/services/llm/client.py",
+        "accounting_coverage": "instrumented",
+        "detail": "chat and agent-loop dispatches reserve before transport and settle once.",
+    },
+    {
+        "capability": "embedding",
+        "path": "deeptutor/services/embedding/client.py",
+        "accounting_coverage": "instrumented",
+        "detail": (
+            "every embedding provider dispatch reserves before transport and "
+            "settles at the provider's reported input tokens; local providers "
+            "write no row because they incur no provider charge."
+        ),
+    },
+)
+
 #: Billable provider surfaces this ledger does **not** measure. Kept as data, not
 #: prose, so every report carries the same caveat and a dashboard cannot quietly
 #: present these figures as total provider spend.
 UNMETERED_PATHS = (
     {
-        "capability": "embeddings",
-        "path": "deeptutor/services/embedding/adapters/openai_sdk.py",
+        "capability": "image_generation",
+        "path": "deeptutor/services/imagegen/__init__.py",
         "accounting_coverage": "unverified_or_unmetered",
         "detail": (
-            "embedding requests build their own client and never reach "
-            "CallMeasurement, so their tokens appear in no figure here."
+            "image generation calls its provider outside the reservation "
+            "lifecycle, so those charges appear in no figure here."
+        ),
+    },
+    {
+        "capability": "video_generation",
+        "path": "deeptutor/services/videogen.py",
+        "accounting_coverage": "unverified_or_unmetered",
+        "detail": (
+            "video generation is billed by the provider per job and is not "
+            "measured by this ledger."
         ),
     },
 )
@@ -590,11 +621,12 @@ UNMETERED_PATHS = (
 def coverage() -> dict[str, Any]:
     """What the reported numbers do and do not cover."""
     return {
-        "instrumented": "llm_chat_and_agent_loop_invocation_paths",
+        "instrumented": "llm_chat_agent_loop_and_embedding_invocation_paths",
+        "instrumented_paths": [dict(item) for item in INSTRUMENTED_PATHS],
         "unmetered": [dict(item) for item in UNMETERED_PATHS],
         "statement": (
-            "Reported usage covers instrumented LLM invocation paths only. "
-            "It is not total AI-provider spending."
+            "Reported usage covers instrumented LLM chat, agent loop and embedding "
+            "invocation paths only. It is not total AI-provider spending."
         ),
         "hard_quota_ready": False,
     }

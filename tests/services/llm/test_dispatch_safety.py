@@ -431,4 +431,9 @@ def test_reporting_keeps_every_capacity_category_separate(ledger, monkeypatch):
     assert "total" not in totals
     assert "spent" not in totals
     assert report["coverage"]["hard_quota_ready"] is False
-    assert report["coverage"]["unmetered"][0]["capability"] == "embeddings"
+    # Embeddings were the unmetered path in C5 and are instrumented as of C6;
+    # the report must now name the surfaces that are still unmeasured.
+    assert report["coverage"]["unmetered"][0]["capability"] == "image_generation"
+    assert "embedding" in {
+        item["capability"] for item in report["coverage"]["instrumented_paths"]
+    }

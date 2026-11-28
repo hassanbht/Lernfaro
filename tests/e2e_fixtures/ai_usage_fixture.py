@@ -291,6 +291,71 @@ def _seed_accounting_cases(username: str, owner_id: str) -> dict[str, Any]:
     return made
 
 
+def _seed_embedding_cases(username: str, owner_id: str) -> dict[str, Any]:
+    """Embedding usage through the same state machine the client uses (C6).
+
+    Idempotency keys are fixed, so re-seeding settles nothing twice: an
+    embedding row that is already terminal is left alone, which is the same
+    guarantee a redelivered job relies on.
+    """
+    from deeptutor.multi_user.paths import user_context
+    from deeptutor.services.llm import reservations
+
+    learner = _learner(username, owner_id)
+
+    def request(key: str, *, items: int):
+        return reservations.ReservationRequest(
+            capability="embedding",
+            provider="openai",
+            model="text-embedding-3-small",
+            gateway_type="direct",
+            parent_id=f"c6-{key}",
+            # Embeddings have no generation side: output is a real 0.
+            bound=reservations.TokenBound(
+                input_tokens=items * 40, output_tokens=0,
+                kind="embedding_input_estimate",
+            ),
+            idempotency_key=f"c6-{key}",
+        )
+
+    def settle_tokens(reservation_id: str, tokens: int) -> None:
+        reservations.settle(
+            reservation_id,
+            status="completed",
+            usage=reservations.UsageEvidence(
+                input_tokens=tokens,
+                # Missing, not a measured zero: an embedding has no completion.
+                output_tokens=None,
+                total_tokens=tokens,
+                actual_model="text-embedding-3-small",
+                source="provider_reported",
+            ),
+        )
+
+    made: dict[str, Any] = {}
+    with user_context(learner):
+        single = reservations.reserve(request("embed-single", items=1))
+        reservations.mark_dispatch_intent(single.reservation_id)
+        settle_tokens(single.reservation_id, 24)
+        made["single"] = single.reservation_id
+
+        batched = reservations.reserve(request("embed-batched", items=3))
+        reservations.mark_dispatch_intent(batched.reservation_id)
+        settle_tokens(batched.reservation_id, 18)
+        made["batched"] = batched.reservation_id
+
+        held = reservations.reserve(request("embed-timeout", items=2))
+        reservations.mark_dispatch_intent(held.reservation_id)
+        reservations.settle(held.reservation_id, status="timed_out")
+        made["timed_out"] = held.reservation_id
+
+        active = reservations.reserve(request("embed-active", items=1))
+        made["active"] = active.reservation_id
+
+    made["confirmed_tokens"] = 42
+    return made
+
+
 def seed() -> dict[str, Any]:
     accounts = _provision()
     _accept_audience(accounts)
@@ -298,10 +363,22 @@ def seed() -> dict[str, Any]:
     ledger = _ledger_path(learner_id)
     before = len(_rows(ledger))
 
-    completed = _dispatch(LEARNER_A, learner_id, FLOW_MODEL)
-    # A real timeout: the slow scenario never finishes inside two seconds.
-    timed_out = _dispatch(LEARNER_A, learner_id, SLOW_MODEL, timeout=2)
+    # A live dispatch needs the pinned gateway. When it is not running the seed
+    # still has to produce the accounting cases below, so the failure is recorded
+    # rather than raised: an absent provider is a fact to report, not a crash.
+    dispatch_result: dict[str, Any] = {}
+    try:
+        dispatch_result["completed"] = _dispatch(LEARNER_A, learner_id, FLOW_MODEL)
+        # A real timeout: the slow scenario never finishes inside two seconds.
+        dispatch_result["timed_out"] = _dispatch(
+            LEARNER_A, learner_id, SLOW_MODEL, timeout=2
+        )
+    except Exception as exc:  # gateway unavailable
+        dispatch_result = {"unavailable": f"{type(exc).__name__}: {exc}"[:300]}
+    completed = dispatch_result.get("completed")
+    timed_out = dispatch_result.get("timed_out")
     cases = _seed_accounting_cases(LEARNER_A, learner_id)
+    embedding_cases = _seed_embedding_cases(LEARNER_A, learner_id)
 
     # Totals are the ledger's, not this call's delta: the browser reads the whole
     # ledger, and a second seed must not make the dashboard disagree with it.
@@ -320,7 +397,11 @@ def seed() -> dict[str, Any]:
     return {
         "accounts": accounts,
         "ledger": str(ledger),
-        "dispatch": {"completed": completed, "timed_out": timed_out},
+        "dispatch": {
+            "completed": completed,
+            "timed_out": timed_out,
+            "unavailable": dispatch_result.get("unavailable"),
+        },
         "reservations": [
             {
                 "reservation_id": row["reservation_id"],
@@ -336,6 +417,13 @@ def seed() -> dict[str, Any]:
         "confirmed_tokens": confirmed,
         "held_tokens": held,
         "cases": cases,
+        "embedding_cases": embedding_cases,
+        "embedding_confirmed_tokens": sum(
+            int(row.get("reported_total_tokens") or 0)
+            for row in rows
+            if row.get("capability") == "embedding"
+            and row.get("reservation_state") == "settled"
+        ),
         "reserved_tokens": sum(
             int(row.get("reserved_total_tokens") or 0)
             for row in rows

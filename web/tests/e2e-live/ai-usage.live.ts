@@ -9,7 +9,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from "@playwright/test";
 
 import { REPO_ROOT, loginThroughForm, runFixture } from "./runtime";
 
@@ -31,6 +36,14 @@ interface Fixture {
   confirmed_tokens: number;
   held_tokens: number;
   reserved_tokens: number;
+  embedding_confirmed_tokens: number;
+  embedding_cases: {
+    single: string;
+    batched: string;
+    timed_out: string;
+    active: string;
+    confirmed_tokens: number;
+  };
   cases: {
     timed_out: string;
     cancelled: string;
@@ -50,6 +63,30 @@ test.describe.configure({ mode: "serial" });
 
 async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join(EVIDENCE, `${name}.png`), fullPage: true });
+}
+
+/**
+ * Log in over HTTP and satisfy the adults-only declaration.
+ *
+ * The declaration is the product's own consent step: leaving it unsatisfied
+ * makes every non-session endpoint answer 403, which would read as a permission
+ * bug instead of a missing consent record.
+ */
+async function apiLogin(
+  request: APIRequestContext,
+  account: { username: string; password: string },
+): Promise<void> {
+  const login = await request.post("/api/auth/login", {
+    data: { username: account.username, password: account.password },
+  });
+  expect(login.ok(), `api login ${account.username}`).toBeTruthy();
+  const acknowledged = await request.post("/api/audience/acknowledge", {
+    data: { accept: true, policy_version: "2026-10-adults-only" },
+  });
+  expect(
+    acknowledged.ok(),
+    `audience declaration for ${account.username}: ${await acknowledged.text()}`,
+  ).toBeTruthy();
 }
 
 function num(text: string | null): number {
@@ -147,8 +184,9 @@ test("B6 request pagination works", async ({ page }) => {
   await page.goto(`${WEB}/settings/ai-usage`, { waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("request-history")).toBeVisible();
   const rows = page.getByTestId("history-row");
+  // The history fills from its own fetch: count it once it has arrived.
+  await expect.poll(async () => rows.count(), { timeout: 15_000 }).toBeGreaterThan(0);
   const count = await rows.count();
-  expect(count).toBeGreaterThan(0);
   // Page size is 10; with fewer rows the next control is correctly disabled.
   if (count >= 10) {
     await page.getByTestId("history-next").click();
@@ -168,10 +206,7 @@ test("B7/B8 administrator sees installation usage that matches the backend", asy
   playwright,
 }) => {
   const request = await playwright.request.newContext({ baseURL: API });
-  const login = await request.post("/api/auth/login", {
-    data: { username: F.accounts.admin.username, password: F.accounts.admin.password },
-  });
-  expect(login.ok(), "admin login").toBeTruthy();
+  await apiLogin(request, F.accounts.admin);
   const summary = await request.get("/api/admin/ai/usage/summary?period=last30");
   expect(summary.ok()).toBeTruthy();
   const backend = (await summary.json()) as { totals: { confirmed: { total_tokens: number } } };
@@ -273,9 +308,7 @@ test("B11 a learner cannot read administrator usage", async ({ page, playwright 
 
 test("R5/R6/R8 reconciliation is idempotent and closed to learners", async ({ playwright }) => {
   const admin = await playwright.request.newContext({ baseURL: API });
-  await admin.post("/api/auth/login", {
-    data: { username: F.accounts.admin.username, password: F.accounts.admin.password },
-  });
+  await apiLogin(admin, F.accounts.admin);
   const body = {
     owner_id: F.accounts.learner_a.id,
     action: "mark_reviewed_hold_retained",
@@ -300,18 +333,70 @@ test("R5/R6/R8 reconciliation is idempotent and closed to learners", async ({ pl
 
   // R8: a learner is refused server-side, not merely hidden from.
   const learner = await playwright.request.newContext({ baseURL: API });
-  await learner.post("/api/auth/login", {
-    data: {
-      username: F.accounts.learner_a.username,
-      password: F.accounts.learner_a.password,
-    },
-  });
+  await apiLogin(learner, F.accounts.learner_a);
   const denied = await learner.post(
     `/api/admin/ai/usage/reconciliation/${F.cases.releasable}`,
     { data: { ...body, idempotency_key: "c5r1-learner-1" } },
   );
   expect([401, 403]).toContain(denied.status());
   await learner.dispose();
+});
+
+test("C1 learner usage includes embedding consumption", async ({ page }) => {
+  // E14 through the real UI: the fixture's embedding dispatches are part of the
+  // figure the learner sees, because both read the same ledger.
+  expect(F.embedding_confirmed_tokens).toBeGreaterThan(0);
+  await loginThroughForm(
+    page,
+    WEB,
+    F.accounts.learner_a.username,
+    F.accounts.learner_a.password,
+  );
+  await page.goto(`${WEB}/settings/ai-usage`, { waitUntil: "domcontentloaded" });
+  await expect
+    .poll(async () => num(await page.getByTestId("confirmed-total").textContent()))
+    .toBe(F.confirmed_tokens);
+  // The coverage notice is still there and still says the figure is not spend.
+  await expect(page.getByTestId("coverage-notice")).toContainText(/not total|spending/i);
+  await shot(page, "C1-learner-embedding-usage");
+});
+
+test("C2 administrator can separate embedding from chat usage", async ({ page }) => {
+  // E13 and E15: the capability filter is a server-side filter, and the coverage
+  // notice must name what is still unmeasured rather than everything.
+  await loginThroughForm(
+    page,
+    WEB,
+    F.accounts.admin.username,
+    F.accounts.admin.password,
+  );
+  await page.goto(`${WEB}/admin/ai-usage`, { waitUntil: "domcontentloaded" });
+  // The capability filter lives on the Requests tab; the page opens on summaries.
+  await page.getByTestId("tab-requests").click();
+  const filter = page.getByTestId("filter-capability");
+  await expect(filter).toBeVisible();
+  await filter.fill("embedding");
+  const embeddingRows = page.getByTestId("admin-request-row");
+  await expect(embeddingRows.first()).toContainText(/text-embedding/);
+  for (const row of await embeddingRows.all()) {
+    await expect(row).toContainText("embedding");
+  }
+  await shot(page, "C2-admin-embedding-filter");
+
+  await filter.fill("chat");
+  await expect(page.getByTestId("admin-request-row").first()).toContainText("chat");
+  for (const row of await page.getByTestId("admin-request-row").all()) {
+    await expect(row).not.toContainText("text-embedding");
+  }
+
+  // E15: what is still unmetered is named, and embeddings are no longer it.
+  const noticeText = (await page.getByTestId("admin-coverage-notice").textContent()) || "";
+  // Embeddings are now covered, so they belong in the covered sentence; what is
+  // still unmeasured must be named, and must not include embeddings.
+  expect(noticeText).toMatch(/not measured:[^.]*image_generation/i);
+  expect(noticeText).not.toMatch(/not measured:[^.]*embedding/i);
+  expect(noticeText).toMatch(/hard quota/i);
+  await shot(page, "C3-coverage-notice");
 });
 
 test("B12 empty history and missing pricing display correctly", async ({ page }) => {

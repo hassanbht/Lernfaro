@@ -15,6 +15,7 @@ from deeptutor.services.config.provider_runtime import (
     embedding_endpoint_validation_error,
 )
 
+from .accounting import begin_embedding_dispatch
 from .adapters import ADAPTER_BACKENDS, BaseEmbeddingAdapter, EmbeddingRequest
 from .config import EmbeddingConfig, get_embedding_config
 from .validation import validate_embedding_batch
@@ -131,8 +132,13 @@ class EmbeddingClient:
         progress_callback=None,
         *,
         input_type: str | None = None,
+        accounting_key: str | None = None,
     ) -> List[List[float]]:
-        """Embed text batches, optionally identifying their retrieval role."""
+        """Embed text batches, optionally identifying their retrieval role.
+
+        ``accounting_key`` dedupes an identical retried job: pass a stable key
+        (job id + batch index) and a redelivered job cannot charge twice.
+        """
         if not texts:
             return []
         self.require_approved()
@@ -166,10 +172,27 @@ class EmbeddingClient:
                 dimensions=self.config.dim or None,
                 input_type=role,
             )
+            dispatch = None
             try:
+                # One reservation per provider dispatch, written before the slot so
+                # the durable intent exists long before any transport. A refusal
+                # (enforced admission) or an unrecordable intent propagates: the
+                # batch is not sent.
+                dispatch = begin_embedding_dispatch(
+                    binding=self.config.binding,
+                    provider=self.config.provider_name or self.config.binding,
+                    model=self.config.model,
+                    texts=batch,
+                    gateway_type="direct",
+                    dispatch_key=f"{accounting_key}:{i}" if accounting_key else "",
+                )
                 await self._wait_for_request_slot()
                 response = await self.adapter.embed(request)
             except Exception as exc:
+                # The request may already have reached the provider: hold the
+                # full reservation instead of reporting the batch as free.
+                if dispatch is not None:
+                    dispatch.unavailable()
                 # Capture batch context so the task log stream / KB diagnostics
                 # show actionable info instead of a bare exception string.
                 import traceback
@@ -185,6 +208,12 @@ class EmbeddingClient:
                     f"{traceback.format_exc()}"
                 )
                 raise
+            # Settle at the provider's own reported input tokens; a provider
+            # that answered without usage settles at the reservation.
+            dispatch.settled(
+                getattr(response, "usage", None),
+                actual_model=self._reported_model(response, self.config.model),
+            )
             validated = validate_embedding_batch(
                 response.embeddings,
                 expected_count=len(batch),
@@ -240,11 +269,18 @@ class EmbeddingClient:
         spec = EMBEDDING_PROVIDERS.get(self.config.binding)
         return bool(spec and spec.multimodal)
 
+    @staticmethod
+    def _reported_model(response: Any, fallback: str) -> str:
+        """The model the provider says it used, when it says anything."""
+        reported = getattr(response, "model", None)
+        return str(reported or fallback)
+
     async def embed_contents(
         self,
         contents: List[Dict[str, Any]],
         *,
         progress_callback=None,
+        accounting_key: str | None = None,
     ) -> List[List[float]]:
         """Embed provider-agnostic multimodal content items.
 
@@ -274,8 +310,28 @@ class EmbeddingClient:
                 contents=batch,
                 enable_fusion=False,
             )
-            await self._wait_for_request_slot()
-            response = await self.adapter.embed(request)
+            # Multimodal batches are billable dispatches too, and are accounted
+            # exactly like text batches.
+            dispatch = None
+            try:
+                dispatch = begin_embedding_dispatch(
+                    binding=self.config.binding,
+                    provider=self.config.provider_name or self.config.binding,
+                    model=self.config.model,
+                    contents=batch,
+                    gateway_type="direct",
+                    dispatch_key=f"{accounting_key}:{i}" if accounting_key else "",
+                )
+                await self._wait_for_request_slot()
+                response = await self.adapter.embed(request)
+            except Exception:
+                if dispatch is not None:
+                    dispatch.unavailable()
+                raise
+            dispatch.settled(
+                getattr(response, "usage", None),
+                actual_model=self._reported_model(response, self.config.model),
+            )
             validated = validate_embedding_batch(
                 response.embeddings,
                 expected_count=len(batch),

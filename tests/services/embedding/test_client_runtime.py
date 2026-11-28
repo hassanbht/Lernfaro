@@ -144,6 +144,14 @@ async def test_embedding_client_overlaps_calls_when_batch_delay_is_zero(
 async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch, multimodal):
     from time import monotonic
 
+    # This test measures the *spacing* of provider calls. The durable reservation
+    # write that now precedes every dispatch is accounted for by its own suite, so
+    # it is stubbed here to keep the measurement about the spacing clock.
+    monkeypatch.setattr(
+        "deeptutor.services.embedding.client.begin_embedding_dispatch",
+        lambda **_kwargs: type("D", (), {"settled": lambda *a, **k: False, "unavailable": lambda *a, **k: False})(),
+    )
+
     entered = asyncio.Event()
     release = asyncio.Event()
     starts = []
@@ -166,7 +174,9 @@ async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch, m
     monkeypatch.setattr(EmbeddingClient, "_spacing_lock", None)
     monkeypatch.setattr(EmbeddingClient, "_last_request_monotonic", 0.0)
     config = _build_config("openai")
-    config.batch_delay = 0.02
+    # Above Windows' ~15.6ms timer tick: a 0.02s spacing assertion here is
+    # unmeasurable and reads as one tick short of its own deadline.
+    config.batch_delay = 0.06
     first_client = EmbeddingClient(config)
     second_client = EmbeddingClient(config)
     first = asyncio.create_task(first_client.embed(["text"]))
@@ -500,6 +510,13 @@ def test_embedding_spacing_shared_across_thread_event_loops(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from time import monotonic
 
+    # Cross-thread spacing and HTTP overlap, not accounting: the reservation write
+    # has its own suite, so it is stubbed to keep the two concerns measured apart.
+    monkeypatch.setattr(
+        "deeptutor.services.embedding.client.begin_embedding_dispatch",
+        lambda **_kwargs: type("D", (), {"settled": lambda *a, **k: False, "unavailable": lambda *a, **k: False})(),
+    )
+
     starts = []
     requests_started = threading.Event()
     starts_guard = threading.Lock()
@@ -522,7 +539,9 @@ def test_embedding_spacing_shared_across_thread_event_loops(monkeypatch):
     monkeypatch.setattr(EmbeddingClient, "_spacing_lock", None)
     monkeypatch.setattr(EmbeddingClient, "_last_request_monotonic", 0.0)
     config = _build_config("openai")
-    config.batch_delay = 0.02
+    # Above Windows' ~15.6ms timer tick: a 0.02s spacing assertion here is
+    # unmeasurable and reads as one tick short of its own deadline.
+    config.batch_delay = 0.06
     clients = [EmbeddingClient(config), EmbeddingClient(config)]
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [executor.submit(asyncio.run, client.embed(["text"])) for client in clients]
