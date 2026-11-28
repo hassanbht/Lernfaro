@@ -1,5 +1,5 @@
 {
-  "fingerprint": "265de16a82390dcdc07c091b0128feac5260e608b63fbf135caf2d92effec915",
+  "fingerprint": "76ae2d80b518c04bb08160a24e178332f9b6113fda0c03acd40b13c4081ff6e2",
   "routers": {
     "deeptutor.api.routers.auth:router": [
       {
@@ -4104,6 +4104,86 @@
         "methods": [
           "GET"
         ]
+      },
+      {
+        "path": "/license",
+        "name": "get_license",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/license/installation-id",
+        "name": "get_license_installation_id",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/license/activate",
+        "name": "activate_license",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/license/renew",
+        "name": "renew_license",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/license/config",
+        "name": "get_license_config",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/license/config",
+        "name": "put_license_config",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
+        "path": "/provisioning/status",
+        "name": "get_provisioning_status",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/provisioning/bootstrap",
+        "name": "bootstrap_provisioning",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/provisioning/admin",
+        "name": "create_first_admin",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/provisioning/complete",
+        "name": "complete_provisioning",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
       }
     ],
     "deeptutor.api.routers.workspace:settings_router": [
@@ -5984,7 +6064,65 @@
         ]
       }
     ],
+    "deeptutor.api.routers.tutor:router": [
+      {
+        "path": "/provider-status",
+        "name": "get_provider_status",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/context",
+        "name": "post_context",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/visual",
+        "name": "post_visual",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/practice/chat-card",
+        "name": "chat_practice_card",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/practice/chat-card/attach",
+        "name": "chat_practice_card_attach",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/practice/start",
+        "name": "start_tutor_practice",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
     "deeptutor.api.routers.adaptive:router": [
+      {
+        "path": "/dashboard",
+        "name": "adaptive_dashboard",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
       {
         "path": "/next",
         "name": "next_recommendation",
@@ -6246,6 +6384,296 @@
         ]
       }
     ],
+    "deeptutor.api.routers.course_factory:router": [
+      {
+        "path": "/status",
+        "name": "generation_status",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/sources",
+        "name": "list_sources",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/sources/pending",
+        "name": "pending_sources",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/courses",
+        "name": "list_courses",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/courses",
+        "name": "create_course",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}",
+        "name": "get_course",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}",
+        "name": "delete_course",
+        "kind": "http",
+        "methods": [
+          "DELETE"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/outline/generate",
+        "name": "generate_outline",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/outline",
+        "name": "update_outline",
+        "kind": "http",
+        "methods": [
+          "PATCH"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/outline/approve",
+        "name": "approve_outline",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/lessons/generate",
+        "name": "generate_lessons",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/lessons/discard-superseded",
+        "name": "discard_superseded_lessons",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/lessons/{lesson_id}",
+        "name": "update_lesson",
+        "kind": "http",
+        "methods": [
+          "PATCH"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/lessons/{lesson_id}/approve",
+        "name": "approve_lesson",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/lessons/{lesson_id}/reject",
+        "name": "reject_lesson",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/publish",
+        "name": "publish",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/revise",
+        "name": "revise",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/extract",
+        "name": "extract_pages",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/structure/detect",
+        "name": "detect_structure",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/structure",
+        "name": "update_structure",
+        "kind": "http",
+        "methods": [
+          "PATCH"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/structure/approve",
+        "name": "approve_structure",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/sources",
+        "name": "add_source",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/sources/{document_key}",
+        "name": "remove_source",
+        "kind": "http",
+        "methods": [
+          "DELETE"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/chunks",
+        "name": "persist_chunks",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/lessons/{lesson_id}/evidence",
+        "name": "lesson_evidence",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/learner",
+        "name": "learner_course",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/practice/status",
+        "name": "course_practice_status",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/practice/readiness",
+        "name": "course_practice_readiness",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/practice/drafts",
+        "name": "generate_course_practice",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/practice/drafts/{draft_id}",
+        "name": "update_course_practice_draft",
+        "kind": "http",
+        "methods": [
+          "PATCH"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/practice/drafts/{draft_id}/approve",
+        "name": "approve_course_practice_draft",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/practice/drafts/{draft_id}/reject",
+        "name": "reject_course_practice_draft",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/practice/drafts",
+        "name": "list_course_practice_drafts",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/learning-path",
+        "name": "start_course_learning",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/learning-path/revision-update",
+        "name": "preview_revision_update",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/courses/{course_id}/learning-path/revision-update",
+        "name": "confirm_revision_update",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
     "deeptutor.api.routers.commerce:router": [
       {
         "path": "/catalog",
@@ -6322,10 +6750,118 @@
         ]
       }
     ],
-    "deeptutor.api.routers.commerce:webhook_router": [
+    "deeptutor.api.routers.ai_usage:router": [
       {
-        "path": "/webhooks/{provider_id}",
-        "name": "provider_webhook",
+        "path": "/me",
+        "name": "my_usage",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/me/requests",
+        "name": "my_requests",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      }
+    ],
+    "deeptutor.api.routers.ai_usage:admin_router": [
+      {
+        "path": "/summary",
+        "name": "installation_usage",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/users",
+        "name": "per_user_usage",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/capabilities",
+        "name": "per_capability_usage",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/models",
+        "name": "per_model_usage",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/requests",
+        "name": "request_history",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/diagnostics",
+        "name": "ledger_diagnostics",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/reconciliation",
+        "name": "reconciliation_queue",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/reconciliation/{reservation_id}",
+        "name": "reconciliation_detail",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/reconciliation/{reservation_id}",
+        "name": "reconcile_reservation",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "deeptutor.api.routers.ai_gateway:router": [
+      {
+        "path": "",
+        "name": "get_gateway_settings",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "",
+        "name": "update_gateway_settings",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
+        "path": "/test",
+        "name": "test_gateway_connection",
         "kind": "http",
         "methods": [
           "POST"

@@ -591,7 +591,11 @@ def _mount_product_routes(loader: RouterLoader) -> None:
     from fastapi import Depends
 
     from deeptutor.api.routers.audience import require_guardian_audience
-    from deeptutor.api.routers.auth import require_auth, require_learning_surface
+    from deeptutor.api.routers.auth import (
+        require_admin,
+        require_auth,
+        require_learning_surface,
+    )
     from deeptutor.modules.catalog import module_enabled
 
     # The declared product audience, and the one action an unacknowledged
@@ -666,10 +670,21 @@ def _mount_product_routes(loader: RouterLoader) -> None:
         prefix="/api/commerce/admin",
         tags=["commerce-admin"],
     )
+    # AI usage reporting. The learner surface derives the account from the
+    # request's authenticated identity and never accepts one as a parameter; the
+    # admin surface reads every owner ledger and re-asserts require_admin inside
+    # each handler in case the router is mounted without this dependency.
     loader.include(
-        "deeptutor.api.routers.commerce:webhook_router",
-        prefix="/api/commerce",
-        tags=["commerce-webhook"],
+        "deeptutor.api.routers.ai_usage:router",
+        prefix="/api/ai/usage",
+        tags=["ai-usage"],
+        dependencies=[Depends(require_auth)],
+    )
+    loader.include(
+        "deeptutor.api.routers.ai_usage:admin_router",
+        prefix="/api/admin/ai/usage",
+        tags=["ai-usage-admin"],
+        dependencies=[Depends(require_admin)],
     )
 
     # Organization AI gateway: an installation policy that decides whether
