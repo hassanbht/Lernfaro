@@ -440,14 +440,19 @@ class LLMProvider(ABC):
             strip_image_parts,
             strip_image_parts_inplace,
         )
+        from deeptutor.services.llm.reservations import AdmissionDenied
 
         raw_call = call
 
         async def measured_call(**call_kwargs: Any) -> LLMResponse:
             call_kwargs["model"] = call_kwargs.get("model") or self.get_default_model()
+            # Each provider attempt is its own billable dispatch, so it carries
+            # its own reservation and reports which attempt it was.
             return await measure_provider_call(
                 raw_call,
                 provider=getattr(self, "provider_name", self.__class__.__name__),
+                attempt_index=attempt,
+                gateway_type="gateway" if self._gateway_governed() else "direct",
                 **call_kwargs,
             )
 
@@ -496,6 +501,12 @@ class LLMProvider(ABC):
                             ),
                         ) from exc
             except asyncio.CancelledError:
+                raise
+            except AdmissionDenied:
+                # Nothing was sent upstream. Folding this into an error
+                # response would let a caller believe the request reached the
+                # provider — and would hide the one outcome that must be
+                # visible: the request was refused before dispatch.
                 raise
             except Exception as exc:
                 from deeptutor.services.llm.error_mapping import classify_provider_failure

@@ -72,7 +72,31 @@ measurement_active: ContextVar[bool] = ContextVar("llm_measurement_active", defa
 
 
 class CallMeasurement:
-    def __init__(self, *, model: str = "", provider: str = "", messages: Any = None):
+    """One measured provider dispatch.
+
+    This is the single shared seam both approved dispatch families pass through:
+    ``LLMProvider._call_with_retry`` (native completions and streaming) and
+    ``instrument_client`` (the raw OpenAI-compatible client the agent loop
+    builds). Capacity is therefore reserved here, immediately before the
+    transport call, and settled here, immediately after it.
+
+    A nested meter is disabled (``measurement_active``), which is what stops one
+    dispatch from producing two reservations. Only the outermost meter — the
+    one that actually talks to the provider — accounts.
+    """
+
+    def __init__(
+        self,
+        *,
+        model: str = "",
+        provider: str = "",
+        messages: Any = None,
+        max_output_tokens: int | None = None,
+        gateway_type: str = "direct",
+        attempt_index: int = 0,
+        capability: str = "",
+        parent_id: str = "",
+    ):
         self.enabled = not measurement_active.get()
         self.collector = current_usage.get() if self.enabled else None
         self.call_id = uuid.uuid4().hex
@@ -86,6 +110,14 @@ class CallMeasurement:
             except Exception:
                 logging.getLogger(__name__).exception("Unable to resolve usage ledger")
         self.model, self.provider = model, provider
+        self.gateway_type = gateway_type
+        self.capability = capability or (self.collector.source if self.collector else "")
+        self.parent_id = parent_id or (self.collector.turn_id if self.collector else "")
+        self.admission = None
+        self.reservation_id = ""
+        self.dispatched = False
+        if self.enabled:
+            self._admit(messages, max_output_tokens, attempt_index)
         self.started = time.perf_counter()
         self.first: float | None = None
         self.last: float | None = None
@@ -94,6 +126,98 @@ class CallMeasurement:
         self.estimated_prompt_tokens = estimate_prompt_tokens(messages) if self.enabled else 0
         self.usage: Any = None
         self.finished = False
+
+    def _admit(
+        self, messages: Any, max_output_tokens: int | None, attempt_index: int
+    ) -> None:
+        """Reserve capacity for this dispatch, before it reaches the transport.
+
+        A store failure is logged and the call continues in audit-only mode; in
+        enforced mode ``admit_dispatch`` raises ``AdmissionDenied`` instead, so a
+        quota that cannot be recorded is never silently bypassed.
+        """
+        from .reservations import admit_dispatch
+
+        self.admission = admit_dispatch(
+            capability=self.capability,
+            provider=self.provider,
+            model=self.model,
+            gateway_type=self.gateway_type,
+            messages=messages,
+            max_output_tokens=max_output_tokens,
+            parent_id=self.parent_id,
+            attempt_index=attempt_index,
+        )
+        if self.admission is not None and self.admission.reservation_id:
+            self.reservation_id = self.admission.reservation_id
+
+    def require_admission(self) -> None:
+        """Refuse the dispatch when enforced admission denied it.
+
+        Called immediately before the transport, so a denied request produces
+        zero upstream sends and leaves no active reservation behind.
+        """
+        if self.admission is not None and not self.admission.admitted:
+            from .reservations import AdmissionDenied
+
+            raise AdmissionDenied(
+                self.admission.reason, reserved_tokens=self.admission.reserved_tokens
+            )
+
+    def begin_dispatch(self) -> None:
+        """Durable dispatch-intent transition, immediately before the transport.
+
+        A reservation alone never means "dispatched"; this is the separate
+        transition that makes a later unknown outcome un-releasable. The local
+        flag is set first so settlement still treats an unrecorded dispatch as
+        conservative rather than free.
+        """
+        if not self.reservation_id or self.dispatched:
+            return
+        self.dispatched = True
+        from .reservations import mark_dispatched
+
+        try:
+            mark_dispatched(self.reservation_id)
+        except Exception:
+            logging.getLogger(__name__).exception("Unable to record AI dispatch intent")
+
+    def _terminal_status(self, status: str) -> str:
+        if status == "completed":
+            return "completed"
+        if not self.dispatched:
+            return "failed_before_dispatch"
+        if status == "interrupted":
+            return "cancelled"
+        return "failed_after_dispatch"
+
+    def _settle(self, status: str, counts: dict[str, Any], *, estimated: bool) -> None:
+        """Settle exactly once, from what is actually known.
+
+        Confirmed usage is only recorded when the provider reported it; an
+        estimated record is passed as *no* evidence so the reservation's own
+        bound is charged and the row is labelled ``estimated``. A cancelled or
+        timed-out dispatch keeps its full reservation.
+        """
+        if not self.reservation_id:
+            return
+        from .reservations import settle_dispatch
+
+        evidence = None
+        if not estimated:
+            evidence = {
+                "prompt_tokens": counts.get("prompt_tokens"),
+                "completion_tokens": counts.get("completion_tokens"),
+                "total_tokens": counts.get("total_tokens"),
+                "cache_read_input_tokens": counts.get("cache_read_input_tokens"),
+                "reasoning_tokens": counts.get("reasoning_tokens"),
+            }
+        settle_dispatch(
+            self.reservation_id,
+            status=self._terminal_status(status),
+            counts=evidence if evidence and evidence.get("total_tokens") else None,
+            actual_model=self.model,
+        )
 
     def delta(self, value: Any) -> None:
         if not value:
@@ -175,16 +299,38 @@ class CallMeasurement:
                     session_id=self.collector.session_id if self.collector else "",
                     turn_id=self.collector.turn_id if self.collector else "",
                     source=self.collector.source if self.collector else "",
+                    reservation_id=self.reservation_id,
                 )
             except Exception:
                 logging.getLogger(__name__).exception("Unable to persist LLM usage")
+        self._settle(status, counts, estimated=estimated)
 
 
-async def measure_provider_call(call: Any, *, provider: str = "", **kwargs: Any) -> Any:
-    """Measure each provider attempt, before callbacks are buffered by the factory."""
+async def measure_provider_call(
+    call: Any,
+    *,
+    provider: str = "",
+    attempt_index: int = 0,
+    gateway_type: str = "direct",
+    capability: str = "",
+    **kwargs: Any,
+) -> Any:
+    """Measure each provider attempt, before callbacks are buffered by the factory.
+
+    ``attempt_index`` and ``gateway_type`` describe the dispatch for accounting
+    and are keyword-only so they are never forwarded to the provider's request.
+    """
     meter = CallMeasurement(
-        model=kwargs.get("model") or "", provider=provider, messages=kwargs.get("messages")
+        model=kwargs.get("model") or "",
+        provider=provider,
+        messages=kwargs.get("messages"),
+        max_output_tokens=kwargs.get("max_tokens") or kwargs.get("max_completion_tokens"),
+        gateway_type=gateway_type,
+        attempt_index=attempt_index,
+        capability=capability,
     )
+    meter.require_admission()
+    meter.begin_dispatch()
     for key in ("on_content_delta", "on_reasoning_delta", "on_tool_args_delta"):
         callback = kwargs.get(key)
         if callback is not None:
@@ -255,13 +401,25 @@ class MeasuredStream:
         await self.close()
 
 
-def instrument_client(client: Any, *, model: str = "", provider: str = "") -> Any:
+def instrument_client(
+    client: Any,
+    *,
+    model: str = "",
+    provider: str = "",
+    gateway_type: str = "direct",
+) -> Any:
     create = client.chat.completions.create
 
     async def measured_create(**kwargs: Any) -> Any:
         meter = CallMeasurement(
-            model=kwargs.get("model") or model, provider=provider, messages=kwargs.get("messages")
+            model=kwargs.get("model") or model,
+            provider=provider,
+            messages=kwargs.get("messages"),
+            max_output_tokens=kwargs.get("max_tokens") or kwargs.get("max_completion_tokens"),
+            gateway_type=gateway_type,
         )
+        meter.require_admission()
+        meter.begin_dispatch()
         token = measurement_active.set(True)
         try:
             result = await create(**kwargs)

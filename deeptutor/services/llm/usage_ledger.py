@@ -34,10 +34,19 @@ _CALL_FIELDS = frozenset(
 )
 
 
+#: The ledger file name, kept in one place so reporting and reconciliation can
+#: address an owner's ledger without importing the path decision twice.
+LEDGER_FILENAME = "usage.sqlite3"
+
+
+def ledger_filename() -> str:
+    return LEDGER_FILENAME
+
+
 def ledger_path() -> Path:
     from deeptutor.multi_user.paths import get_owner_path_service
 
-    return get_owner_path_service().get_user_root() / "usage.sqlite3"
+    return get_owner_path_service().get_user_root() / LEDGER_FILENAME
 
 
 def record_call(
@@ -48,7 +57,15 @@ def record_call(
     session_id: str = "",
     turn_id: str = "",
     source: str = "",
+    reservation_id: str = "",
 ) -> None:
+    """Append one measured call, optionally tied to the reservation that admitted it.
+
+    ``reservation_id`` is the correlation the accounting layer adds: it lets a
+    measured call be traced back to the dispatch decision that allowed it. It
+    is nullable and purely additive, so a ledger written before this column
+    existed keeps working.
+    """
     from deeptutor.utils.secret_files import ensure_private_directory, ensure_private_file
 
     ensure_private_directory(path.parent)
@@ -58,10 +75,16 @@ def record_call(
         conn.execute("""CREATE TABLE IF NOT EXISTS llm_calls (
             call_id TEXT PRIMARY KEY, started_at REAL NOT NULL,
             session_id TEXT NOT NULL, turn_id TEXT NOT NULL, source TEXT NOT NULL,
-            usage_json TEXT NOT NULL)""")
+            usage_json TEXT NOT NULL, reservation_id TEXT)""")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_calls_time ON llm_calls(started_at)")
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(llm_calls)")}
+        if "reservation_id" not in columns:
+            # In-place migration of a ledger created before C4.
+            conn.execute("ALTER TABLE llm_calls ADD COLUMN reservation_id TEXT")
         conn.execute(
-            """INSERT OR IGNORE INTO llm_calls VALUES (?, ?, ?, ?, ?, ?)""",
+            """INSERT OR IGNORE INTO llm_calls
+               (call_id, started_at, session_id, turn_id, source, usage_json, reservation_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (
                 call["call_id"],
                 started_at,
@@ -69,6 +92,7 @@ def record_call(
                 turn_id,
                 source,
                 json.dumps({k: v for k, v in call.items() if k in _CALL_FIELDS}, allow_nan=False),
+                reservation_id or None,
             ),
         )
 

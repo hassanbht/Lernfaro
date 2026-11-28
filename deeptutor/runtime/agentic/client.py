@@ -310,6 +310,7 @@ def build_openai_client(config: LLMClientConfig) -> Any:
     # Production egress policy, before the pool: a cached client is no exception.
     require_model_provider("llm", config.binding, config.base_url)
     disable_ssl_verify = bool(load_system_settings()["disable_ssl_verify"])
+    gateway_type = "gateway" if config.gateway_governed else "direct"
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -317,6 +318,7 @@ def build_openai_client(config: LLMClientConfig) -> Any:
             _build_openai_client(config, disable_ssl_verify=disable_ssl_verify),
             model=config.model or "",
             provider=config.binding,
+            gateway_type=gateway_type,
         )
 
     key = _client_cache_key(config, loop, disable_ssl_verify)
@@ -329,6 +331,7 @@ def build_openai_client(config: LLMClientConfig) -> Any:
             _build_openai_client(config, disable_ssl_verify=disable_ssl_verify),
             model=config.model or "",
             provider=config.binding,
+            gateway_type=gateway_type,
         )
         _agentic_client_pool[key] = client
         _agentic_client_pool.move_to_end(key)
