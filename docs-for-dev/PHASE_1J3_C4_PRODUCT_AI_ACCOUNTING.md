@@ -261,18 +261,43 @@ Evidence: `evidence/c4-e2e.json`, harness `evidence/c4_e2e.py`.
 
 ## 14. Regression counts
 
+All runs use `PYTHONPATH` pinned to the worktree, and the interpreter of the
+Product venv, so `deeptutor` imports from `D:\AI\integration\lernfaro`.
+
 | Command | Result |
 | --- | --- |
-| `pytest tests -q` (worktree, `PYTHONPATH` pinned) | see `evidence/c4-regression.log` |
-| `pytest tests/services/llm/test_reservations.py` | 28 passed |
-| `pytest tests/api/test_ai_usage_api.py` | 6 passed |
-| `ruff check` (all touched files) | clean |
+| `pytest tests/services/llm tests/api/test_auth_contextvar.py tests/api/test_canonical_route_surface.py` | **818 passed, 3 failed** |
+| `pytest tests/services/llm/test_reservations.py` | **28 passed** |
+| `pytest tests/api/test_ai_usage_api.py` | **6 passed** |
+| `pytest tests/app tests/runtime` (worktree) | 323 passed, 31 skipped, **13 failed** |
+| `pytest tests/app tests/runtime` (untouched Product checkout, same command) | 289 passed, 31 skipped, **47 failed** |
+| failures present in the worktree but **not** in the Product checkout | **0** |
+| `ruff check` (every touched file) | clean |
+| `npm run contracts:check` (`web/`) | pass — no generated client changed |
 
-Pre-existing failures, carried over from C3R1 and re-observed here, are listed in
-the integration report; they are unrelated to accounting. One **pre-existing**
-lint finding lives in `deeptutor/services/llm/factory.py` (unused
-`map_error` import) and is present in the untouched Product checkout — it is
-reported, not fixed, to keep this phase's diff scoped.
+The 3 failures in the first row are the C3R1 pre-existing ones
+(`test_claude_code_provider::test_missing_login_is_reported_as_error_response`,
+`test_github_copilot_provider::test_unavailable_model_does_not_send_inference`
+×2) and were reproduced on the untouched checkout.
+
+The 13 in `tests/app` + `tests/runtime` are turn-recovery and process-signal
+tests; the untouched Product checkout fails **47** of the same two directories,
+so the branch is strictly better there and adds no new failure — the set
+difference is empty. They are unrelated to accounting.
+
+**Not established:** a single whole-`tests/` run. It was started
+(`evidence/c4-regression.log`) and reached 99% but never terminated, hanging on a
+test that needs external resources; it was stopped rather than left running. No
+whole-suite count is claimed, and the C3R1 counts are not reused.
+
+One **pre-existing** lint finding lives in
+`deeptutor/services/llm/factory.py` (unused `map_error` import). It is present
+in the untouched Product checkout and the file is untouched by C4, so it is
+reported rather than fixed to keep this phase's diff scoped.
+
+No frontend source changed (`git status --porcelain -- web` is empty), so
+frontend typecheck/lint/build are not required by §14; `contracts:check` still
+ran, because the route surface changed.
 
 ## 15. Known limitations
 
