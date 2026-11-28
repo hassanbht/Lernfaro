@@ -131,3 +131,18 @@ browser test exercises.
 The embedding gap that blocked quotas is closed for the client path; **image and
 video generation remain unmetered**, and gateway embedding routing is unverified,
 so hard quotas are still NO-GO.
+
+## C7 outcome (image and video generation accounting)
+
+| # | Feature | Status after C7 |
+| --- | --- | --- |
+| 14 | Usage reporting | **coverage extended to media.** Image generation, video submission and the video connection probe each reserve before transport and settle once, under `capability="imagegen"` / `"videogen"` with **zero tokens**. The native unit (images, video jobs) lives in `ai_media_invocations`, and a report lists media separately from token totals. Coverage names chat, agent loop, embeddings and media as instrumented; the one remaining unmetered surface is `narration_tts` |
+| 13 | Atomic reservations | unchanged and reused. An unrecordable dispatch intent still refuses the provider call; media adds no second ordering |
+| 16 | Dashboards | learner and administrator both show a media card with provider units and a **charge unknown** badge, because no adapter returns a provider usage document (browser C1, C3) |
+| 15 | Reconciliation | unchanged. A local media cancellation is held conservatively and is never releasable; polling and restart cannot produce a second charge |
+| — | Image/video providers | all adapters are covered because the lifecycle sits in the two facades, not in the adapters. Direct providers only: no gateway media route is claimed or tested |
+
+Media is now attributable, but **a token-denominated admission policy cannot bound
+media spend** (media reservations hold zero tokens), narration TTS is still
+unmetered, and gateway media routing is unverified — so hard quotas remain
+**NO-GO**.
