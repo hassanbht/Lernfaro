@@ -79,6 +79,15 @@ class LLMClientConfig:
     reasoning_effort: str | None = None
     wire_api: str = "auto"
     api_format: str = "auto"
+    #: Runtime policy for a gateway-bound turn. The agent loop's client used to
+    #: be built from the endpoint alone, so an organization gateway was reached
+    #: with none of its bounds and with the loop's own replay policy, which is
+    #: exactly what a billable gateway request must not have.
+    connect_timeout_seconds: float | None = None
+    first_response_timeout_seconds: float | None = None
+    stream_idle_timeout_seconds: float | None = None
+    total_request_timeout_seconds: float | None = None
+    gateway_governed: bool = False
 
     def __post_init__(self) -> None:
         # Same rule as LLMConfig: an explicit ``api_format`` decides
@@ -117,6 +126,11 @@ def _client_cache_key(
         config.wire_api,
         config.api_format,
         disable_ssl_verify,
+        config.gateway_governed,
+        config.connect_timeout_seconds,
+        config.first_response_timeout_seconds,
+        config.stream_idle_timeout_seconds,
+        config.total_request_timeout_seconds,
     )
 
 
@@ -143,7 +157,10 @@ def _build_openai_client(
     # create_ssl_context raise FileNotFoundError mid-__init__, aborting client
     # construction. Drop broken CA paths first so TLS uses its default CA config.
     sanitize_invalid_ssl_env()
-    if isinstance(config.api_key, list):
+    # A gateway-bound client is built below around the policy-aware provider,
+    # whose own KeyPool handles a key list; the plain rotating client would
+    # bypass every window, so it does not get the list first.
+    if isinstance(config.api_key, list) and not config.gateway_governed:
         keys = [str(key).strip() for key in config.api_key if str(key or "").strip()]
         clients = {
             key: _build_openai_client(
@@ -157,6 +174,41 @@ def _build_openai_client(
     spec = find_by_name(config.binding)
     backend = effective_backend(spec, config.api_format)
     wire_api = wire_api_for_provider(config.wire_api, spec)
+    if config.gateway_governed:
+        # Same provider object the services path uses, so a learner turn through
+        # the agent loop is bounded by exactly the windows proven against the
+        # real gateway: first response, first content, stream idle and the
+        # absolute total deadline, all from one monotonic origin. It also puts
+        # provider failures on the typed, sanitized error path instead of the
+        # loop's generic transport message.
+        from deeptutor.services.llm.provider_core import OpenAICompatProvider
+
+        gateway_provider = OpenAICompatProvider(
+            api_key=config.api_key,
+            api_base=config.base_url or (spec.default_api_base if spec else None),
+            default_model=config.model or "gpt-4o-mini",
+            extra_headers=config.extra_headers,
+            spec=spec,
+            provider_name=config.binding,
+            wire_api=config.wire_api,
+            connect_timeout_seconds=config.connect_timeout_seconds,
+        )
+        # Bound to this configuration, not to whatever the ambient config says
+        # later: the loop's client outlives a settings change otherwise.
+        gateway_provider.gateway_governed = True
+        if config.first_response_timeout_seconds is not None:
+            gateway_provider.first_response_timeout_seconds = float(
+                config.first_response_timeout_seconds
+            )
+        if config.stream_idle_timeout_seconds is not None:
+            gateway_provider.stream_idle_timeout_seconds = float(
+                config.stream_idle_timeout_seconds
+            )
+        if config.total_request_timeout_seconds is not None:
+            gateway_provider.total_request_timeout_seconds = float(
+                config.total_request_timeout_seconds
+            )
+        return _ProviderOpenAIAdapter(gateway_provider)
     if wire_api == "responses":
         from deeptutor.services.llm.provider_core import OpenAICompatProvider
 
@@ -184,6 +236,7 @@ def _build_openai_client(
         spec=spec,
         disable_ssl_verify=disable_ssl_verify,
         sdk_max_retries=sdk_max_retries,
+        connect_timeout_seconds=config.connect_timeout_seconds,
     )
     if config.binding == "azure_openai" or (config.binding == "openai" and config.api_version):
         sdk_kwargs.pop("base_url", None)

@@ -306,6 +306,7 @@ class OpenAICompatProvider(LLMProvider):
         provider_name: str | None = None,
         wire_api: str = "auto",
         configure_env: bool = True,
+        connect_timeout_seconds: float | None = None,
     ):
         keys = api_key if isinstance(api_key, list) else [api_key]
         keys = [str(key).strip() for key in keys if str(key or "").strip()]
@@ -336,6 +337,14 @@ class OpenAICompatProvider(LLMProvider):
                 "OpenAI API key is not configured. Set it in Settings > Providers, "
                 "or select a local provider such as Ollama."
             )
+        # The connect budget is a property of the transport, so it is only real
+        # if the client is built with it: carrying the setting without using it
+        # is exactly the C3R1 defect. The explicit argument wins; the resolved
+        # policy is the fallback for a provider constructed without one.
+        connect_bound = connect_timeout_seconds
+        if connect_bound is None:
+            connect_bound = self._policy_seconds("connect_timeout_seconds")
+        self.connect_timeout_seconds = connect_bound
         self._client = AsyncOpenAI(
             **openai_sdk_client_kwargs(
                 api_key=primary_key or "no-key",
@@ -343,6 +352,7 @@ class OpenAICompatProvider(LLMProvider):
                 extra_headers=extra_headers,
                 spec=spec,
                 sdk_max_retries=0,
+                connect_timeout_seconds=connect_bound,
             )
         )
         self._responses_failures: dict[str, int] = {}

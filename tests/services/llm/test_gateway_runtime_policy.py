@@ -171,3 +171,23 @@ def test_an_unbounded_native_invocation_still_retries_a_transient_failure():
     result = asyncio.run(_drive(stub, flaky_call))
     assert result.content == "ok"
     assert calls["n"] == 2
+
+
+def test_a_gateway_request_without_a_deadline_override_still_never_retries():
+    """The flag, not a parseable deadline, decides replay safety.
+
+    A gateway request is billable even when no total bound was resolved for the
+    invocation, so suppression cannot hang off ``total_deadline is not None``.
+    """
+
+    calls = {"n": 0}
+
+    async def flaky_call(**_kwargs):
+        calls["n"] += 1
+        raise ConnectionError("connection reset")
+
+    stub = _provider_stub(total_deadline=None)
+    stub._gateway_governed = lambda: True
+    result = asyncio.run(_drive(stub, flaky_call))
+    assert result.finish_reason == "error"
+    assert calls["n"] == 1

@@ -324,6 +324,20 @@ class AgenticLoopPipeline:
             reasoning_effort=self.reasoning_effort,
             wire_api=getattr(self.llm_config, "wire_api", None) or "auto",
             api_format=getattr(self.llm_config, "api_format", None) or "auto",
+            # The turn's client is built from this snapshot, so the gateway
+            # policy has to survive it. Dropping it here would leave a billable
+            # gateway turn with no bound and with the loop's own retries.
+            connect_timeout_seconds=getattr(self.llm_config, "connect_timeout_seconds", None),
+            first_response_timeout_seconds=getattr(
+                self.llm_config, "first_response_timeout_seconds", None
+            ),
+            stream_idle_timeout_seconds=getattr(
+                self.llm_config, "stream_idle_timeout_seconds", None
+            ),
+            total_request_timeout_seconds=getattr(
+                self.llm_config, "total_request_timeout_seconds", None
+            ),
+            gateway_governed=bool(getattr(self.llm_config, "gateway_governed", False)),
         )
 
     def _load_prompt_pack(self) -> dict[str, Any]:

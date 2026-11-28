@@ -48,6 +48,10 @@ def disable_ssl_verify_enabled() -> bool:
     return True
 
 
+#: The OpenAI SDK's own default per-operation timeout. Kept explicitly so that
+#: adding a connect bound does not silently drop the SDK's other defaults.
+OPENAI_SDK_DEFAULT_TIMEOUT_SECONDS = 600.0
+
 _sanitized_lock = threading.Lock()
 _sanitized_warned: set[str] = set()
 
@@ -116,6 +120,17 @@ def _uses_openrouter(spec: "ProviderSpec | None", api_base: str | None) -> bool:
     return bool(api_base and "openrouter" in api_base.lower())
 
 
+def _connect_seconds(value: object) -> float | None:
+    """A positive connect budget, or ``None`` when the value is unusable."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return None
+    return seconds if seconds > 0 else None
+
+
 def openai_sdk_client_kwargs(
     *,
     api_key: str | None,
@@ -125,14 +140,23 @@ def openai_sdk_client_kwargs(
     disable_ssl_verify: bool | None = None,
     sdk_max_retries: int | None = None,
     session_affinity: bool = True,
+    connect_timeout_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Constructor kwargs for ``AsyncOpenAI`` / ``AsyncAzureOpenAI``.
 
     The one place that decides what every OpenAI-SDK client DeepTutor builds
     looks like on the wire: default headers (session affinity, OpenRouter
-    attribution, the profile's extra headers), the SDK retry budget, and the
-    TLS-verification bypass. ``disable_ssl_verify=None`` reads the system
-    setting; callers that already hold the flag pass it through.
+    attribution, the profile's extra headers), the SDK retry budget, the
+    connect budget and the TLS-verification bypass. ``disable_ssl_verify=None``
+    reads the system setting; callers that already hold the flag pass it through.
+
+    ``connect_timeout_seconds`` bounds connection establishment at the
+    transport, which is the only place it can be bounded: the SDK connects
+    inside ``create``, after any application-level wrapper has already handed
+    the request over. httpx applies the bound to the TCP connect and to the
+    TLS handshake it performs, so both are covered. A resolver that hangs
+    inside the platform's DNS call is not separately interruptible, which is
+    the one gap this bound cannot close.
     """
     sanitize_invalid_ssl_env()
     headers: dict[str, str] = {}
@@ -147,6 +171,11 @@ def openai_sdk_client_kwargs(
         "base_url": base_url,
         "default_headers": headers or None,
     }
+    connect_bound = _connect_seconds(connect_timeout_seconds)
+    if connect_bound is not None:
+        kwargs["timeout"] = httpx.Timeout(
+            OPENAI_SDK_DEFAULT_TIMEOUT_SECONDS, connect=connect_bound
+        )
     if sdk_max_retries is not None:
         kwargs["max_retries"] = sdk_max_retries
     if disable_ssl_verify is None:
@@ -161,6 +190,7 @@ def openai_sdk_client_kwargs(
 
 
 __all__ = [
+    "OPENAI_SDK_DEFAULT_TIMEOUT_SECONDS",
     "OPENROUTER_ATTRIBUTION_HEADERS",
     "build_openai_http_client",
     "disable_ssl_verify_enabled",

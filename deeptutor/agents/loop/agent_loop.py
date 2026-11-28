@@ -220,6 +220,12 @@ class AgentLoop:
         self._tool_schema_catalog = tool_schemas
         self._last_request: LLMRequestSnapshot | None = None
         self._request_tools: list[dict[str, Any]] | None = tool_schemas
+        #: Set by ``_run_loop`` from the turn's resolved configuration. A
+        #: gateway-bound request may be billable the moment it is dispatched, so
+        #: the outer transport retry must never replay one.
+        self._gateway_governed = bool(
+            getattr(pipeline.llm_config, "gateway_governed", False)
+        )
         # #1611: retrieved pixels belong to this turn's requests, never to
         # durable history. Both loop engines share the same ordering/budget.
         self._transient_model_messages: list[dict[str, Any]] = []
@@ -484,6 +490,11 @@ class AgentLoop:
         # (a single round is bounded separately by the provider's stream idle
         # timeout). Product safeguard; see loop_host.AgentLoopHost.call_round.
         self._turn_deadline = _turn_clock() + float(self.pipeline.max_turn_seconds)
+        # Re-read from the turn's configuration: a settings change between turns
+        # must move the turn onto (or off) the gateway without rebuilding it.
+        self._gateway_governed = bool(
+            getattr(getattr(self.pipeline, "llm_config", None), "gateway_governed", False)
+        )
         return await run_loop_with_host(
             self,
             messages=messages,
@@ -1318,7 +1329,9 @@ class AgentLoop:
                             )
                         )
                     raise
-                can_retry = not output_emitted and attempt < len(_PROVIDER_RETRY_DELAYS)
+                can_retry = self._may_replay_provider_request(
+                    output_emitted=output_emitted, attempt=attempt
+                )
                 if can_retry:
                     logger.warning(
                         "provider stream failed before output (attempt %d/%d); retrying: %s",
@@ -1590,6 +1603,19 @@ class AgentLoop:
                 completion_event_metadata if defer_visible_output else None
             ),
         )
+
+    def _may_replay_provider_request(self, *, output_emitted: bool, attempt: int) -> bool:
+        """Whether the outer transport retry may re-dispatch this round.
+
+        Reaching an organization gateway can already have billed the request, so
+        a gateway-governed turn never replays one, whatever the failure looked
+        like — including an interrupted stream and a typed deadline. A direct
+        provider keeps the historical rule: replay while nothing has been shown
+        and the delay budget has not run out.
+        """
+        if getattr(self, "_gateway_governed", False):
+            return False
+        return not output_emitted and attempt < len(_PROVIDER_RETRY_DELAYS)
 
     async def _single_shot_stream(self, kwargs: dict[str, Any]) -> Any:
         """Serve a non-streaming endpoint through the streaming consumer.

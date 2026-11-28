@@ -148,6 +148,7 @@ def _build_runtime_provider(
             provider_name=provider_name,
             wire_api=llm_config.wire_api,
             configure_env=configure_env,
+            connect_timeout_seconds=llm_config.connect_timeout_seconds,
         )
 
     provider.generation = GenerationSettings(
