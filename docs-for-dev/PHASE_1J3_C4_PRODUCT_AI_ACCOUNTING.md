@@ -64,6 +64,52 @@ Adaptations made, all at the seam:
    configuration decide another account's capacity, and would make
    `save_policy`/`load_policy` disagree whenever they ran in different scopes.
 
+### 3.1 Invocation boundary trace
+
+Traced before porting, in this order, to find where an authenticated owner is
+available:
+
+| # | Boundary | Where it lives | Owner available? |
+| --- | --- | --- | --- |
+| 1 | Login / current-user resolution | `require_auth` → `set_current_user` (contextvar) | yes, request-scoped |
+| 2 | Admin vs learner identity | `LOCAL_ADMIN_ID`, `require_admin` | yes |
+| 3 | Workspace ownership / authorization | `multi_user` workspace service | yes, workspace id on the request |
+| 4 | Course Factory API | `api/routers/course_factory.py` → `learning/course_factory` | yes (request) |
+| 5 | Practice Authoring API | `api/routers/...` → `learning/question_drafting` | yes (request) |
+| 6 | Native learner Agent Loop | `agents/loop/pipeline.py` | yes, inherited from the turn |
+| 7 | Provider factory / direct completion | `services/llm/factory.py` | inherited only — the factory is context-free |
+| 8 | Externally billable dispatch | `provider.chat_with_retry` / `client.chat.completions.create` | inherited only |
+| 9 | Existing measurement lifecycle | `metrics.CallMeasurement` | inherited only |
+| 10 | Gateway terminal usage | completion response / receipts | correlates to the attempt |
+
+The important finding is rows 7–9: by the time a call reaches the factory there
+is **no** identity argument on the call path, and adding one would have changed
+signatures across every caller. The contextvar set at row 1 is therefore read at
+row 9 instead of threaded through rows 7–8, which is why the seam is
+`CallMeasurement` rather than the factory.
+
+### 3.2 Canonical invocation context
+
+The context is assembled at `CallMeasurement.begin_dispatch()` and is what a
+reservation row records:
+
+| Field | Source | Absent when |
+| --- | --- | --- |
+| installation scope | `license/installation.py` (read-only) | unregistered ⇒ `unregistered` |
+| authenticated owner id | `current_owner_id()` | no request context ⇒ `unowned` |
+| workspace id | request scope, when bound | background / no workspace |
+| parent operation / turn id | caller-supplied `parent_id` | direct call ⇒ synthetic |
+| logical invocation id | generated per `CallMeasurement` | never absent |
+| dispatch attempt id | `attempt_index` from the wrapper | single-attempt direct calls |
+| provider / model | frozen before dispatch | never absent |
+| gateway config snapshot | `gateway_type` + policy at admission | direct providers ⇒ `direct` |
+| learning capability | caller-supplied `capability` | unknown ⇒ `unspecified` |
+| accounting mode | `audit_only` (default) or `enforced` | never absent |
+
+Nothing here is derived from a client-supplied user id, and no module-level
+mutable current-user variable exists — the owner comes from the request
+contextvar and is frozen into the row at admission time.
+
 ## 4. Canonical per-dispatch accounting boundary
 
 Product has two approved dispatch families:
@@ -196,17 +242,52 @@ immutable audit row in the same transaction and is replay-safe by
 
 ## 10. Dispatch path coverage
 
-| Path | Entry | Owner | Reservation | External evidence | Settlement | Bypass? |
-| --- | --- | --- | --- | --- | --- | --- |
-| Course Factory | `provider.chat_with_retry` via `measure_provider_call` | request identity | yes | gateway receipt | completed | no |
-| Practice Authoring | same native provider seam | request identity | yes | gateway receipt | completed | no |
-| Adaptive Learning / Guided Practice | same seam | request identity | yes | gateway receipt | completed | no |
-| Native learner Agent Loop | `instrument_client` | request identity | yes (one per dispatch) | gateway receipt | completed | no |
-| Tool-assisted loop continuations | same client, one `create` per round | request identity | yes per round | gateway receipt | completed | no |
-| Deep research / question generation | native provider seam | request identity | yes | gateway receipt | completed | no |
-| Explore-context / search providers | `CallMeasurement` directly | request identity | yes | provider receipt | completed | no |
-| Real presentation generation | native provider seam | request identity | yes | gateway receipt | completed | no |
-| Media / caption batches | native provider seam | request identity | yes | gateway receipt | completed | no |
+Each entry point below was located by grep in this tree, not assumed. `seam A`
+is the native provider family (`factory.complete_with_config` →
+`_complete_with_resolved_config` → `provider.chat_with_retry` →
+`measure_provider_call`); `seam B` is the agent-loop family
+(`build_openai_client` → `instrument_client`).
+
+| Path | Dispatch entry point | Seam | Owner | Verified by |
+| --- | --- | --- | --- | --- |
+| Course Factory | `learning/course_factory/generator.py:268` `complete_with_config` | A | request identity | E1 end-to-end |
+| Question drafting / practice draft | `learning/question_drafting.py:368` `complete_with_config` | A | request identity | code trace + A-family tests |
+| Audio overview | `capabilities/audio_overview/pipeline.py:371` `complete_with_config` | A | request identity | code trace |
+| Native learner Agent Loop | `agents/loop/pipeline.py:1921` `build_openai_client` | B | request identity | E2 end-to-end |
+| Tool-assisted loop continuations | same client, one `create` per round ⇒ one reservation per dispatch | B | request identity | E2 (2 reservations for 2 dispatches) |
+| Question generation | `agents/question/pipeline.py:491` `build_openai_client` | B | request identity | code trace |
+| Deep research | `agents/research/pipeline.py:2257` `build_openai_client` | B | request identity | code trace |
+| Explore-context | `capabilities/explore_context/explorer.py:259` `build_openai_client` | B | request identity | code trace |
+| RAG page-index reasoning | `services/rag/pipelines/pageindex/reasoning.py:187` `build_openai_client` | B | request identity | code trace |
+| Search providers (doubao / perplexity) | `CallMeasurement` used directly | — | request identity | code trace |
+
+Two paths in an earlier draft of this table were **wrong** and are corrected here:
+
+* **Adaptive Learning** is not an LLM dispatch site. `learning/adaptive.py`
+  contains no provider client; advice is derived from the learner's own mastery
+  evidence. Nothing to account for.
+* **Guided Practice** has no dispatch of its own — it runs through the chat loop
+  under the `mastery_paths` capability, i.e. seam B above.
+
+The provider classes `provider_core/openai_compat_provider.py:348` and
+`azure_openai_provider.py:105` construct `AsyncOpenAI` directly, but they *are*
+the measured provider: their calls go through `_call_with_retry` →
+`measure_provider_call`. Constructing a client there is the reviewed pattern,
+not a bypass.
+
+### Uncovered billable surface — embeddings
+
+`services/embedding/adapters/openai_sdk.py:47` constructs `AsyncOpenAI` directly
+and calls the embeddings endpoint. It does **not** pass through
+`CallMeasurement`, so **embedding tokens are not reserved or recorded by this
+subsystem**. This is a genuine gap, not a documentation oversight: the
+reservation envelope is defined over chat-completion input/output tokens and has
+no notion of embedding batches. It is left uncovered deliberately rather than
+fitted with a fabricated envelope, and it is one of the reasons hard enforcement
+stays NO-GO. Recorded in §15.8.
+
+No image or video generation SDK call site exists in this tree (`imagegen` /
+`videogen` tools carry no direct provider client).
 
 `evidence/c4_e2e.py::E10` is a static guard: every approved wrapper
 (`measure_provider_call` in `provider_core/base.py` and
@@ -324,6 +405,15 @@ ran, because the route surface changed.
 7. **`usage_ledger` rows and reservations are correlated, not merged.** A
    reservation is the accounting truth; `llm_calls.reservation_id` links a
    measurement to it but the two are not summed anywhere.
+8. **Embeddings are unaccounted.** `services/embedding/adapters/openai_sdk.py`
+   calls the embeddings endpoint outside `CallMeasurement`. Those tokens are
+   billable and invisible to reservations and to every reporting endpoint. Any
+   hard-quota design must cover this surface first.
+9. **Backup and restore of the ledger are untested.** The reservation tables
+   live in the per-owner `usage.sqlite3` alongside `llm_calls`; a restore from a
+   stale copy would resurrect released capacity. No backup procedure was
+tested, and none is recommended here beyond "copy the file while no worker is
+   writing".
 
 ## 16. C5 readiness — GO
 
@@ -334,4 +424,23 @@ reconciliation is evidence-gated, audited and idempotent. The learner and admin
 Next.js dashboards can now be built against these contracts without reopening
 the accounting model.
 
-Not ready for production hard quotas: see §15.1–15.5.
+Not ready for production hard quotas: see §15.1–15.9.
+
+## 17. Acceptance gates
+
+| Gate | Verdict | Basis |
+| --- | --- | --- |
+| A. Product Git / user-data safety | **PASS** | Product HEAD `0f4e2629ef…` and its 152 untracked entries unchanged; worktree clean; no destructive command |
+| B. Reservations in the authoritative measurement architecture | **PASS** | one ledger (existing `usage.sqlite3`), seam at `CallMeasurement`, no second database |
+| C. Authenticated owner identity through every supported invocation | **PASS** | E1/E2/E7 end-to-end; `unowned` classified explicitly, never the last login |
+| D. Atomic + idempotent reservation/settlement | **PASS** | E6 (8 threads, exactly 1 admitted), E8 (replay duplicate), 28 unit tests |
+| E. Conservative unknown usage + crash recovery | **PASS** | E3/E4 (no fabricated usage, held full), E9 (stale recovery, late settle refused) |
+| F. Learner/admin reporting authorization | **PASS** | E7: learner `/me` isolated, admin route 403 for learner, no `by_user` |
+| G. Evidence-based, audited, idempotent reconciliation | **PASS** | E8; append-only trigger; release gated on `dispatch_proven=0` |
+| H. Real Product → get-tok → ledger → report | **PASS** | E1 through the authenticated Course Factory path, receipts read back |
+| I. Dispatch paths covered or explicitly classified | **PARTIAL** | all chat and loop paths covered and traced (§10); **embeddings uncovered** (§15.8) |
+| J. No unexplained regression / paid call / quota / licence / Sub2API / public activity | **PASS** | 0 failures new vs. the untouched checkout; fake upstream only; `audit_only` default; no licence, payment or network action |
+
+Gate I is deliberately **not** PASS. Every chat-completion and agent-loop path
+is covered, and the one path that is not — embeddings — is named rather than
+waved through. That is also why hard-quota enforcement is NO-GO.

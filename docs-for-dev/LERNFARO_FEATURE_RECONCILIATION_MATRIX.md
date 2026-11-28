@@ -72,8 +72,14 @@ onto the existing storage rather than adding a second one. Two seams were adapte
 an unowned operation is classified `unowned` (never the last logged-in user) and the
 admission policy resolves the **installation** settings directory, not the caller's.
 
-Evidence: `evidence/c4-e2e.json` (E1–E10 against `lernfaro-gettok:30a9779`), plus
+Evidence: `evidence/c4/c4-e2e.json` (E1–E10 against `lernfaro-gettok:30a9779`), plus
 `tests/services/llm/test_reservations.py` and `tests/api/test_ai_usage_api.py`.
+
+Not fully covered — **gate I is PARTIAL**, deliberately: every chat-completion and
+agent-loop path is accounted for, but `services/embedding/adapters/openai_sdk.py`
+constructs its own client and its tokens never reach `CallMeasurement`. Embeddings
+are therefore invisible to reservations and to all eight reporting endpoints. This
+is why hard-quota enforcement remains NO-GO regardless of the reporting surface.
 
 ## Integration order
 
