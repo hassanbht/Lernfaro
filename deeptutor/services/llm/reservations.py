@@ -77,6 +77,21 @@ STATE_SETTLED = "settled"
 STATE_HELD = "held_conservative"
 STATE_RELEASED = "released"
 
+#: Dispatch certainty, recorded independently of ``reservation_state``.
+#:
+#: ``not_attempted`` is the only value that *positively* proves no transport
+#: capable of upstream delivery ran, and the only one capacity may be released
+#: from. C4 stored this as the absence of ``dispatch_proven``; that is not the
+#: same statement, because a failed intent write left the flag at 0 while the
+#: request still went out. The explicit value makes the proof a fact on the row.
+DISPATCH_NOT_ATTEMPTED = "not_attempted"
+#: A possible dispatch was committed before the transport was invoked. The
+#: request may or may not have reached the provider; it is never releaseable.
+DISPATCH_INTENT = "intent"
+#: Written only by the C5 migration for rows that predate ``dispatch_state``.
+#: They cannot prove non-dispatch, so they are held like an intent.
+DISPATCH_UNKNOWN_LEGACY = "unknown_legacy"
+
 #: Owner label for an operation that ran without an authenticated identity.
 UNOWNED_OWNER = "unowned"
 
@@ -117,6 +132,7 @@ _SCHEMA = (
         usage_confidence TEXT NOT NULL,
         bound_kind TEXT NOT NULL,
         dispatch_proven INTEGER NOT NULL,
+        dispatch_state TEXT NOT NULL DEFAULT 'not_attempted',
         idempotency_key TEXT NOT NULL,
         external_id TEXT NOT NULL,
         attempt_index INTEGER NOT NULL DEFAULT 0,
@@ -438,7 +454,47 @@ def _connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout=15000")
     for statement in _SCHEMA:
         conn.execute(statement)
+    _migrate_dispatch_state(conn)
     return conn
+
+
+def _migrate_dispatch_state(conn: sqlite3.Connection) -> None:
+    """Add ``dispatch_state`` to a ledger written before C5, conservatively.
+
+    A pre-C5 row with ``dispatch_proven = 0`` is *not* proof that nothing was
+    sent: ``begin_dispatch`` used to swallow a failed write and dispatch anyway.
+    Every row still ``reserved`` is therefore migrated to ``unknown_legacy`` so
+    it is held, never released. Rows that did record a dispatch become
+    ``intent``, and already-terminal rows keep the safe default.
+    """
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(ai_reservations)")}
+    if "dispatch_state" in columns:
+        return
+    conn.execute(
+        "ALTER TABLE ai_reservations ADD COLUMN dispatch_state TEXT NOT NULL"
+        f" DEFAULT '{DISPATCH_NOT_ATTEMPTED}'"
+    )
+    conn.execute(
+        "UPDATE ai_reservations SET dispatch_state = ? WHERE dispatch_proven = 1",
+        (DISPATCH_INTENT,),
+    )
+    conn.execute(
+        "UPDATE ai_reservations SET dispatch_state = ?"
+        " WHERE dispatch_proven = 0 AND reservation_state = ?",
+        (DISPATCH_UNKNOWN_LEGACY, STATE_RESERVED),
+    )
+
+
+def select_columns(conn: sqlite3.Connection, names: Any) -> str:
+    """The subset of *names* this ledger actually has.
+
+    A read must not assume the C5 column exists: an un-migrated ledger is still
+    readable, and a reporting query that raised ``no such column`` would turn a
+    stale file into an outage. Missing columns simply come back as ``None``,
+    which every evidence check treats as "not proven safe to release".
+    """
+    present = {row[1] for row in conn.execute("PRAGMA table_info(ai_reservations)")}
+    return ", ".join(name for name in names if name in present)
 
 
 def ensure_schema(path: Path | None = None) -> None:
@@ -587,20 +643,48 @@ def reserve(request: ReservationRequest, *, policy: AdmissionPolicy | None = Non
     )
 
 
-def mark_dispatched(reservation_id: str, *, path: Path | None = None) -> None:
-    """Record that the request actually left the process.
+class AccountingUnavailable(RuntimeError):
+    """The durable dispatch intent could not be recorded.
 
-    This is the durable dispatch-intent transition: a reservation alone never
-    means "dispatched", and a reservation with this flag set is never released
-    as free by recovery.
+    Raised *instead of* dispatching. A billable request that cannot be recorded
+    as possibly-sent would later look provably-unsent and be released as free,
+    so the transport must not run at all when this is raised.
+    """
+
+
+def mark_dispatch_intent(reservation_id: str, *, path: Path | None = None) -> None:
+    """Commit the durable possible-dispatch marker, before any transport.
+
+    The write is verified: if the reservation row cannot be updated, the call
+    raises :class:`AccountingUnavailable` and the caller must not dispatch. This
+    is the C5 correction — C4 logged the failure and dispatched anyway, which
+    left a row that recovery would release as though nothing had been sent.
+
+    Intent is *not* acknowledgement: it says a request may have left, which is
+    exactly what makes the later outcome un-releasable.
     """
     if not reservation_id:
-        return
+        raise AccountingUnavailable("no reservation to mark as dispatched")
     with closing(_connect(path or _ledger_path())) as conn:
-        conn.execute(
-            "UPDATE ai_reservations SET dispatch_proven = 1 WHERE reservation_id = ?",
-            (reservation_id,),
-        )
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            applied = conn.execute(
+                "UPDATE ai_reservations SET dispatch_proven = 1, dispatch_state = ?"
+                " WHERE reservation_id = ?",
+                (DISPATCH_INTENT, reservation_id),
+            ).rowcount
+            if applied != 1:
+                raise AccountingUnavailable(
+                    f"dispatch intent for {reservation_id} matched no reservation"
+                )
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+
+
+#: Kept for the C4 callers and tests; the transition is now the strict one.
+mark_dispatched = mark_dispatch_intent
 
 
 def _window_usage(
@@ -796,14 +880,17 @@ def recover_stale(
         conn.execute("BEGIN IMMEDIATE")
         try:
             rows = conn.execute(
-                "SELECT reservation_id, dispatch_proven, reserved_total_tokens"
+                "SELECT reservation_id, dispatch_state, reserved_total_tokens"
                 " FROM ai_reservations WHERE reservation_state = ? AND created_at < ?"
                 " ORDER BY created_at LIMIT ?",
                 (STATE_RESERVED, cutoff, max(1, int(limit))),
             ).fetchall()
-            for reservation_id, dispatched, _reserved in rows:
+            for reservation_id, dispatch_state, _reserved in rows:
                 examined += 1
-                if dispatched:
+                # Only a positive `not_attempted` record allows release. An
+                # intent, a legacy unknown row and any unexpected value are all
+                # held, because none of them proves nothing was sent.
+                if dispatch_state != DISPATCH_NOT_ATTEMPTED:
                     applied = conn.execute(
                         "UPDATE ai_reservations SET status = 'ambiguous',"
                         " reservation_state = ?, settled_at = ?, settled_tokens ="
@@ -850,7 +937,8 @@ def reservation_rows(*, limit: int = 200, path: Path | None = None) -> list[dict
             "SELECT reservation_id, created_at, settled_at, user_id, parent_id,"
             " capability, provider, requested_model, actual_model, status,"
             " reservation_state, reserved_total_tokens, settled_tokens, estimated,"
-            " usage_source, usage_confidence, bound_kind, dispatch_proven, attempt_index"
+            " usage_source, usage_confidence, bound_kind, dispatch_proven,"
+            " dispatch_state, attempt_index"
             " FROM ai_reservations ORDER BY created_at DESC LIMIT ?",
             (max(1, int(limit)),),
         ).fetchall()
@@ -873,6 +961,7 @@ def reservation_rows(*, limit: int = 200, path: Path | None = None) -> list[dict
         "usage_confidence",
         "bound_kind",
         "dispatch_proven",
+        "dispatch_state",
         "attempt_index",
     )
     return [dict(zip(keys, row)) for row in rows]
@@ -1025,6 +1114,11 @@ __all__ = [
     "connect",
     "ensure_schema",
     "load_policy",
+    "AccountingUnavailable",
+    "DISPATCH_INTENT",
+    "DISPATCH_NOT_ATTEMPTED",
+    "DISPATCH_UNKNOWN_LEGACY",
+    "mark_dispatch_intent",
     "mark_dispatched",
     "recover_stale",
     "reservation_rows",

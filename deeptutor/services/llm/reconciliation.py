@@ -104,6 +104,7 @@ _ROW_COLUMNS = (
     "usage_confidence",
     "bound_kind",
     "dispatch_proven",
+    "dispatch_state",
     "idempotency_key",
     "external_id",
     "attempt_index",
@@ -136,6 +137,15 @@ def _release_evidence(row: dict[str, Any]) -> tuple[bool, str]:
     """Whether the ledger proves this reservation was never dispatched."""
     if str(row.get("reservation_state") or "") != ledger.STATE_RESERVED:
         return False, "only an active reservation can be released"
+    # Release needs a *positive* record that no transport capable of upstream
+    # delivery ran. Absence of a dispatch flag is not that record.
+    dispatch_state = str(row.get("dispatch_state") or "")
+    if dispatch_state == ledger.DISPATCH_UNKNOWN_LEGACY:
+        return False, (
+            "a pre-C5 row cannot prove it was never sent, so it stays charged"
+        )
+    if dispatch_state != ledger.DISPATCH_NOT_ATTEMPTED:
+        return False, "a possible dispatch was recorded; unknown usage must stay charged"
     if bool(row.get("dispatch_proven")):
         return False, "dispatch is proven; unknown usage must stay charged"
     if row.get("settled_at") is not None:
@@ -375,8 +385,11 @@ def detail(
         if conn is None:
             continue
         try:
+            # A ledger written before C5 has no `dispatch_state`. Read what is
+            # there rather than failing the admin view with `no such column`;
+            # the absent value reads as "not proven safe", so it stays held.
             raw = conn.execute(
-                f"SELECT {', '.join(_ROW_COLUMNS)} FROM ai_reservations"
+                f"SELECT {ledger.select_columns(conn, _ROW_COLUMNS)} FROM ai_reservations"
                 " WHERE reservation_id = ?",
                 (reservation_id,),
             ).fetchone()
@@ -500,7 +513,8 @@ def reconcile(
                     " settled_at = ?, settled_tokens = 0, estimated = 1,"
                     " usage_source = ?, usage_confidence = 'none'"
                     " WHERE reservation_id = ? AND reservation_state = ?"
-                    " AND dispatch_proven = 0 AND settled_at IS NULL",
+                    " AND dispatch_proven = 0 AND settled_at IS NULL"
+                    " AND dispatch_state = ?",
                     (
                         "released_undispatched",
                         ledger.STATE_RELEASED,
@@ -508,6 +522,7 @@ def reconcile(
                         "released_no_dispatch_proven",
                         reservation_id,
                         ledger.STATE_RESERVED,
+                        ledger.DISPATCH_NOT_ATTEMPTED,
                     ),
                 )
                 if cursor.rowcount != 1:

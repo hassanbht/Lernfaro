@@ -567,7 +567,37 @@ def summary(request: ReportRequest) -> dict[str, Any]:
         report["by_user"] = _breakdown(
             rows, request.window, "user_id", now=now, stale_seconds=request.stale_seconds
         )
+    report["coverage"] = coverage()
     return report
+
+
+#: Billable provider surfaces this ledger does **not** measure. Kept as data, not
+#: prose, so every report carries the same caveat and a dashboard cannot quietly
+#: present these figures as total provider spend.
+UNMETERED_PATHS = (
+    {
+        "capability": "embeddings",
+        "path": "deeptutor/services/embedding/adapters/openai_sdk.py",
+        "accounting_coverage": "unverified_or_unmetered",
+        "detail": (
+            "embedding requests build their own client and never reach "
+            "CallMeasurement, so their tokens appear in no figure here."
+        ),
+    },
+)
+
+
+def coverage() -> dict[str, Any]:
+    """What the reported numbers do and do not cover."""
+    return {
+        "instrumented": "llm_chat_and_agent_loop_invocation_paths",
+        "unmetered": [dict(item) for item in UNMETERED_PATHS],
+        "statement": (
+            "Reported usage covers instrumented LLM invocation paths only. "
+            "It is not total AI-provider spending."
+        ),
+        "hard_quota_ready": False,
+    }
 
 
 def history(

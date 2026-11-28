@@ -168,19 +168,20 @@ class CallMeasurement:
         """Durable dispatch-intent transition, immediately before the transport.
 
         A reservation alone never means "dispatched"; this is the separate
-        transition that makes a later unknown outcome un-releasable. The local
-        flag is set first so settlement still treats an unrecorded dispatch as
-        conservative rather than free.
+        transition that makes a later unknown outcome un-releasable.
+
+        The write is **not** best-effort. C4 logged a failure here and dispatched
+        anyway, which left the row saying ``dispatch_proven = 0`` for a request
+        that really did reach the gateway — recovery would then have released it
+        as free. ``mark_dispatch_intent`` raises instead, and because this runs
+        before ``call(...)`` the exception means nothing was sent.
         """
         if not self.reservation_id or self.dispatched:
             return
-        self.dispatched = True
-        from .reservations import mark_dispatched
+        from .reservations import mark_dispatch_intent
 
-        try:
-            mark_dispatched(self.reservation_id)
-        except Exception:
-            logging.getLogger(__name__).exception("Unable to record AI dispatch intent")
+        mark_dispatch_intent(self.reservation_id)
+        self.dispatched = True
 
     def _terminal_status(self, status: str) -> str:
         if status == "completed":
