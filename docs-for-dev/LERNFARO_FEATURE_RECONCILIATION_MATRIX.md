@@ -146,3 +146,20 @@ Media is now attributable, but **a token-denominated admission policy cannot bou
 media spend** (media reservations hold zero tokens), narration TTS is still
 unmetered, and gateway media routing is unverified — so hard quotas remain
 **NO-GO**.
+
+## C8 outcome (narration TTS accounting + usage policy foundation)
+
+| # | Feature | Status after C8 |
+| --- | --- | --- |
+| 14 | Usage reporting | **coverage completed.** Narration dispatches reserve before transport and settle once, under `capability="narration"`, with several native units at once (`tts_characters`, measured `tts_audio_seconds`, derived `tts_audio_tokens`) in `units_json`. Reports list speech beside image/video and never inside token totals; the unmetered list is now empty while the statement still disclaims total provider spend |
+| 13 | Atomic reservations | unchanged and reused by the speech path. A failed dispatch intent still refuses the provider call, and a cache hit / stub narrator / refused budget reserves nothing at all |
+| 16 | Dashboards | a speech row with a charge-unknown badge plus a **Usage policy** card that states *"Audit only — not an enforced spending limit"*; 16/16 live tests, English/German/Persian strings added |
+| 15 | Reconciliation | unchanged: a held narration row is never released by recovery |
+| — | Usage policy | new versioned contract (`organization_usage_policy.json`, `mode: audit_only` only) over nine verified dimensions, evaluated read-only on fixed UTC hourly/daily windows, with `enforcement_eligible` false for derived units and `enforced: false` everywhere |
+| — | Narration providers | Azure Speech and Gemini TTS are covered because the lifecycle sits on `NarrationService.synthesize`, and the two evaluation harnesses that used to call providers directly (`pilot.py`, `mixed_benchmark.py`) now go through the same accounted helper |
+
+Every shipped AI capability is now instrumented, but **hard enforcement is still
+NO-GO**: media and speech reservations hold zero tokens so a token policy cannot
+bound them, two speech dimensions are derived rather than reported, and no
+provider confirms a charge. C9 is GO for a native-unit admission path in shadow
+mode, not for enforcing thresholds.
