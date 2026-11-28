@@ -356,6 +356,56 @@ def _seed_embedding_cases(username: str, owner_id: str) -> dict[str, Any]:
     return made
 
 
+def _seed_media_cases(username: str, owner_id: str) -> dict[str, Any]:
+    """Image and video invocations through the real media accounting path (C7).
+
+    Fixed idempotency keys, so re-seeding resolves to the existing dispatch and
+    charges nothing twice.
+    """
+    from deeptutor.multi_user.paths import user_context
+    from deeptutor.services.media_accounting import (
+        CAPABILITY_IMAGEGEN,
+        CAPABILITY_VIDEOGEN,
+        begin_media_dispatch,
+    )
+
+    learner = _learner(username, owner_id)
+    made: dict[str, Any] = {}
+    with user_context(learner):
+        images = begin_media_dispatch(
+            capability=CAPABILITY_IMAGEGEN,
+            modality="image",
+            provider="openai",
+            model="gpt-image-1",
+            operation="generate",
+            unit_name="images",
+            units_requested=2.0,
+            dispatch_key="c7-images",
+            detail={"requested": 2, "size": "1024x1024"},
+        )
+        images.settled(units_observed=2.0, extra={"returned": 2, "requested": 2})
+        made["images"] = images.reservation_id
+
+        video = begin_media_dispatch(
+            capability=CAPABILITY_VIDEOGEN,
+            modality="video",
+            provider="volcengine",
+            model="seedance-1-0",
+            operation="generate",
+            unit_name="video_jobs",
+            units_requested=1.0,
+            dispatch_key="c7-video",
+            detail={"duration": "5", "resolution": "720p"},
+        )
+        video.submitted("task-c7-fixture")
+        # A client-side cancel with no provider refund evidence: the charge stays
+        # unknown rather than becoming zero.
+        video.cancelled()
+        made["video_cancelled"] = video.reservation_id
+
+    return made
+
+
 def seed() -> dict[str, Any]:
     accounts = _provision()
     _accept_audience(accounts)
@@ -379,6 +429,7 @@ def seed() -> dict[str, Any]:
     timed_out = dispatch_result.get("timed_out")
     cases = _seed_accounting_cases(LEARNER_A, learner_id)
     embedding_cases = _seed_embedding_cases(LEARNER_A, learner_id)
+    media_cases = _seed_media_cases(LEARNER_A, learner_id)
 
     # Totals are the ledger's, not this call's delta: the browser reads the whole
     # ledger, and a second seed must not make the dashboard disagree with it.
@@ -418,6 +469,7 @@ def seed() -> dict[str, Any]:
         "held_tokens": held,
         "cases": cases,
         "embedding_cases": embedding_cases,
+        "media_cases": media_cases,
         "embedding_confirmed_tokens": sum(
             int(row.get("reported_total_tokens") or 0)
             for row in rows

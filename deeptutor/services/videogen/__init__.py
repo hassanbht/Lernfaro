@@ -49,7 +49,37 @@ async def generate_video(
     if resolution:
         config.resolution = resolution
     adapter = get_videogen_adapter(config.adapter)
-    return await adapter.generate(prompt, config, progress=progress)
+
+    # One reservation per *submission*. Polling inside the adapter is part of the
+    # same dispatch and must never create a second generation charge.
+    from deeptutor.services.media_accounting import (
+        CAPABILITY_VIDEOGEN,
+        begin_media_dispatch,
+    )
+
+    dispatch = begin_media_dispatch(
+        capability=CAPABILITY_VIDEOGEN,
+        modality="video",
+        provider=config.provider_name,
+        model=config.model,
+        operation="generate",
+        unit_name="video_jobs",
+        units_requested=1.0,
+        detail={
+            "duration": config.duration,
+            "resolution": config.resolution,
+            "aspect_ratio": config.aspect_ratio,
+        },
+    )
+    try:
+        video, content_type = await adapter.generate(prompt, config, progress=progress)
+    except Exception as exc:
+        # A render that failed after submission may still have been charged: the
+        # reservation stays charged and the media row records unknown units.
+        dispatch.failed(detail=f"{type(exc).__name__}: {exc}")
+        raise
+    dispatch.settled(units_observed=1.0, extra={"delivered": True})
+    return video, content_type
 
 
 async def probe_video(prompt: str, *, catalog: dict[str, Any] | None = None) -> str:
@@ -63,7 +93,38 @@ async def probe_video(prompt: str, *, catalog: dict[str, Any] | None = None) -> 
     prompt = (prompt or "").strip() or "A short test clip."
     config = resolve_videogen_runtime_config(catalog=catalog)
     adapter = get_videogen_adapter(config.adapter)
-    return await adapter.submit_task(prompt, config)
+
+    # A connection probe submits a real task, so it is a real billable dispatch
+    # and is accounted as one. Keeping it visible is the point: an unaccounted
+    # probe is exactly the kind of charge that disappears.
+    from deeptutor.services.media_accounting import (
+        CAPABILITY_VIDEOGEN,
+        begin_media_dispatch,
+    )
+
+    dispatch = begin_media_dispatch(
+        capability=CAPABILITY_VIDEOGEN,
+        modality="video",
+        provider=config.provider_name,
+        model=config.model,
+        operation="probe",
+        unit_name="video_jobs",
+        units_requested=1.0,
+        detail={
+            "duration": config.duration,
+            "resolution": config.resolution,
+            "probe": True,
+        },
+    )
+    try:
+        task_id = await adapter.submit_task(prompt, config)
+    except Exception as exc:
+        dispatch.failed(status="failed_before_dispatch", detail=f"{type(exc).__name__}: {exc}")
+        raise
+    # The provider job id is the only durable correlation the adapters expose.
+    dispatch.submitted(task_id)
+    dispatch.settled(units_observed=1.0, provider_task_id=task_id, extra={"probe": True})
+    return task_id
 
 
 __all__ = ["GenerationProviderError", "VideogenConfig", "generate_video", "probe_video"]

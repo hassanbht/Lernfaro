@@ -46,6 +46,23 @@ export interface Coverage {
   hard_quota_ready: boolean;
 }
 
+export interface MediaCapabilityUsage {
+  capability: string;
+  modality: string;
+  invocations: number;
+  outstanding: number;
+  charge_unknown: number;
+  units: Record<string, { requested: number; observed: number }>;
+  provenance: Record<string, number>;
+}
+
+/** Media provider invocations, in their own native units. */
+export interface MediaSummary {
+  totals: { invocations: number; charge_unknown: number; outstanding: number };
+  by_capability: Record<string, MediaCapabilityUsage>;
+  statement: string;
+}
+
 export interface UsageSummary {
   window: {
     period: string;
@@ -64,6 +81,7 @@ export interface UsageSummary {
   truncated: boolean;
   sampled_requests: number;
   coverage: Coverage;
+  media?: MediaSummary;
 }
 
 export interface UsageRequestRow {

@@ -531,6 +531,10 @@ def summary(request: ReportRequest) -> dict[str, Any]:
     now = _now_from(request)
     ledgers = _ledgers_for(request)
     rows, truncated = _rows(ledgers, request.window, owner_id=request.owner_id)
+    # Media rows share the ledger but not the unit. They carry a reservation and
+    # zero tokens, so leaving them in would put "imagegen: 0 tokens" beside a
+    # real chat total. They are reported separately, in their own units.
+    rows = [row for row in rows if not _is_media(row)]
     total = _Bucket()
     for row in rows:
         _accumulate(
@@ -567,8 +571,88 @@ def summary(request: ReportRequest) -> dict[str, Any]:
         report["by_user"] = _breakdown(
             rows, request.window, "user_id", now=now, stale_seconds=request.stale_seconds
         )
+    report["media"] = _media_section(ledgers, request.window)
     report["coverage"] = coverage()
     return report
+
+
+#: Capability labels stored by the media accounting module. Imported lazily by
+#: name so this module stays readable without the media dependency at import time.
+_MEDIA_CAPABILITIES = ("imagegen", "videogen")
+
+
+def _is_media(row: dict[str, Any]) -> bool:
+    return str(row.get("capability") or "") in _MEDIA_CAPABILITIES
+
+
+def _media_section(ledgers: Iterable[LedgerFile], window: "UsageWindow") -> dict[str, Any]:
+    """Media invocations in their own native units (never added to tokens)."""
+    start = float(getattr(window, "start", 0.0) or 0.0)
+    buckets: dict[str, dict[str, Any]] = {}
+    total_invocations = 0
+    total_unknown = 0
+    outstanding = 0
+    for ledger in ledgers:
+        conn = _connect_read_only(ledger.path)
+        if conn is None:
+            continue
+        try:
+            found = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+                " AND name='ai_media_invocations'"
+            ).fetchone()
+            if not found:
+                continue
+            rows = conn.execute(
+                "SELECT capability, modality, unit_name, units_requested,"
+                " units_observed, units_unknown, provenance, status"
+                " FROM ai_media_invocations WHERE created_at >= ?",
+                (start,),
+            ).fetchall()
+        except Exception:
+            continue
+        finally:
+            conn.close()
+        for capability, modality, unit_name, requested, observed, unknown, provenance, status in rows:
+            bucket = buckets.setdefault(
+                str(capability or "unknown"),
+                {
+                    "capability": str(capability or "unknown"),
+                    "modality": str(modality or ""),
+                    "invocations": 0,
+                    "outstanding": 0,
+                    "charge_unknown": 0,
+                    "units": {},
+                    "provenance": {},
+                },
+            )
+            bucket["invocations"] += 1
+            total_invocations += 1
+            if int(unknown or 0):
+                bucket["charge_unknown"] += 1
+                total_unknown += 1
+            if str(status) == "reserved":
+                bucket["outstanding"] += 1
+                outstanding += 1
+            unit = str(unit_name or "unknown")
+            units = bucket["units"].setdefault(unit, {"requested": 0.0, "observed": 0.0})
+            units["requested"] += float(requested or 0)
+            units["observed"] += float(observed or 0)
+            source = str(provenance or "")
+            bucket["provenance"][source] = bucket["provenance"].get(source, 0) + 1
+    return {
+        "totals": {
+            "invocations": total_invocations,
+            "charge_unknown": total_unknown,
+            "outstanding": outstanding,
+        },
+        "by_capability": buckets,
+        "statement": (
+            "Media usage is reported in provider units (images, jobs, seconds). "
+            "It is never added to token totals, and an invocation without "
+            "provider usage is counted as charge unknown rather than free."
+        ),
+    }
 
 
 #: Billable provider surfaces this ledger **does** measure, and how. A surface
@@ -591,6 +675,27 @@ INSTRUMENTED_PATHS = (
             "write no row because they incur no provider charge."
         ),
     },
+    {
+        "capability": "image_generation",
+        "path": "deeptutor/services/imagegen/__init__.py",
+        "accounting_coverage": "instrumented_units_recorded_charge_unconfirmed",
+        "detail": (
+            "one reservation per image dispatch, written before transport. The "
+            "native unit (images) is recorded; no adapter returns a provider "
+            "usage document, so the charge stays marked unknown rather than "
+            "estimated into tokens."
+        ),
+    },
+    {
+        "capability": "video_generation",
+        "path": "deeptutor/services/videogen/__init__.py",
+        "accounting_coverage": "instrumented_units_recorded_charge_unconfirmed",
+        "detail": (
+            "submission and the settings connection probe each get their own "
+            "reservation; polling inside the adapter is part of the same "
+            "dispatch and never creates a second charge."
+        ),
+    },
 )
 
 #: Billable provider surfaces this ledger does **not** measure. Kept as data, not
@@ -598,21 +703,12 @@ INSTRUMENTED_PATHS = (
 #: present these figures as total provider spend.
 UNMETERED_PATHS = (
     {
-        "capability": "image_generation",
-        "path": "deeptutor/services/imagegen/__init__.py",
+        "capability": "narration_tts",
+        "path": "deeptutor/services/narration/azure_speech.py",
         "accounting_coverage": "unverified_or_unmetered",
         "detail": (
-            "image generation calls its provider outside the reservation "
-            "lifecycle, so those charges appear in no figure here."
-        ),
-    },
-    {
-        "capability": "video_generation",
-        "path": "deeptutor/services/videogen.py",
-        "accounting_coverage": "unverified_or_unmetered",
-        "detail": (
-            "video generation is billed by the provider per job and is not "
-            "measured by this ledger."
+            "lesson narration calls Azure Speech / Gemini TTS and keeps its own "
+            "price and budget inside the narration service, outside this ledger."
         ),
     },
 )
@@ -621,12 +717,15 @@ UNMETERED_PATHS = (
 def coverage() -> dict[str, Any]:
     """What the reported numbers do and do not cover."""
     return {
-        "instrumented": "llm_chat_agent_loop_and_embedding_invocation_paths",
+        "instrumented": (
+            "llm_chat_agent_loop_embedding_and_media_generation_invocation_paths"
+        ),
         "instrumented_paths": [dict(item) for item in INSTRUMENTED_PATHS],
         "unmetered": [dict(item) for item in UNMETERED_PATHS],
         "statement": (
-            "Reported usage covers instrumented LLM chat, agent loop and embedding "
-            "invocation paths only. It is not total AI-provider spending."
+            "Reported usage covers instrumented LLM chat, agent loop, embedding and "
+            "media generation invocation paths only. Media is recorded in provider "
+            "units without a confirmed charge. It is not total AI-provider spending."
         ),
         "hard_quota_ready": False,
     }

@@ -358,7 +358,40 @@ test("C1 learner usage includes embedding consumption", async ({ page }) => {
     .toBe(F.confirmed_tokens);
   // The coverage notice is still there and still says the figure is not spend.
   await expect(page.getByTestId("coverage-notice")).toContainText(/not total|spending/i);
+
+  // C7: media is shown in its own units, and its charge is unknown rather than
+  // zero, so nobody can read the token figure as "images cost nothing".
+  await expect(page.getByTestId("media-usage")).toBeVisible();
+  await expect(page.getByTestId("media-row-imagegen")).toContainText(/images/i);
+  await expect(page.getByTestId("media-unknown-imagegen")).toBeVisible();
   await shot(page, "C1-learner-embedding-usage");
+});
+
+test("C3 administrator sees media units and they stay out of token totals", async ({
+  page,
+}) => {
+  await loginThroughForm(
+    page,
+    WEB,
+    F.accounts.admin.username,
+    F.accounts.admin.password,
+  );
+  await page.goto(`${WEB}/admin/ai-usage`, { waitUntil: "domcontentloaded" });
+
+  const card = page.getByTestId("admin-media-usage");
+  await expect(card).toBeVisible();
+  const images = page.getByTestId("media-row-imagegen");
+  await expect(images).toContainText(/images/i);
+  await expect(images).toContainText("2");
+  // No provider usage document exists, so the charge must read unknown.
+  await expect(page.getByTestId("media-unknown-imagegen")).toBeVisible();
+  await expect(page.getByTestId("media-row-videogen")).toBeVisible();
+  await shot(page, "C3-admin-media-units");
+
+  // The token total is unchanged by media rows: no image counts folded in.
+  await expect
+    .poll(async () => num(await page.getByTestId("admin-confirmed").textContent()))
+    .toBe(F.confirmed_tokens);
 });
 
 test("C2 administrator can separate embedding from chat usage", async ({ page }) => {
@@ -391,10 +424,10 @@ test("C2 administrator can separate embedding from chat usage", async ({ page })
 
   // E15: what is still unmetered is named, and embeddings are no longer it.
   const noticeText = (await page.getByTestId("admin-coverage-notice").textContent()) || "";
-  // Embeddings are now covered, so they belong in the covered sentence; what is
-  // still unmeasured must be named, and must not include embeddings.
-  expect(noticeText).toMatch(/not measured:[^.]*image_generation/i);
-  expect(noticeText).not.toMatch(/not measured:[^.]*embedding/i);
+  // Coverage must name what this ledger still does not measure, and must not
+  // claim image generation (instrumented in C7) is among it.
+  expect(noticeText).toMatch(/not measured:[^.]*narration/i);
+  expect(noticeText).not.toMatch(/not measured:[^.]*image_generation/i);
   expect(noticeText).toMatch(/hard quota/i);
   await shot(page, "C3-coverage-notice");
 });

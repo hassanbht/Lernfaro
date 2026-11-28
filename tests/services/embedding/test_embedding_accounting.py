@@ -375,12 +375,16 @@ def test_e17_embedding_rows_do_not_merge_into_chat(ledgers):
     assert capabilities["embedding"]["confirmed"]["total_tokens"] == 5
 
 
-def test_coverage_names_embeddings_as_instrumented_and_media_as_not(ledgers):
+def test_coverage_names_embeddings_as_instrumented_and_what_is_not(ledgers):
     block = usage_reporting.coverage()
     instrumented = {item["capability"] for item in block["instrumented_paths"]}
     unmetered = {item["capability"] for item in block["unmetered"]}
     assert "embedding" in instrumented
-    assert "image_generation" in unmetered
+    # C7 instruments media generation, so it is no longer an unmetered claim. It
+    # is instrumented *without* a confirmed charge, which the block must say.
+    assert "image_generation" in instrumented
+    assert {"image_generation", "video_generation"} & unmetered == set()
+    assert unmetered == {"narration_tts"}
     assert block["hard_quota_ready"] is False
 
 

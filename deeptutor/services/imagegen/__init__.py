@@ -45,7 +45,42 @@ async def generate_image(
     if style:
         config.style = style
     adapter = get_imagegen_adapter(config.adapter)
-    return await adapter.generate(prompt, config, n=max(1, n))
+
+    # Accounting: one reservation per provider dispatch, written before the
+    # transport. Images are not tokens, so the reservation carries zero tokens
+    # and the native unit lives in ``ai_media_invocations``. The prompt itself
+    # never enters the accounting record — only the generation knobs.
+    from deeptutor.services.media_accounting import (
+        CAPABILITY_IMAGEGEN,
+        begin_media_dispatch,
+    )
+
+    requested = max(1, n)
+    dispatch = begin_media_dispatch(
+        capability=CAPABILITY_IMAGEGEN,
+        modality="image",
+        provider=config.provider_name,
+        model=config.model,
+        operation="generate",
+        unit_name="images",
+        units_requested=float(requested),
+        detail={
+            "requested": requested,
+            "size": config.size,
+            "quality": config.quality,
+            "style": config.style,
+        },
+    )
+    try:
+        images = await adapter.generate(prompt, config, n=requested)
+    except Exception as exc:
+        dispatch.failed(detail=f"{type(exc).__name__}: {exc}")
+        raise
+    # ``len(images)`` is evidence that media was produced, not evidence of what
+    # the provider charged: no adapter in this repository returns a usage
+    # document, so the settlement records the count and marks the charge unknown.
+    dispatch.settled(units_observed=float(len(images)), extra={"returned": len(images)})
+    return images
 
 
 __all__ = ["GenerationProviderError", "ImagegenConfig", "generate_image"]

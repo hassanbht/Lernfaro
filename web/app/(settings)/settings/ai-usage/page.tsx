@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Info, RefreshCw, TriangleAlert } from "lucide-react";
 
+import { MediaUsageCard } from "@/components/ai-usage/MediaUsageCard";
 import { fetchAuthStatus } from "@/lib/auth";
 import {
   fetchMyRequests,
@@ -409,6 +410,15 @@ export default function AiUsagePage() {
           </div>
         </div>
       </section>
+
+      {summary?.media ? (
+        <MediaUsageCard
+          media={summary.media}
+          locale={locale}
+          testId="media-usage"
+          t={t}
+        />
+      ) : null}
 
       {summary?.coverage ? (
         <aside
