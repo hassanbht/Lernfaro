@@ -151,8 +151,14 @@ test("B4 reserved and held capacity are labelled, never shown as consumption", a
   await expect(page.getByTestId("released-capacity")).toBeVisible();
 
   // Nonzero, live values: three conservative holds and two live reservations.
-  expect(num(await page.getByTestId("held-capacity").textContent())).toBeGreaterThan(0);
-  expect(num(await page.getByTestId("reserved-capacity").textContent())).toBeGreaterThan(0);
+  // Polled for the same reason B3 polls: the three cards fill from one fetch, and
+  // reading immediately samples the page before it has data.
+  await expect
+    .poll(async () => num(await page.getByTestId("held-capacity").textContent()))
+    .toBeGreaterThan(0);
+  await expect
+    .poll(async () => num(await page.getByTestId("reserved-capacity").textContent()))
+    .toBeGreaterThan(0);
   // Conservative capacity is never mixed into the measured figure.
   expect(num(await page.getByTestId("confirmed-total").textContent())).toBe(
     F.confirmed_tokens,
@@ -459,6 +465,66 @@ test("C9 a learner sees only their own evaluation, in Persian", async ({ page })
   await expect(page.getByTestId("policy-audit-shadow")).toContainText(/ارزیابی سایه/);
   await expect(page.getByTestId("policy-audit-shadow-status")).toContainText(/رد نشد/);
   await shot(page, "C9-learner-shadow-persian");
+});
+
+test("C10 an installation-wide verdict says it is not atomic, and nothing can enforce it", async ({
+  page,
+}) => {
+  await loginThroughForm(
+    page,
+    WEB,
+    F.accounts.admin.username,
+    F.accounts.admin.password,
+  );
+  await page.goto(`${WEB}/admin/ai-usage`, { waitUntil: "domcontentloaded" });
+
+  const shadow = page.getByTestId("admin-policy-audit-shadow");
+  await expect(shadow).toBeVisible();
+
+  // The fixture's image cap is installation-scoped, so its numbers were read
+  // from every owner's separate database. Saying "this is not an atomic
+  // installation-wide admission" is the honest form of that report.
+  await expect(
+    page.getByTestId("admin-policy-audit-shadow-atomicity"),
+  ).toContainText(/not an atomic installation-wide admission/i);
+  await expect(
+    page.locator('[data-testid^="admin-policy-audit-shadow-nonatomic-"]').first(),
+  ).toBeVisible();
+
+  // Each verdict says how far it reaches and which rows fed it.
+  await expect(page.getByTestId("admin-policy-audit-shadow-scope-0")).toContainText(
+    /this user|installation/i,
+  );
+  await expect(
+    page.getByTestId("admin-policy-audit-shadow-contributors-0"),
+  ).toContainText(/\d/);
+
+  // Audit-only stays audit-only: no control on the page can switch a limit on.
+  await expect(shadow.getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /enforce/i })).toHaveCount(0);
+
+  // The page must *deny* the guarantee it cannot make, and must not promise one.
+  await expect(page.locator("body")).toContainText(
+    /not a guaranteed spending ceiling/i,
+  );
+  await expect(page.locator("body")).toContainText(/hard quotas are not enabled/i);
+  await expect(page.locator("body")).not.toContainText(
+    /your remaining limit|guaranteed limit of|guaranteed maximum spend/i,
+  );
+  // The section must fit its own box: a verdict or a projected number clipped at
+  // the edge is the one kind of overflow that changes what an operator reads.
+  const overflow = await shadow.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+  const heightOverflow = await shadow.evaluate((el) => el.scrollHeight - el.clientHeight);
+  expect(heightOverflow).toBeLessThanOrEqual(1);
+
+  await shot(page, "C10-admin-non-atomic-verdict");
+  // The full-page capture of this layout leaves the lower cards outside the
+  // painted area, so the reviewed artefact is the card itself — including its
+  // padding, which is what an operator actually sees around the section.
+  await page.getByTestId("admin-policy-audit").screenshot({
+    path: path.join(EVIDENCE, "C10-admin-shadow-card.png"),
+  });
 });
 
 test("C3 administrator sees media units and they stay out of token totals", async ({

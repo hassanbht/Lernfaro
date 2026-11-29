@@ -704,16 +704,14 @@ def _record_shadow_decision(
             ),
             units=dict(request.units or {}),
             owner_id=owner,
-            # The decision's scope states how wide the numbers behind it reach:
-            # installation-wide when a configured limit is, and otherwise the
-            # owner's own ledger. An unowned operation is labelled installation
-            # scope because it is accounted in the deployment ledger.
-            scope=(
-                SCOPE_INSTALLATION
-                if owner == UNOWNED_OWNER
-                or any(item.scope == SCOPE_INSTALLATION for item in policy.limits)
-                else SCOPE_USER
-            ),
+            # The scope states which ledger(s) the numbers behind a verdict were
+            # read from. An unowned operation is accounted in the deployment
+            # ledger, so it is installation-wide; every owner operation starts at
+            # user scope, and ``decide`` widens an individual verdict to
+            # installation when that *limit* is installation-scoped. Widening all
+            # of them here would label a per-user threshold as installation-wide
+            # merely because some other dimension is configured installation-wide.
+            scope=(SCOPE_INSTALLATION if owner == UNOWNED_OWNER else SCOPE_USER),
             exclude=[reservation_id],
         )
         shadow_policy.record(

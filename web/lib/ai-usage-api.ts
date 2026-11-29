@@ -108,6 +108,13 @@ export interface ShadowDecision {
   policy_version: number;
   window_start: string;
   window_end: string;
+  /**
+   * False when the numbers came from several independent per-owner databases,
+   * so no single transaction could have protected the decision.
+   */
+  atomic_across_owners: boolean;
+  /** Which reservations fed the verdict; `sample` is bounded, `count` is not. */
+  contributing: { count: number; sample: string[] };
 }
 
 /**
@@ -118,6 +125,9 @@ export interface ShadowDecision {
  */
 export interface ShadowSummary {
   evaluations: number;
+  /** Verdicts computed across independent per-owner databases. */
+  non_atomic_evaluations: number;
+  atomic_across_owners: boolean;
   verdicts: Record<string, number>;
   would_admit: number;
   would_deny: number;

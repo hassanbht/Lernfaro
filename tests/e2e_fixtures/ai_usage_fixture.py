@@ -463,9 +463,20 @@ def _seed_usage_policy() -> dict[str, Any]:
             # characters fits, two images cross a limit of one, audio tokens are
             # derived (never enforceable), and audio seconds have no bound before
             # the audio exists (indeterminate).
+            #
+            # The image cap is **installation-scoped** on purpose (C10): it is the
+            # one configured limit whose numbers have to be read from every owner's
+            # separate database, so its verdict carries atomic_across_owners: false
+            # and the dashboard has to say so rather than imply a quota it cannot
+            # enforce.
             "limits": [
                 {"dimension": "tts_input_characters", "limit": 5000, "window": "daily"},
-                {"dimension": "images_requested", "limit": 1, "window": "daily"},
+                {
+                    "dimension": "images_requested",
+                    "limit": 1,
+                    "window": "daily",
+                    "scope": "installation",
+                },
                 {"dimension": "tts_audio_tokens", "limit": 1000, "window": "daily"},
                 {"dimension": "tts_audio_seconds", "limit": 60, "window": "daily"},
             ],

@@ -144,6 +144,10 @@ _SCHEMA = (
         reason_code TEXT NOT NULL,
         enforcement_eligible INTEGER NOT NULL,
         enforced INTEGER NOT NULL DEFAULT 0,
+        -- Whether the numbers behind this verdict came from files a single
+        -- transaction could have protected. An installation-scoped limit reads
+        -- every owner's separate ledger, so it is 0 there.
+        atomic_across_owners INTEGER NOT NULL DEFAULT 1,
         detail_json TEXT NOT NULL
     )""",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_shadow_decision "
@@ -206,6 +210,26 @@ class _Bucket:
     #: Rows that may have consumed units nobody recorded (a timed-out speech
     #: request, a media call with no count). Not zero — unresolved.
     unknown_units: int = 0
+    #: Which reservations produced the numbers above. Bounded on purpose: an
+    #: administrator needs to trace a verdict back to real rows, not to page
+    #: through every reservation a month holds.
+    contributors: list[str] = field(default_factory=list)
+    contributor_count: int = 0
+
+    #: How many identifiers a decision carries back to its source rows.
+    SAMPLE = 5
+
+    def note(self, reservation_id: str) -> None:
+        """Record that one reservation contributed to this window."""
+
+        found = str(reservation_id or "")
+        if not found:
+            return
+        if found in self.contributors:
+            return
+        self.contributor_count += 1
+        if len(self.contributors) < self.SAMPLE:
+            self.contributors.append(found)
 
     @property
     def accounted(self) -> float:
@@ -392,6 +416,7 @@ def aggregate(
                         continue
                     for name in token_names:
                         _add_token_row(buckets[name], row, name)
+                        buckets[name].note(str(row[0] or ""))
             if media_specs:
                 try:
                     media = _media_rows(conn, start, end)
@@ -406,6 +431,8 @@ def aggregate(
                     target.reserved += merged.reserved
                     target.held += merged.held
                     target.unknown_units += merged.unknown_units
+                    for row in subset:
+                        target.note(str(row[0] or ""))
         except sqlite3.Error:
             logger.debug("Unable to read a ledger for shadow evaluation")
         finally:
@@ -623,6 +650,12 @@ def _decision(
         "held_conservative": round(bucket.held, 6),
         "unsplit": round(bucket.unsplit, 6),
         "unknown_unit_invocations": bucket.unknown_units,
+        # The rows this verdict was computed from, so an administrator can follow
+        # it back instead of trusting a number with no provenance.
+        "contributing": {
+            "count": int(bucket.contributor_count),
+            "sample": list(bucket.contributors),
+        },
         "projected": projected,
         "verdict": verdict,
         "reason_code": reason,
@@ -672,7 +705,29 @@ def _connect(path: Any):
     conn.execute("PRAGMA busy_timeout=15000")
     for statement in _SCHEMA:
         conn.execute(statement)
+    _ensure_columns(conn)
     return conn
+
+
+def _ensure_columns(conn) -> None:
+    """Add columns that a ledger created by C9 does not have yet.
+
+    A database already holding C9 decisions must keep them: the phase after a
+    schema addition cannot require an operator to delete the diagnostics that
+    justify the next one.
+    """
+
+    try:
+        present = {
+            str(row[1]) for row in conn.execute("PRAGMA table_info(ai_shadow_decisions)")
+        }
+        if "atomic_across_owners" not in present:
+            conn.execute(
+                "ALTER TABLE ai_shadow_decisions"
+                " ADD COLUMN atomic_across_owners INTEGER NOT NULL DEFAULT 1"
+            )
+    except sqlite3.Error:
+        logger.debug("Unable to add the C10 shadow decision column", exc_info=True)
 
 
 def record(
@@ -708,8 +763,9 @@ def record(
                     " model, dimension, unit, policy_version, window_kind,"
                     " window_start, window_end, scope, threshold, proposed,"
                     " confirmed, estimated, reserved, held, unsplit, projected,"
-                    " verdict, reason_code, enforcement_eligible, enforced, detail_json)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                    " verdict, reason_code, enforcement_eligible, enforced,"
+                    " atomic_across_owners, detail_json)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
                     " ON CONFLICT(reservation_id, dimension) DO NOTHING",
                     (
                         f"shadow_{uuid.uuid4().hex}",
@@ -741,6 +797,7 @@ def record(
                         str(item.get("reason_code") or ""),
                         1 if item.get("enforcement_eligible") else 0,
                         0,
+                        1 if item.get("atomic_across_owners", True) else 0,
                         json.dumps(
                             {
                                 "mode": item.get("mode"),
@@ -748,6 +805,8 @@ def record(
                                 "unknown_unit_invocations": item.get(
                                     "unknown_unit_invocations", 0
                                 ),
+                                "contributing": item.get("contributing")
+                                or {"count": 0, "sample": []},
                             }
                         ),
                     ),
@@ -773,6 +832,9 @@ class _Tally:
     total: int = 0
     by_verdict: dict[str, int] = field(default_factory=dict)
     by_dimension: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Verdicts computed across independent per-owner files, so no single
+    #: transaction could have made the admission decision they describe.
+    non_atomic: int = 0
 
 
 def summary(
@@ -797,11 +859,23 @@ def summary(
             ).fetchone()
             if not present:
                 continue
+            # A ledger written by C9 has no atomicity column yet. Reading a
+            # literal default keeps its decisions visible instead of failing the
+            # whole query and reporting zero.
+            columns = {
+                str(row[1])
+                for row in conn.execute("PRAGMA table_info(ai_shadow_decisions)").fetchall()
+            }
+            atomic = (
+                "atomic_across_owners"
+                if "atomic_across_owners" in columns
+                else "1 AS atomic_across_owners"
+            )
             rows = conn.execute(
                 "SELECT created_at, dimension, unit, capability, provider, model,"
                 " verdict, reason_code, threshold, projected, confirmed, estimated,"
                 " reserved, held, unsplit, enforcement_eligible, policy_version,"
-                " window_start, window_end"
+                f" window_start, window_end, {atomic}, detail_json"
                 " FROM ai_shadow_decisions WHERE created_at >= ?"
                 " ORDER BY created_at DESC LIMIT ?",
                 (since, max(1, int(limit))),
@@ -833,6 +907,13 @@ def summary(
                 count
             )
         for row in rows:
+            try:
+                detail = json.loads(row[20] or "{}")
+            except (TypeError, ValueError):
+                detail = {}
+            non_atomic = not bool(row[19]) if row[19] is not None else False
+            if non_atomic:
+                tally.non_atomic += 1
             recent.append(
                 {
                     "created_at": _iso(float(row[0])),
@@ -854,6 +935,11 @@ def summary(
                     "policy_version": row[16],
                     "window_start": _iso(float(row[17] or 0.0)),
                     "window_end": _iso(float(row[18] or 0.0)),
+                    # What the verdict rests on: which rows fed it and whether
+                    # one transaction could have covered them.
+                    "atomic_across_owners": bool(row[19]) if row[19] is not None else True,
+                    "contributing": detail.get("contributing")
+                    or {"count": 0, "sample": []},
                 }
             )
     recent.sort(key=lambda item: item["created_at"], reverse=True)
@@ -866,6 +952,10 @@ def summary(
         "would_admit": tally.by_verdict.get(VERDICT_WOULD_ADMIT, 0),
         "by_dimension": dict(sorted(tally.by_dimension.items())),
         "recent": recent[: max(1, int(limit))],
+        # §9: an administrator must be able to see that an installation-wide
+        # verdict is a report across files, not an atomic admission mechanism.
+        "non_atomic_evaluations": tally.non_atomic,
+        "atomic_across_owners": tally.non_atomic == 0,
         "enforced": False,
         "statement": (
             "Shadow only. Each verdict shows what an admission gate would have "

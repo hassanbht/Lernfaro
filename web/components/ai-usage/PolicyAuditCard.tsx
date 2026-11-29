@@ -27,7 +27,11 @@ export function PolicyAuditCard({
 
   const nf = new Intl.NumberFormat(locale);
   const rows = Object.values(policy.dimensions ?? {});
-  const shadowRows = (shadow?.recent ?? []).slice(0, 5);
+  // Bounded, but wide enough that a day holding one verdict per configured
+  // dimension (images, video, characters, seconds, tokens, chat) is visible: a
+  // sample that hides the only installation-wide verdict would hide the warning
+  // that belongs with it.
+  const shadowRows = (shadow?.recent ?? []).slice(0, 8);
 
   return (
     <section
@@ -122,22 +126,40 @@ export function PolicyAuditCard({
             </span>
 
           </div>
+          {shadow.atomic_across_owners === false ? (
+            <p
+              data-testid={`${testId}-shadow-atomicity`}
+              className="mt-1 text-xs text-amber-700 dark:text-amber-300"
+            >
+              {t(
+                "An installation-wide verdict is a report across independent per-owner databases, not an atomic installation-wide admission.",
+              )}
+            </p>
+          ) : null}
           {shadowRows.length > 0 ? (
             <ul className="mt-2 space-y-1 text-xs text-neutral-600 dark:text-neutral-300">
               {shadowRows.map((row, index) => (
                 <li
                   key={`${row.created_at}-${row.dimension}-${index}`}
                   data-testid={`${testId}-shadow-row-${index}`}
-                  className="flex flex-wrap items-baseline justify-between gap-2 border-t border-neutral-100 pt-1 first:border-t-0 dark:border-neutral-800"
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 border-t border-neutral-100 pt-1 first:border-t-0 dark:border-neutral-800"
                 >
-                  <span>{row.dimension ? t(row.dimension) : t("Capability")}</span>
-                  <span className="tabular-nums text-neutral-500 dark:text-neutral-400">
+                  <span className="min-w-0 break-words">
+                    {row.dimension ? t(row.dimension) : t("Capability")}
+                  </span>
+                  <span className="tabular-nums text-right text-neutral-500 dark:text-neutral-400">
                     {row.dimension === ""
                       ? t("No verified native unit")
                       : row.projected === null
                         ? `${t("No bounded estimate")} / ${nf.format(row.threshold ?? 0)} ${t(row.unit)}`
                         : `${nf.format(row.projected)} / ${nf.format(row.threshold ?? 0)} ${t(row.unit)}`}
-                    <span className="ml-2 text-amber-700 dark:text-amber-300">
+                  </span>
+                  {/* The verdict leads its own line: at the right of the number it
+                      is the word that gets clipped, and it is the word that
+                      matters. Which rows it rests on, how far it reaches, and
+                      whether one transaction could have covered that reach follow. */}
+                  <div className="col-span-2 flex flex-wrap items-baseline gap-x-3 text-[11px]">
+                    <span className="text-amber-700 dark:text-amber-300">
                       {t(
                         row.verdict === "would_admit"
                           ? "Within threshold"
@@ -148,7 +170,27 @@ export function PolicyAuditCard({
                               : "Indeterminate",
                       )}
                     </span>
-                  </span>
+                    <span
+                      data-testid={`${testId}-shadow-scope-${index}`}
+                      className="text-neutral-500 dark:text-neutral-400"
+                    >
+                      {row.atomic_across_owners ? t("This user") : t("Installation")}
+                    </span>
+                    <span
+                      data-testid={`${testId}-shadow-contributors-${index}`}
+                      className="text-neutral-500 dark:text-neutral-400"
+                    >
+                      {t("Reservations")}: {nf.format(row.contributing?.count ?? 0)}
+                    </span>
+                    {row.atomic_across_owners ? null : (
+                      <span
+                        data-testid={`${testId}-shadow-nonatomic-${index}`}
+                        className="text-amber-700 dark:text-amber-300"
+                      >
+                        {t("Non-atomic across owners")}
+                      </span>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>

@@ -605,6 +605,8 @@ def _shadow_section(ledgers: Iterable[LedgerFile], request: "ReportRequest") -> 
             "evaluations": 0,
             "verdicts": {},
             "recent": [],
+            "non_atomic_evaluations": 0,
+            "atomic_across_owners": True,
             "enforced": False,
         }
 
