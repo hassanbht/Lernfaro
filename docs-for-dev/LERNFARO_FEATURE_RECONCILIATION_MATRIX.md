@@ -163,3 +163,33 @@ NO-GO**: media and speech reservations hold zero tokens so a token policy cannot
 bound them, two speech dimensions are derived rather than reported, and no
 provider confirms a charge. C9 is GO for a native-unit admission path in shadow
 mode, not for enforcing thresholds.
+
+## C9 outcome (shadow quota evaluation)
+
+| # | Feature | Status after C9 |
+| --- | --- | --- |
+| 14 | Usage reporting | a `shadow` block reports evaluation counts per verdict (`would_admit`, `would_deny`, `indeterminate`, `not_enforceable`), per dimension, with a bounded recent sample and `enforced: false`. A learner reads only their own ledger; an administrator reads every owner ledger |
+| 13 | Atomic reservations | re-used, not extended. Shadow evaluation runs after the reservation is committed and excludes that reservation, so one dispatch is never counted twice and a shadow verdict never reaches `admit_dispatch` |
+| 16 | Dashboards | the **Usage policy** card gained a shadow section stating *"Shadow only — no request was refused"* with would-deny / indeterminate counts and native-unit verdict rows; strings in English, German and Persian |
+| 15 | Reconciliation | unchanged: `held_conservative` rows stay held and are read by the evaluator as held capacity, not as spend |
+| — | Usage policy | the C8 contract is unchanged (`mode: audit_only` only). C9 adds a second *use* of it: `shadow_policy.decide()` reads the same `UsagePolicy` a future gate would read, and refuses nothing |
+| — | Native units | `ReservationRequest.units` carries the request's own native claim (images, video jobs, characters) to the evaluator; it is never written to `ai_reservations` and never converted into tokens |
+| — | Narration tests | the 15 C8 failures are resolved: 13 were async tests missing the repository's `@pytest.mark.asyncio` (they were never running), 1 was a stale expectation over two eligibility sentences that no bundle held. `test_narration_routing.py` + `test_narration_eligibility.py` now run 76 passed, 0 failed, with no assertion weakened |
+
+Shadow evaluation answers *"would this request be admitted?"* at every billable
+dispatch — chat, agent loop, embeddings, image, video and narration — and records
+the answer in `ai_shadow_decisions`. It does **not** make thresholds enforceable:
+
+* media and speech reservations still hold zero tokens, so a token policy cannot
+  bound them;
+* two speech dimensions remain derived (`enforcement_eligible: false`);
+* installation-wide thresholds read independent per-owner SQLite files, so every
+  installation-scoped verdict carries `atomic_across_owners: false` — a read
+  snapshot, not an atomic admission guarantee;
+* no provider returns a usage document for media or speech, so no figure is a
+  confirmed charge and no threshold is a spending ceiling.
+
+Hard quotas therefore remain **NO-GO**. C10 is GO only for an enforcement
+*readiness* assessment over recorded shadow data, reconciling the narration USD
+budget with the policy evaluator, and specifying the transactional mechanism
+installation-wide enforcement would need.
