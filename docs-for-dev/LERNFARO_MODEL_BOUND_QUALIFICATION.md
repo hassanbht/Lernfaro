@@ -165,3 +165,33 @@ Q1–Q10 in `tests/services/llm/test_model_bounds.py`, plus
 `test_the_framing_allowance_is_additive`. All pass. The suite asserts the *under-count*
 explicitly, so a future change that makes the estimator safe would fail the test and
 force the documentation to be corrected rather than quietly stale.
+
+---
+
+## 10. C12: wired into the reservation path
+
+The bound is no longer a standalone capability. `reservations.bound_for_request()` calls
+`token_measurement.measure_input()`, which counts the serialization with the model's
+encoding and hands back the figure the reservation uses:
+
+```
+reserved_input_tokens = max(chars/3.5 ratio, tokenizer bound)
+```
+
+Taking the maximum is what makes the change safe in one direction: a request that fitted
+before still fits, while the two measured pathologies (the Persian under-count and the
+invisible tool schemas) can no longer reach the reservation.
+
+| Property | C11 | C12 |
+| --- | --- | --- |
+| Tokenizer used | in tests only | on every dispatch that passes through `CallMeasurement` |
+| Tool schemas | counted in a fixture, never in a real request | counted when the seam has the provider kwargs (both instrumentation seams do) |
+| Provenance | a dataclass in a test module | persisted in `ai_reservations.detail_json.estimate` |
+| Provider-confirmed | not claimed | still not claimed — `provider_confirmed` is a constant `False` |
+| Gateway mapping | documented | recorded: `resolved_model`, `gateway_mapping_changed_model`, and exact → partial provenance |
+| Embedding path | measured by a helper | **unchanged**: `embedding/accounting.py` still builds its own bound (deliberate scope boundary) |
+
+What did **not** change: the qualification verdicts. A gateway protocol is still
+`CONDITIONALLY_ELIGIBLE`, an unknown family is still `UNVERIFIED`, and output caps are
+still conditional because adherence is unverifiable offline. C12 made the numbers reach
+the reservation; it did not make them into guarantees.

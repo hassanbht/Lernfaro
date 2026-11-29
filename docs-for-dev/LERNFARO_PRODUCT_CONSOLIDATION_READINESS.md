@@ -144,3 +144,23 @@ C12: wire `model_bounds` into the reservation estimate for qualified models, ver
 live gateway dispatch path, and demonstrate the enforcing arithmetic in a dry run with
 enforcement still off. That is one dimension, one deployment question, and no new
 product surface — the smallest step that converts "qualified" into "usable".
+
+---
+
+## 10. C12 preflight (read-only, re-verified)
+
+| Check | Result |
+| --- | --- |
+| Ancestry | C11 `690cb31d5` is an ancestor of the C12 HEAD; the branch is a straight line of local commits |
+| Phase reachability | C3–C12 commits all reachable from `product/lernfaro-consolidated-j3c` |
+| Integration worktree | clean at the end of the phase |
+| Product checkout | `0f4e2629ef…`, 152 untracked entries, no tracked change |
+| Ignored / user data | untouched; C12 wrote only to `D:\AI\tmp` and `evidence/c12` |
+| Worktree registrations | Product + integration worktree + seven `prunable` entries from other tools (not touched) |
+| Migrations | **none**: C12 added no table and no column — the measurement rides in the existing `detail_json` |
+| Collisions | C12 adds no new top-level path; enumerate at transfer time with `git diff --name-only 0f4e2629e..HEAD` against the untracked list |
+| Rollback | tag + working-tree copy before advancing; fast-forward only; `git reset --hard` back to the tag is the emergency route, never the procedure |
+| Bundles | no bundle was created in C12; a bundle of the branch tip should be the first step of the transfer phase |
+
+The transition is still **not executed**. Nothing in C12 moved a branch pointer, pruned a
+worktree or touched the Product working tree.

@@ -81,13 +81,14 @@ submission may still be billed.
 | Field | Value |
 | --- | --- |
 | Native unit | input tokens |
-| Requested unit before dispatch | the application's own estimator over the assembled prompt |
-| Provable upper bound | **the estimator is not one.** C11 measured it: Persian 41 estimated vs 43 counted, a request with one tool schema 28 vs 74, long English 812 vs 582. A tokenizer-backed bound exists for documented OpenAI families (`model_bounds.py`) |
-| Reservation strategy | reserve the estimate, settle at reported usage; an underestimate is possible and now measured |
+| Requested unit before dispatch | **the larger of** the tokenizer bound and the historical ratio (C12: `token_measurement.measure_input`, wired into `bound_for_request`) |
+| Provable upper bound | **the ratio is not one.** C11 measured it: Persian 41 estimated vs 43 counted, a request with one tool schema 28 vs 74, long English 812 vs 582. C12 reserves `max(ratio, tokenizer bound)`, so the reservation is now at least the local tokenizer count for documented families — still not a provider-confirmed figure |
+| Reservation strategy | reserve `max(ratio, exact)`; settle at reported usage. Provenance is persisted in `detail_json.estimate` |
 | Per-user atomicity | yes |
-| Remaining blocker | `model_bounds` is not wired into `reserve()`, so the reservation still uses the ratio; gateway rewriting and alias remapping remain unobservable |
+| Remaining blocker | the encoding is documented rather than provider-confirmed, and a gateway rewrite can still add unmeasured tokens; C12 records `resolved_model` and downgrades exact → partial when a mapping changes the model |
 | Required evidence | per-deployment confirmation of the encoding (one provider-reported prompt count per tuple), and a pinned model mapping |
 | C11 evidence | `LERNFARO_MODEL_BOUND_QUALIFICATION.md`, Q1–Q10 in `tests/services/llm/test_model_bounds.py` |
+| C12 evidence | T1–T10/R1 in `tests/services/llm/test_token_reservation.py`; `PHASE_1J3_C12_TOKEN_RESERVATION_AND_GATEWAY.md` |
 
 ## `embedding_input_tokens` — CONDITIONALLY_ELIGIBLE
 
@@ -101,6 +102,7 @@ submission may still be billed.
 | Hard-enforcement eligibility | conditionally: a batch cap is enforceable, its accuracy is not proven |
 | Required evidence | per-model token counts on a fixed corpus |
 | C11 measurement | `cl100k_base` (`text-embedding-3-small`) counts the Persian fixture at 64 tokens where the estimator says 41 — a 36 % under-count |
+| C12 status | `measure_embedding_input()` exists and is tested, but the embedding reservation still builds its own bound — the measurement is **not** wired into `embedding/accounting.py`, so this row's verdict is unchanged |
 
 ## `tts_audio_seconds` — NOT_ELIGIBLE
 

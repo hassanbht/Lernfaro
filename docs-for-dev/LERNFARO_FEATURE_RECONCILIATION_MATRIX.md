@@ -263,3 +263,28 @@ weaker: the transaction is recoverable now, but the bound the Product would enfo
 input tokens is still a character ratio, and no provider has confirmed a cap was
 honoured. C12 is GO for wiring the qualified bounds into the estimate and verifying the
 live gateway; enforcement stays off.
+
+---
+
+# C12 — model-aware reservation and gateway preflight
+
+C12 changed one seam and one record, and left every guarantee around them alone.
+
+| # | Feature | Status after C12 |
+| --- | --- | --- |
+| 1 | Reservation estimation | the input figure is now `max(chars/3.5, tokenizer bound)` from `token_measurement.measure_input`, computed inside the existing `bound_for_request`; there is no second reservation path |
+| 2 | Token semantics | four provenances — `exact_local_tokenization`, `…_partial`, `estimated_char_ratio`, `unverified_unknown` — and `provider_confirmed` is a constant `False` |
+| 3 | Tool and schema overhead | `CallMeasurement` now carries `tools` and `response_format` from both instrumentation seams, so agent-loop tool schemas are counted instead of invisible (T4, T5) |
+| 4 | Audit record | the measurement is persisted in the existing `ai_reservations.detail_json` under `estimate`; no column, migration or contract changed |
+| 5 | Gateway identity | requested model, resolved model and a `gateway_mapping_changed_model` flag are recorded; a mapping change downgrades exact to partial (T7, G2) |
+| 6 | Dispatch safety | unchanged: intent before transport (R2), a retry is a new reservation (G4), timeouts and cancellations stay conservative (R5, R6) |
+| 7 | Settlement | unchanged: provider-reported usage settles the row, missing usage stays estimated (R3, R4) |
+| 8 | Admission isolation | unchanged: nothing in `deeptutor/` imports the C11 harness, and an `enforced` env var is still ignored (R10, G10) |
+| 9 | Embedding accounting | **unchanged** — the embedding path still builds its own bound; `measure_embedding_input` is tested but unwired, and the matrix says so |
+| 10 | Tests | 28 new C12 tests (T1–T10, R1–R10, G2–G10); `tests/services/llm` + `narration` 1025 passed with the same three known provider failures |
+| 11 | Browser | live `ai-usage.live.ts` 19/19 on the C12 backend, 19 sanitized screenshots under `evidence/c12/screenshots` |
+| 12 | Real gateway | **BLOCKED**: the Docker engine is not running, so `lernfaro-gettok:30a9779` could not be inspected or started; no live route is claimed |
+
+Hard quotas remain **NO-GO**, and the reason has not moved: the numbers are now
+tokenizer-backed but still not provider-confirmed, and the gateway has not been observed
+running. C13 is GO for the live route only.
