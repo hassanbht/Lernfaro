@@ -52,3 +52,25 @@ speakers with Chinese documentation support, on the tested installation shape, w
 
 **NO-GO** for: enforcing spending limits, reselling provider budget as a metered product,
 or claiming commercial billing accuracy.
+
+---
+
+# C16 — manual release candidate
+
+| # | Capability | C15 | C16 | Basis |
+| --- | --- | --- | --- | --- |
+| 1 | Installation and setup | READY | **READY** | isolated manual home, first-user admin, seed script |
+| 2 | Native authentication | READY | **READY** | `manual-admin` login, session cookie, logout/login |
+| 3 | Roles and isolation | READY | **READY** | learner refused on `/admin/*`; learner usage scope own account only |
+| 13 | Gateway multi-stage Course Factory | BLOCKED | **READY_WITH_LIMITATIONS** | single approved model + stage-aware fixture: outline → lesson → publish → practice draft, three gateway receipts, one model. A commercial model was not contacted, so production reliability is unverified |
+| 14 | Guided Practice / Adaptive Learning | READY_WITH_LIMITATIONS | **READY_WITH_LIMITATIONS** | unchanged; manual checklist covers both |
+| 15 | Visual Tutor | READY_WITH_LIMITATIONS | **READY_WITH_LIMITATIONS** | unchanged; not re-inspected |
+| 22 | Backup and restore | READY | **READY** | methodology unchanged; manual checklist includes both commands |
+| 26 | Hard quotas | BLOCKED | **BLOCKED** | unchanged, gate J |
+| 27 | ja/pl/pt/vi | not shipped | **not shipped** | policy proposed: hide from `APP_LANGUAGES`, keep bundles |
+| 29 | Manual acceptance by the owner | NOT_VERIFIED | **NOT_VERIFIED** | guide delivered, nothing claimed until walked |
+| 30 | Operable by the owner without tools | NOT_VERIFIED | **READY** | one PowerShell script; start/status/open/seed/stop verified |
+
+**C16 verdict:** the release candidate can be opened, operated and walked by its owner.
+One capability moved from BLOCKED to READY_WITH_LIMITATIONS without touching any
+authorization rule. Manual acceptance remains the owner's evidence, not this matrix's.
