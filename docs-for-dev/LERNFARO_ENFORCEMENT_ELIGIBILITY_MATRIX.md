@@ -32,8 +32,9 @@ supports a cap on its own unit; none of them supports a spending ceiling.
 | Per-user atomicity | **yes** — one file, one `BEGIN IMMEDIATE` |
 | Installation-wide atomicity | **no** — see the atomicity design |
 | Unknown usage | row keeps its conservative charge; the dimension becomes indeterminate, never zero |
-| Hard-enforcement eligibility | **eligible after the C11 estimator work**; a cap reserves more than it spends, which is the safe direction |
-| Remaining blocker | an unbounded call (`max_tokens` absent) must be refused by an enforcing gate, which the C5 contract already encodes as `unbounded_output_cap` |
+| Hard-enforcement eligibility | **eligible for the cap as a request, not as a measured ceiling.** C11 verified the Product sets the right parameter per family (`max_completion_tokens` vs `max_tokens`); no offline test can show a provider honoured it |
+| Remaining blocker | an unbounded call (`max_tokens` absent) must be refused by an enforcing gate, which the C5 contract already encodes as `unbounded_output_cap`; ignored caps, reasoning-token overruns and gateway internal retries stay `UNVERIFIED` |
+| C11 evidence | `model_bounds.assess_output_cap()`, Q6–Q8 — verdict `CONDITIONALLY_ELIGIBLE` with `adherence_verified=False`, never `QUALIFIED` |
 
 ## `images_requested` — ELIGIBLE (per owner, count only)
 
@@ -67,7 +68,7 @@ submission may still be billed.
 | Provider/model | Azure Speech (per character), Gemini TTS (per token) |
 | Native unit | characters of approved text |
 | Requested unit before dispatch | exact — `request.characters` |
-| Provider-confirmed usage | Azure reports characters billed; Gemini reports tokens |
+| Provider-confirmed usage | **neither.** C11 inspected both response contracts: Azure returns audio bytes plus `x-requestid`, Gemini returns `model_output` audio blocks. No usage document exists in either, so characters stay client-known evidence and audio tokens stay derived |
 | Provable upper bound | **yes** for the characters sent |
 | Reservation strategy | reserve characters, settle at what was sent |
 | Per-user atomicity | yes |
@@ -81,11 +82,12 @@ submission may still be billed.
 | --- | --- |
 | Native unit | input tokens |
 | Requested unit before dispatch | the application's own estimator over the assembled prompt |
-| Provable upper bound | **not proven.** `TokenBound` documents input as an estimate; the codebase has no model-specific tokenizer |
-| Reservation strategy | reserve the estimate, settle at reported usage; an underestimate is possible |
+| Provable upper bound | **the estimator is not one.** C11 measured it: Persian 41 estimated vs 43 counted, a request with one tool schema 28 vs 74, long English 812 vs 582. A tokenizer-backed bound exists for documented OpenAI families (`model_bounds.py`) |
+| Reservation strategy | reserve the estimate, settle at reported usage; an underestimate is possible and now measured |
 | Per-user atomicity | yes |
-| Remaining blocker | no test in this repository shows the estimator over-counts for the models actually routed; an under-count would over-admit |
-| Required evidence | a per-model tokenizer (or a measured over-estimate factor) covering every routed model |
+| Remaining blocker | `model_bounds` is not wired into `reserve()`, so the reservation still uses the ratio; gateway rewriting and alias remapping remain unobservable |
+| Required evidence | per-deployment confirmation of the encoding (one provider-reported prompt count per tuple), and a pinned model mapping |
+| C11 evidence | `LERNFARO_MODEL_BOUND_QUALIFICATION.md`, Q1–Q10 in `tests/services/llm/test_model_bounds.py` |
 
 ## `embedding_input_tokens` — CONDITIONALLY_ELIGIBLE
 
@@ -98,6 +100,7 @@ submission may still be billed.
 | Per-user atomicity | yes |
 | Hard-enforcement eligibility | conditionally: a batch cap is enforceable, its accuracy is not proven |
 | Required evidence | per-model token counts on a fixed corpus |
+| C11 measurement | `cl100k_base` (`text-embedding-3-small`) counts the Persian fixture at 64 tokens where the estimator says 41 — a 36 % under-count |
 
 ## `tts_audio_seconds` — NOT_ELIGIBLE
 
@@ -122,7 +125,7 @@ Derived from characters, and only Gemini bills that way. Same reasoning as above
 | Question | Answer |
 | --- | --- |
 | Can any dimension guarantee a maximum spend? | **No.** A count cap constrains a count; price depends on size, quality, duration, model, free tier and provider reporting. |
-| Can any dimension be enforced installation-wide today? | **No.** Each owner has an independent SQLite file; summing them is a report. The C10 prototype shows what an atomic authority would look like, and is not wired in. |
+| Can any dimension be enforced installation-wide today? | **No.** Each owner has an independent SQLite file; summing them is a report. C11 wired the C10 authority into the *test* reservation lifecycle and showed every crash point resolves conservatively, without any production path importing it (`admission_integration.py`, A1–A16). |
 | Can a per-owner cap be enforced atomically today? | **Yes**, for the ELIGIBLE dimensions: one file, one `BEGIN IMMEDIATE`, and a reservation that over-counts rather than under-counts. |
 | What happens to a dispatch with no usable bound? | It is reported `indeterminate` and, under a future enforcing gate, refused — never counted as zero. |
 | Are cached requests counted twice? | No: a cache hit returns before any reservation, and Narration's budget does not charge it. |

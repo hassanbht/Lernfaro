@@ -225,3 +225,41 @@ the atomicity is achievable in one SQLite file, not that it is integrated,
 reconciled under failure, or safe to switch on. C11 is GO for proving input-token
 estimates per routed model and integrating the authority behind a flag that still
 cannot reach production.
+
+---
+
+# C11 — admission integration, model bounds and provider usage evidence
+
+The C11 question was not "is the authority atomic" (C10 answered that) but "does a real
+dispatch stay honest against it, and can any routed model be bounded before it is sent".
+
+| # | Feature | Status after C11 |
+| --- | --- | --- |
+| 1 | Admission authority integration | test-only and wired: `admission_integration.py` drives the real `reservations.reserve` → `mark_dispatch_intent` → `settle` sequence behind a `HarnessTicket`. Nothing under `deeptutor/` imports it (A1), and it reads no environment variable, setting or flag (A1c) |
+| 2 | Cross-database semantics | five commits in two SQLite files, not one transaction. Each stage is written into the claim's own `detail_json`, which is what makes recovery a lookup rather than a guess (A7–A15) |
+| 3 | Crash recovery | five crash points, each with a defined resolution: `linked`/`not_attempted` → release, `intent` → hold, settled → reconcile. Capacity never drops below the admitted amount across any crash (A7–A11) |
+| 4 | Multi-process | six processes, one slot: exactly one admitted, `committed=60`, one owner row (A4). Concurrent recovery is a no-op the second time (A12) |
+| 5 | Input-token bounds | `model_bounds.py` counts a real serialization with `tiktoken` (offline), per model family, plus framing and tool schemas. The Product's `chars / 3.5` estimate is **not** a bound: Persian 41 vs 43, one tool schema 28 vs 74 |
+| 6 | Output-token bounds | `assess_output_cap()` verifies the right parameter per family and records `adherence_verified=False`. Never `QUALIFIED` without a paid call (Q6–Q8) |
+| 7 | Provider usage provenance | no speech receipt exists: Azure returns audio + `x-requestid`, Gemini returns audio blocks, and `NarrationResult` has no field to carry usage (P1 `NOT_APPLICABLE`, P2, P3) |
+| 8 | Narration USD budget | preserved and re-verified (P4): checked before dispatch, charged only on success, separate from every native-unit dimension (P4c) |
+| 9 | Shadow policy | still audit-only: the integrated path records `would_deny` and dispatches anyway (P8) |
+| 10 | Diagnostics | unchanged. No dashboard control was added, and no field implies the isolated authority is active |
+| 11 | Tests | 47 new C11 tests (A: 23, Q/P: 24) on real files and real processes; C10's 31 + C9's 32 remain green |
+| 12 | Consolidation readiness | audited in [`LERNFARO_PRODUCT_CONSOLIDATION_READINESS.md`](LERNFARO_PRODUCT_CONSOLIDATION_READINESS.md): Product checkout `0f4e2629e` with its 152 untracked entries, fast-forward-only advancement plan, exact rollback |
+
+What changed in code, as opposed to being documented:
+
+* `admission_integration.py` — the test-only adapter (claim → reservation → link →
+  intent → settle, plus `recover()` and `sync_status()`);
+* `admission_authority.py` — `hold()`, `annotate()` and `claim()`: the durable stage
+  evidence and the conservative hold transition;
+* `model_bounds.py` — encoding table, deterministic serialization, framing allowance and
+  the output-cap assessment;
+* three test files and one subprocess worker.
+
+Hard quotas remain **NO-GO**, and C11 makes that judgement more specific rather than
+weaker: the transaction is recoverable now, but the bound the Product would enforce on
+input tokens is still a character ratio, and no provider has confirmed a cap was
+honoured. C12 is GO for wiring the qualified bounds into the estimate and verifying the
+live gateway; enforcement stays off.
