@@ -59,6 +59,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import uuid
+import json
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -513,6 +514,86 @@ class InstallationAdmissionAuthority:
                 conn.execute("ROLLBACK")
                 raise
         return held
+
+    def hold(self, claim_key: str, *, now: float | None = None) -> bool:
+        """Mark one claim held without releasing its capacity.
+
+        Used by recovery once an integration can show the dispatch may have left
+        the process: the claim stops being *provisional* but keeps occupying the
+        window, which is the conservative direction.
+        """
+
+        moment = float(now if now is not None else _now())
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = conn.execute(
+                    "UPDATE admission_claims SET state = ?, settled_at = ?"
+                    " WHERE claim_key = ? AND state = ?",
+                    (STATE_HELD, moment, claim_key, STATE_RESERVED),
+                )
+                changed = cursor.rowcount if cursor.rowcount and cursor.rowcount > 0 else 0
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        return bool(changed)
+
+    def annotate(self, claim_key: str, **fields: Any) -> bool:
+        """Merge durable evidence about a claim into its own row.
+
+        This is deliberately *not* a general key/value store. It exists so an
+        integration can record how far a dispatch got (claimed, linked, intent)
+        in the same transaction domain as the capacity it consumed, which is what
+        makes recovery provable rather than a guess from timestamps.
+        """
+
+        if not fields:
+            return False
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT detail_json FROM admission_claims WHERE claim_key = ?",
+                    (claim_key,),
+                ).fetchone()
+                if row is None:
+                    conn.execute("COMMIT")
+                    return False
+                try:
+                    detail = json.loads(row[0] or "{}")
+                except (TypeError, ValueError):
+                    detail = {}
+                if not isinstance(detail, dict):
+                    detail = {}
+                detail.update({str(key): value for key, value in fields.items()})
+                detail["annotated_at"] = _now()
+                conn.execute(
+                    "UPDATE admission_claims SET detail_json = ? WHERE claim_key = ?",
+                    (json.dumps(detail)[:4000], claim_key),
+                )
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        return True
+
+    def claim(self, claim_key: str) -> dict[str, Any] | None:
+        """One claim row, including the evidence an integration annotated."""
+
+        with closing(self._connect()) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT * FROM admission_claims WHERE claim_key = ?", (claim_key,)
+            ).fetchone()
+        if row is None:
+            return None
+        found = dict(row)
+        try:
+            found["detail"] = json.loads(found.pop("detail_json") or "{}")
+        except (TypeError, ValueError):
+            found["detail"] = {}
+        return found
 
     # -- reading ----------------------------------------------------------
 
