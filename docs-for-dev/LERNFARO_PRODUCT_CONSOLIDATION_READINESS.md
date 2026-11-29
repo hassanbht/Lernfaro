@@ -16,7 +16,7 @@ Product checkout. **The transfer is not executed in C11.**
 | Product untracked entries | **152**, unchanged |
 | Integration worktree | `D:\AI\integration\lernfaro` |
 | Integration branch | `product/lernfaro-consolidated-j3c` |
-| Integration HEAD | `9172dc613` (C11 feature) + this docs commit |
+| Integration HEAD (C11 final) | `04cce1da88daa2c829b31954ce86a7ee6de6540b` (feature `9172dc613`, annotation fix `a76652eab`, docs `04cce1da8`) |
 | Git common directory | `D:/Project/DeepTutor-Product/.git` — the worktree shares the Product's object store |
 | History depth | 3 597 commits reachable from the integration branch |
 | Ancestry | C10 `10df4802e…` is an ancestor of C11 HEAD; C9 `7f29c3548`, C10 `5a014451a` |
