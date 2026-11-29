@@ -96,8 +96,15 @@ class CallMeasurement:
         attempt_index: int = 0,
         capability: str = "",
         parent_id: str = "",
+        tools: Any = None,
+        response_format: Any = None,
     ):
         self.enabled = not measurement_active.get()
+        # Tool schemas and structured-output schemas are prompt tokens. They are
+        # forwarded only when the seam that opens the meter actually has them, and
+        # ``token_measurement`` records which components it could count.
+        self.tools = tools
+        self.response_format = response_format
         self.collector = current_usage.get() if self.enabled else None
         self.call_id = uuid.uuid4().hex
         self.started_at = time.time()
@@ -147,6 +154,8 @@ class CallMeasurement:
             max_output_tokens=max_output_tokens,
             parent_id=self.parent_id,
             attempt_index=attempt_index,
+            tools=self.tools,
+            response_format=self.response_format,
         )
         if self.admission is not None and self.admission.reservation_id:
             self.reservation_id = self.admission.reservation_id
@@ -329,6 +338,8 @@ async def measure_provider_call(
         gateway_type=gateway_type,
         attempt_index=attempt_index,
         capability=capability,
+        tools=kwargs.get("tools"),
+        response_format=kwargs.get("response_format"),
     )
     meter.require_admission()
     meter.begin_dispatch()
@@ -418,6 +429,8 @@ def instrument_client(
             messages=kwargs.get("messages"),
             max_output_tokens=kwargs.get("max_tokens") or kwargs.get("max_completion_tokens"),
             gateway_type=gateway_type,
+            tools=kwargs.get("tools"),
+            response_format=kwargs.get("response_format"),
         )
         meter.require_admission()
         meter.begin_dispatch()

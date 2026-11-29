@@ -256,6 +256,12 @@ class TokenBound:
     input_tokens: int
     output_tokens: int | None
     kind: str
+    #: How the input figure was produced (see ``token_measurement``).
+    provenance: str = ""
+    #: ``exact_local`` / ``estimated`` / ``unknown`` — never "provider_reported".
+    confidence: str = ""
+    #: The measurement's own record, persisted on the reservation for audit.
+    detail: dict[str, Any] = field(default_factory=dict)
 
     @property
     def total(self) -> int:
@@ -265,8 +271,9 @@ class TokenBound:
     def provable(self) -> bool:
         """Whether the output side is a real request parameter.
 
-        Input is always an estimate (there is no model-specific tokenizer in
-        this codebase), so this is only ever true about the *output* cap.
+        Input is never provable here: since C12 it may be an exact local tokenizer
+        count (``provenance``), but a pre-dispatch count is still not what the
+        provider bills, so this remains a statement about the *output* cap only.
         """
         return self.output_tokens is not None
 
@@ -630,7 +637,11 @@ def reserve(request: ReservationRequest, *, policy: AdmissionPolicy | None = Non
                     key,
                     request.external_id,
                     request.attempt_index,
-                    json.dumps({"admission": reason}),
+                    json.dumps(
+                        {"admission": reason, "estimate": bound.detail}
+                        if bound.detail
+                        else {"admission": reason}
+                    ),
                 ),
             )
             conn.execute("COMMIT")
@@ -1057,19 +1068,32 @@ def bound_for_request(
     *,
     max_output_tokens: int | None,
     kind: str = "requested_output_cap",
+    model: str = "",
+    provider: str = "",
+    tools: Any = None,
+    response_format: Any = None,
+    resolved_model: str = "",
 ) -> TokenBound:
     """Conservative application-side bound for one request.
 
-    Input is the existing coarse estimator — this is the documented weakness:
-    there is no trustworthy model-specific tokenizer here, so input is never
-    described as exact. A missing output cap makes the bound non-provable.
+    Input is measured by :func:`token_measurement.measure_input`, which counts the
+    request with the model's own tokenizer where one is documented and falls back to
+    the historical character ratio where it is not. The reserved figure is the larger
+    of the two, and every count carries its provenance — a tokenizer count is exact
+    *locally*, which is still not a provider bill. A missing output cap makes the
+    bound non-provable.
     """
-    from .usage_estimation import estimate_prompt_tokens
+    from .token_measurement import measure_input
 
-    try:
-        estimated = int(estimate_prompt_tokens(messages))
-    except Exception:
-        estimated = 0
+    measurement = measure_input(
+        messages,
+        model=model,
+        provider=provider,
+        tools=tools,
+        response_format=response_format,
+        resolved_model=resolved_model,
+    )
+    estimated = measurement.reserved_input_tokens
     cap = None
     if max_output_tokens is not None:
         try:
@@ -1082,6 +1106,9 @@ def bound_for_request(
         input_tokens=max(0, estimated),
         output_tokens=cap,
         kind=kind if cap is not None else "unbounded",
+        provenance=measurement.provenance,
+        confidence=measurement.confidence,
+        detail=measurement.as_dict(),
     )
 
 
@@ -1103,6 +1130,9 @@ def admit_dispatch(
     attempt_index: int = 0,
     idempotency_key: str = "",
     policy: AdmissionPolicy | None = None,
+    tools: Any = None,
+    response_format: Any = None,
+    resolved_model: str = "",
 ) -> Admission | None:
     """Reserve capacity for one dispatch, or raise when the store fails.
 
@@ -1119,7 +1149,15 @@ def admit_dispatch(
         model=model,
         gateway_type=gateway_type,
         parent_id=parent_id,
-        bound=bound_for_request(messages, max_output_tokens=max_output_tokens),
+        bound=bound_for_request(
+            messages,
+            max_output_tokens=max_output_tokens,
+            model=model,
+            provider=provider,
+            tools=tools,
+            response_format=response_format,
+            resolved_model=resolved_model,
+        ),
         idempotency_key=idempotency_key or uuid.uuid4().hex,
         attempt_index=attempt_index,
     )
