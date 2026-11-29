@@ -193,3 +193,35 @@ Hard quotas therefore remain **NO-GO**. C10 is GO only for an enforcement
 *readiness* assessment over recorded shadow data, reconciling the narration USD
 budget with the policy evaluator, and specifying the transactional mechanism
 installation-wide enforcement would need.
+
+## C10 outcome (enforcement readiness + atomicity prototype)
+
+| # | Feature | Status after C10 |
+| --- | --- | --- |
+| 1 | Shadow evaluation | unchanged and still non-blocking: a failing diagnostic write returns `admitted=True` (R3), and a refusal at the reservation boundary leaves no verdict to describe (R2) |
+| 2 | Eligibility matrix | new: [`LERNFARO_ENFORCEMENT_ELIGIBILITY_MATRIX.md`](LERNFARO_ENFORCEMENT_ELIGIBILITY_MATRIX.md) judges all nine dimensions against the code. Four are ELIGIBLE for a **count** cap per owner, two are CONDITIONALLY_ELIGIBLE (input estimates), three are NOT_ELIGIBLE (no pre-dispatch bound) |
+| 3 | Per-owner atomicity | demonstrated: eight concurrent reservations land as eight rows and 160 tokens with no lost update (R5) |
+| 4 | Installation-wide atomicity | prototype only: `admission_authority.py` gives one atomic winner across **six real processes** (R7), idempotent retries (R8), and a crash that holds rather than releases capacity (R9). No dispatch path imports it |
+| 5 | Cross-ledger claims | still none. Admission is atomic *inside one file*; consumption recording across the owner ledgers is not atomic, and `reconcile()` measures the difference instead of hiding it (R10) |
+| 6 | Narration USD budget | preserved and reconciled: it runs before the native-unit policy, prices before dispatch, charges once after success, and stays per lesson (R20, R21) |
+| 7 | Narration eligibility copy | the six missing `REASON_COPY` strings now resolve in all eight bundles, with German and Persian as real translations (R23 guard) |
+| 8 | Administrator diagnostics | each verdict now carries `atomic_across_owners` and a bounded `contributing` sample, shown per row with its scope; user-scoped limits stay labelled per-user even when another limit is installation-wide (R25, R25b) |
+| 9 | Policy contract | still `mode: audit_only` only; `enforced` remains rejected (R27), and no control on the dashboard can enable anything |
+| 10 | Tests | R1–R30 = **31 passed** (R25b added), plus the 32 C9 shadow tests, on synthetic providers and fixed clocks |
+
+What changed in code, as opposed to being documented:
+
+* the persisted `atomic_across_owners` flag and `contributing` provenance on each
+  decision, and the diagnostic fields in the typed client and audit card;
+* a scope-labelling defect: a reservation's decisions inherited
+  "installation" whenever *any* configured limit was installation-scoped, so a
+  per-user threshold was reported as installation-wide;
+* the six missing eligibility strings, plus their German translations;
+* a flaky read in the existing B4 browser test (sampled the DOM before the fetch
+  resolved; now polled, assertions unchanged).
+
+Hard quotas remain **NO-GO**, and the prototype does not change that: it proves
+the atomicity is achievable in one SQLite file, not that it is integrated,
+reconciled under failure, or safe to switch on. C11 is GO for proving input-token
+estimates per routed model and integrating the authority behind a flag that still
+cannot reach production.
