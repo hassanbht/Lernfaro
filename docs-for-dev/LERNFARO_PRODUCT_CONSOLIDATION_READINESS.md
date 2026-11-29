@@ -188,3 +188,30 @@ and recursive copying remain excluded.
 **Not executed.** The post-consolidation smoke gate (build + browser suite from the
 Product checkout) is what proves the migration, and it was not completed in C13, so the
 advance is deferred to C14 rather than leaving the primary checkout unverified.
+
+---
+
+## 12. C14 — consolidation executed
+
+`D:\Project\DeepTutor-Product` is the authoritative checkout. The advance was the
+rehearsed fast-forward, nothing more:
+
+```
+git merge --ff-only product/lernfaro-consolidated-j3c     # exit 0
+0f4e2629ef6a5600548ffdd2001b68661b965ee2 -> 61db905c10044355dc038889a4f017832636b0ce
+```
+
+Data preservation was measured, not assumed: all 875 untracked files match their
+pre-advance sha1 manifest, 0 missing and 0 changed, and the three SQLite databases still
+pass `PRAGMA integrity_check`. Backups (`product-refs-c13.bundle`, the untracked archive,
+the data archive, tag `product-pre-c13-0f4e2629e`) were verified and one restore
+rehearsal was performed into `D:\AI\tmp\c14-restore`.
+
+Acceptance from the Product folder: 68 dedicated tests, contracts, typecheck, lint and
+the production build pass; the live browser suite is 19/19; the backend serves
+`D:\Project\DeepTutor-Product` (import root printed). The gateway's two missing cases are
+closed — tool schemas reached the upstream with 134 counted tokens of overhead, and a
+`json_schema` response format arrived intact and validated.
+
+Rollback, should it ever be needed, remains a branch-pointer move back to
+`product-pre-c13-0f4e2629e`; the untracked data never moved, so it needs no rollback.

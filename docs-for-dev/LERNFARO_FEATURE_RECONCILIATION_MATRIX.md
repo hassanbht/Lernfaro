@@ -318,3 +318,25 @@ reservation is tokenizer-backed and the route is real, but the provider numbers 
 fixture values, tool/schema overhead is proven only by unit tests, and the gateway may
 retry upstream invisibly. C14 can execute the consolidated checkout; enforcement still
 needs provider-confirmed billing data.
+
+---
+
+# C14 — the consolidation is real, and the last two live gaps are closed
+
+| # | Feature | Status after C14 |
+| --- | --- | --- |
+| 1 | Authoritative checkout | `D:\Project\DeepTutor-Product` at `61db905c1`, advanced by fast-forward from `0f4e2629e`; integration worktree retained as recovery reference |
+| 2 | Tool/schema accounting | **live PASS** — two function tools reached `fake-gpt-mini`, `components_measured=[messages, tools]`, 134 tokens of overhead over the same messages without tools |
+| 3 | Structured output | **live PASS** — `json_schema:lesson_body:strict` reached `fake-gpt-lesson`, the reply validated against the declared shape, `components_measured=[messages, response_format]` |
+| 4 | Learning workflow | **PASS on the deterministic generator** — course → grounded outline → approval → lesson → publication gate → practice draft 201; practice is correctly refused with `not_published` before publication |
+| 5 | Gateway-backed generation | **BLOCKED by design** — the generator gate requires one approved model to equal the chat model, while the fixture routes by upstream model name; a multi-stage gateway journey is impossible without weakening the gate |
+| 6 | Learner/admin dashboards | 19/19 live browser tests from the Product build; English and German dashboards inspected |
+| 7 | Localization | de/en/fa complete; **`zh` backlog** — 169 AI-usage keys untranslated, `i18n:check` exits 1 since C11/C12 |
+| 8 | Data preservation | 875/875 untracked files identical by sha1, 3 SQLite integrity checks ok, backups verified and one restore rehearsed |
+| 9 | Tests | 68 dedicated passes on the Product checkout; full `tests/api` and `llm`+`narration` not re-run (no source change since C13) |
+| 10 | Enforcement | still audit-only; `provider_confirmed` is a constant `False`, so hard quotas remain **NO-GO** |
+
+The consolidation question is answered: one authoritative checkout, verified end to end.
+What remains is release polish (`zh` parity, full suite pass, a decision on the
+generation approval model) and the permanent quota blocker: no real provider billing
+data exists yet.
