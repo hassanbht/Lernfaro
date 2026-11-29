@@ -164,3 +164,27 @@ product surface — the smallest step that converts "qualified" into "usable".
 
 The transition is still **not executed**. Nothing in C12 moved a branch pointer, pruned a
 worktree or touched the Product working tree.
+
+---
+
+## 11. C13 preflight and rehearsal (read-only)
+
+| Check | Result |
+| --- | --- |
+| Fast-forward possible | yes — `0f4e2629e` is an ancestor of the integration tip |
+| Product tracked tree | clean |
+| Untracked files | 875 (porcelain's 152 lines collapse directories) |
+| Ignored files | inventoried separately (`web/` 79 k, `.venv` 63 k, `.tmp-e2e-homes` 10.5 k, `data/` 832) |
+| Collisions against 95 changed paths | **0** untracked, **0** ignored |
+| Backups | `product-refs-c13.bundle` (verified complete history), `product-untracked-c13.tar.gz` (875 entries), `product-data-c13.tar.gz` (2 961 entries) under `D:\AI\backups\lernfaro` |
+| Restore tag | `product-pre-c13-0f4e2629e` |
+| Rehearsal | disposable worktree ff-merged to the integration tip; synthetic untracked sentinels survived |
+
+The procedure, unchanged from §7 except that it is now rehearsed: tag, `git merge
+--ff-only <tip>`, verify HEAD and the untracked count, and roll back by moving the
+branch pointer back to the tag. `git reset --hard`, `git clean -fdx`, forced checkout
+and recursive copying remain excluded.
+
+**Not executed.** The post-consolidation smoke gate (build + browser suite from the
+Product checkout) is what proves the migration, and it was not completed in C13, so the
+advance is deferred to C14 rather than leaving the primary checkout unverified.

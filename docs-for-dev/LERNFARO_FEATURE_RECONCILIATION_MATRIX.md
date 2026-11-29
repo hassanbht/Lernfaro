@@ -288,3 +288,33 @@ C12 changed one seam and one record, and left every guarantee around them alone.
 Hard quotas remain **NO-GO**, and the reason has not moved: the numbers are now
 tokenizer-backed but still not provider-confirmed, and the gateway has not been observed
 running. C13 is GO for the live route only.
+
+---
+
+# C13 — the live row is no longer blocked, the quota row has not moved
+
+C13 changed no Product source file. It replaced the one BLOCKED row with observed
+evidence and added one new known gap, honestly labelled.
+
+| # | Feature | Status after C13 |
+| --- | --- | --- |
+| 1 | Reservation estimation | unchanged in code; now **observed live** — German `max(125, 117) = 125`, Persian `max(122, 124) = 124`, i.e. the tokenizer bound wins where the ratio underestimated |
+| 2 | Token semantics | four provenances hold on a real route: opaque aliases `lernfaro-r8-*` stay `UNVERIFIED`, `gpt-4o-mini` is `QUALIFIED` on `o200k_base`, `provider_reported` appears only after a response |
+| 3 | Tool and schema overhead | unit-only (T4, T5). This deployment mounts no tools and chat turns send `response_format: none`, so the live cases are **NOT_TESTED**, not passed |
+| 4 | Audit record | `detail_json.estimate` observed on live rows alongside `reserved_input_tokens`; no schema change |
+| 5 | Gateway identity | live: `lernfaro-r8-mini` → `fake-gpt-mini`, recorded on the reservation |
+| 6 | Dispatch safety | live: one upstream request on a 503 (no application retry), `dispatch_state=intent` durable before transport, terminal error on every deadline |
+| 7 | Settlement | live: provider-reported 11+7 settles 18; missing usage stays `reserved_conservative`; ambiguous failures stay `held_conservative` |
+| 8 | Admission isolation | live: no policy file, audit-only, and the turn completes — nothing enforces |
+| 9 | Embedding accounting | still unwired for `measure_embedding_input`; unchanged |
+| 10 | Retry ambiguity | **new, observed**: get-tok failover logged `upstream_failover_switching` (502, `switch_count:1`) and then `provider_select_failed`. A gateway can consume upstream units the Product cannot see, so no strict upper bound is claimable |
+| 11 | Correlation | **new gap**: receipts carry `request_id: null`; dispatch counting relies on fixture `seq`/`completion_id` plus gateway logs |
+| 12 | Tests | 68 dedicated passes re-run on this code; `tests/services/llm` + `narration`, `tests/api` and media suites not re-run because no source file changed |
+| 13 | Browser | live `ai-usage.live.ts` 19/19 on the C13 backend |
+| 14 | Real gateway | **PASS** — 20 of 22 cases live, 2 `NOT_TESTED` for missing surfaces |
+
+Hard quotas remain **NO-GO**, and the reason is now sharper rather than softer: the
+reservation is tokenizer-backed and the route is real, but the provider numbers are
+fixture values, tool/schema overhead is proven only by unit tests, and the gateway may
+retry upstream invisibly. C14 can execute the consolidated checkout; enforcement still
+needs provider-confirmed billing data.
