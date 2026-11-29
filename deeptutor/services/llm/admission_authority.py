@@ -568,9 +568,20 @@ class InstallationAdmissionAuthority:
                     detail = {}
                 detail.update({str(key): value for key, value in fields.items()})
                 detail["annotated_at"] = _now()
+                encoded = json.dumps(detail)
+                if len(encoded) > 4000:
+                    # Trim whole fields rather than slicing the JSON: a truncated
+                    # document would parse as nothing and lose the stage evidence.
+                    detail = {
+                        key: value
+                        for key, value in detail.items()
+                        if key in {"stage", "reservation_id", "annotated_at"}
+                    }
+                    detail["truncated"] = sorted(fields)
+                    encoded = json.dumps(detail)
                 conn.execute(
                     "UPDATE admission_claims SET detail_json = ? WHERE claim_key = ?",
-                    (json.dumps(detail)[:4000], claim_key),
+                    (encoded, claim_key),
                 )
                 conn.execute("COMMIT")
             except BaseException:
