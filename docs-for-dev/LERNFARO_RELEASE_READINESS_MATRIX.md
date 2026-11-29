@@ -1,0 +1,54 @@
+# Lernfaro release readiness matrix
+
+Status vocabulary, applied strictly: **READY** means implemented, tested from the
+authoritative checkout and exercised end to end. **READY_WITH_LIMITATIONS** means it works
+for the shipped scope with a named gap. **BLOCKED** means a gate or missing contract stops
+it. **NOT_VERIFIED** means the code exists but C15 produced no evidence for it.
+
+Evidence source: Phase 1J.3-C15, checkout `D:\Project\DeepTutor-Product`, branch
+`product/phase-0.5-preserve-product-layer`. "Implemented" is never treated as "tested",
+and "tested" is never treated as "externally verified".
+
+| # | Capability | Status | Evidence and limits |
+| --- | --- | --- | --- |
+| 1 | Organization installation and setup | **READY** | Fresh install under `D:\AI\release-validation\c15\fresh`: `/api/auth/is_first_user` true, register 201 with `role: admin`, login 200, directories created. Setup Wizard UI reachable in the 21/21 browser run. |
+| 2 | Native user authentication | **READY** | Cookie session (`dt_token`) in every live run; wrong credentials rejected; self-registration closed after the first account; `tests/api` auth suites pass. |
+| 3 | Roles and workspace isolation | **READY** | Administrator-only routes refuse learners (live suite B11); per-owner data trees verified in the upgrade fixture; ledger rows carry the owning account. |
+| 4 | English localization | **READY** | Source of truth; 100 % used-key coverage; dashboard inspected. |
+| 5 | German localization | **READY** | `de` back to 100 % of used keys (41 entries added, including the workspace-instructions block); dashboard inspected in C14 and C15. |
+| 6 | Austrian German | **READY_WITH_LIMITATIONS** | 100 % of used keys after inheriting 126 German entries; no separate Austrian wording review beyond what exists. |
+| 7 | Persian localization and RTL | **READY_WITH_LIMITATIONS** | 100 % of used keys, RTL shell verified live (B13c), 54 % of the whole catalogue translated, floor 26 %; settings/admin details still English. |
+| 8 | Chinese localization | **READY** | 128 missing keys closed with real translations, `"s"` stub fixed, parity 0, 94.0 % translated / 100 % used keys, dashboard inspected, 4 focused tests. |
+| 9 | Course Factory (create, outline, approval) | **READY** | Deterministic generator: 201 create, grounded outline (`grounded_in_page` true), `outline_needs_review` → `outline_approved`. Gateway-backed outline generation is possible; the multi-stage chain is not (§13). |
+| 10 | Lesson generation and approval | **READY** | 1 lesson with 2 blocks, approval → `ready_for_publication`. |
+| 11 | Publication gate | **READY** | Practice refused with `not_published` before publication; publish 200; readiness then 200. |
+| 12 | Practice Authoring | **READY** | Draft created (201) after publication; status/readiness routes agree. |
+| 13 | **Gateway-backed multi-stage Course Factory** | **BLOCKED** | `resolve_generator` binds approval to one model and fails closed on mismatch. One model cannot serve three stages against a fixture that routes by model name. Not worked around. |
+| 14 | Guided Practice / Adaptive Learning | **READY_WITH_LIMITATIONS** | Services and API suites pass; not driven through the full gateway chain in C15. |
+| 15 | Visual Tutor | **READY_WITH_LIMITATIONS** | Capability suite passes; visual output not re-inspected in C15. |
+| 16 | Knowledge-base ingestion and retrieval | **READY** | Seeded PDF parsed and used as course source in the journey; RAG suite passes (part of 2124). |
+| 17 | Provider configuration | **READY** | Gateway settings written and read back; credential masked on read; model catalog switch works. |
+| 18 | Gateway integration | **READY** | Pinned `lernfaro-gettok:30a9779` live: routing, tools (134 counted tokens), `json_schema` structured output, streaming, deadlines, no-retry, conservative reservations. |
+| 19 | AI usage accounting | **READY** | 174 `llm_calls` and 3 reservations readable in the upgraded fixture; learner/admin dashboards live. |
+| 20 | Learner/admin usage dashboards | **READY** | 21/21 browser tests; en/de/zh/fa dashboards inspected. |
+| 21 | Reconciliation | **READY** | Queue, decision, reason-required and release-unavailable paths covered by the live suite; audit-only. |
+| 22 | Backup and restore | **READY** | `scripts/backup_restore.py` backup → verify → restore → re-authenticate, same account id, courses and ledger intact. |
+| 23 | Upgrade from the tested baseline | **READY_WITH_LIMITATIONS** | C13-era data tree (post-C12 schema, `default-adoption-v1`) migrates cleanly and idempotently; older schemas are not claimed. |
+| 24 | Existing licensing functionality | **READY_WITH_LIMITATIONS** | `/api/settings/license` reachable and unchanged before/after upgrade; no enforcement activated, no activation tested. |
+| 25 | Setup Wizard, auth, localization, licence in one browser pass | **READY** | Part of the 21/21 run plus the fresh-install API flow. |
+| 26 | Hard quotas / spending ceilings | **BLOCKED** | Deliberately unavailable. `organization_usage_policy.json` absent → audit-only. Provider-confirmed billing, gateway failover and alias drift remain unresolved. |
+| 27 | Japanese, Polish, Portuguese, Vietnamese localizations | **NOT_VERIFIED / not shipped** | 103–107 `t()` literals lack entries each; not release languages. |
+| 28 | Commercial provider qualification | **NOT_VERIFIED** | No paid provider was contacted in any phase; all token figures are fixture values. |
+
+## Release decision
+
+**GO** for a controlled self-hosted release to English, German, Austrian German, Persian
+speakers with Chinese documentation support, on the tested installation shape, with:
+
+* hard quotas and spending ceilings **off** and described to operators as informational;
+* gateway-backed multi-stage course generation not advertised;
+* `ja/pl/pt/vi` not offered as supported languages;
+* backups taken with `scripts/backup_restore.py` and verified before any upgrade.
+
+**NO-GO** for: enforcing spending limits, reselling provider budget as a metered product,
+or claiming commercial billing accuracy.

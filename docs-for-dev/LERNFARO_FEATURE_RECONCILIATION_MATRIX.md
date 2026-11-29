@@ -340,3 +340,27 @@ The consolidation question is answered: one authoritative checkout, verified end
 What remains is release polish (`zh` parity, full suite pass, a decision on the
 generation approval model) and the permanent quota blocker: no real provider billing
 data exists yet.
+
+---
+
+# C15 — release acceptance
+
+| # | Feature | Status after C15 |
+| --- | --- | --- |
+| 1 | Checkout | authoritative at `D:\Project\DeepTutor-Product`; C15 changed only two generated/data files and tests — the router index, the four locale bundles and two browser tests |
+| 2 | Chinese localization | **closed** — 128 missing keys translated, `"s"` stub fixed, parity passes, 4 focused tests, dashboard inspected |
+| 3 | German / Austrian German | **closed** — 41 `de` and 127 `de-AT` keys added (126 inherited from German), 100 % of used keys |
+| 4 | Persian | one missing key added; 100 % of used keys, RTL verified live |
+| 5 | Other locales | `ja/pl/pt/vi` remain 103–107 entries short and are **not release languages**; `i18n:audit` exits 1 because of them |
+| 6 | Router index | **defect found and fixed** — `deeptutor/api/router_index.json` was stale; rebuilt (67 routers, 844 routes) |
+| 7 | Backend regression | `tests/api` 1223 passed / 3 failed / 23 skipped; `llm`+`narration`+`rag` 2124 passed / 3 failed / 46 skipped — exactly the C12 baseline |
+| 8 | Gateway multi-stage course | **BLOCKED** — approval is bound to one model and fails closed; one model cannot serve three stages against a model-routed fixture |
+| 9 | Tools and structured output | live PASS (C14), unchanged |
+| 10 | Fresh install, upgrade, backup/restore | **PASS** — see `LERNFARO_INSTALL_UPGRADE_RESTORE_VALIDATION.md` |
+| 11 | Browser | **21/21**, including new Chinese and Persian cases |
+| 12 | Frontend gates | typecheck, lint, contracts, build all 0; `i18n:parity` 0; `i18n:audit` 1 (non-shipped locales) |
+| 13 | Enforcement | untouched: no policy file, audit-only, no admission prototype |
+
+The reconciliation question C11 opened is answered for every shipped surface: nothing in
+the learner or administrator experience claims a spending limit, and the product's own
+words say so in all five shipped languages.

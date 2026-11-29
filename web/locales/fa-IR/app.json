@@ -7880,5 +7880,6 @@
   "video_jobs_submitted": "کارهای ویدئوی ارسالی",
   "llm_input_tokens": "توکن ورودی مدل زبانی",
   "llm_output_tokens": "توکن خروجی مدل زبانی",
-  "embedding_input_tokens": "توکن ورودی تعبیه"
+  "embedding_input_tokens": "توکن ورودی تعبیه",
+  "Reporting period filter": "فیلتر دورهٔ گزارش"
 }

@@ -623,6 +623,45 @@ test("B13 localization works in a supported locale", async ({ page }) => {
   await shot(page, "B13-german");
 });
 
+test("B13b Chinese usage dashboard renders translated labels", async ({ page }) => {
+  await loginThroughForm(page, WEB, F.accounts.learner_a.username, F.accounts.learner_a.password);
+  await page.goto(`${WEB}/settings/ai-usage`, { waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("confirmed-total")).toBeVisible();
+
+  await page.evaluate(() => {
+    window.localStorage.setItem("deeptutor-language", "zh");
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect
+    .poll(async () => page.getByRole("heading", { level: 1 }).first().textContent())
+    .toContain("AI 用量");
+  // The labels a learner reads, not just the heading: these are entries the C15
+  // localization closure added, so a regression is visible in the UI.
+  await expect(page.locator("body")).toContainText(/已确认 Token|预留容量|对账/);
+  await expect(page.locator("body")).not.toContainText("Confirmed total tokens");
+  await shot(page, "B13b-chinese");
+});
+
+test("B13c Persian renders the usage dashboard right-to-left", async ({ page }) => {
+  await loginThroughForm(page, WEB, F.accounts.learner_a.username, F.accounts.learner_a.password);
+  await page.goto(`${WEB}/settings/ai-usage`, { waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("confirmed-total")).toBeVisible();
+
+  await page.evaluate(() => {
+    window.localStorage.setItem("deeptutor-language", "fa-IR");
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect
+    .poll(async () => page.evaluate(() => document.documentElement.getAttribute("dir")))
+    .toBe("rtl");
+  // The dashboard itself, not the loading line: a screenshot of "loading" with
+  // Persian characters in it would pass a text check and prove nothing.
+  await expect(page.getByTestId("confirmed-total")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("body")).toContainText(/[\u0600-\u06FF]/);
+  await expect(page.locator("body")).not.toContainText("Confirmed total tokens");
+  await shot(page, "B13c-persian-rtl");
+});
+
 test("B14 backend failures show a sanitized message", async ({ page }) => {
   await loginThroughForm(page, WEB, F.accounts.learner_a.username, F.accounts.learner_a.password);
   await page.route("**/api/ai/usage/me**", (route) =>
