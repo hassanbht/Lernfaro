@@ -1,6 +1,6 @@
 "use client";
 
-import type { PolicyAudit } from "@/lib/ai-usage-api";
+import type { PolicyAudit, ShadowSummary } from "@/lib/ai-usage-api";
 
 /**
  * The configured usage thresholds, evaluated for audit.
@@ -12,11 +12,13 @@ import type { PolicyAudit } from "@/lib/ai-usage-api";
  */
 export function PolicyAuditCard({
   policy,
+  shadow,
   locale,
   testId,
   t,
 }: {
   policy: PolicyAudit;
+  shadow?: ShadowSummary;
   locale: string;
   testId: string;
   t: (key: string) => string;
@@ -25,6 +27,7 @@ export function PolicyAuditCard({
 
   const nf = new Intl.NumberFormat(locale);
   const rows = Object.values(policy.dimensions ?? {});
+  const shadowRows = (shadow?.recent ?? []).slice(0, 5);
 
   return (
     <section
@@ -89,6 +92,69 @@ export function PolicyAuditCard({
       </ul>
 
       <p className="mt-3 text-xs text-neutral-500 dark:text-neutral-400">{t(policy.statement)}</p>
+
+      {shadow && shadow.evaluations > 0 ? (
+        <div
+          data-testid={`${testId}-shadow`}
+          className="mt-4 border-t border-neutral-100 pt-3 dark:border-neutral-800"
+        >
+          <h3 className="text-sm font-medium">{t("Shadow evaluation")}</h3>
+          <p
+            data-testid={`${testId}-shadow-status`}
+            className="mt-1 text-xs text-neutral-500 dark:text-neutral-400"
+          >
+            {t("Shadow only — no request was refused")}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
+            <span data-testid={`${testId}-shadow-evaluations`}>
+              {t("Evaluations")}: {nf.format(shadow.evaluations)}
+            </span>
+            <span
+              data-testid={`${testId}-shadow-would-deny`}
+              className={
+                shadow.would_deny > 0 ? "text-amber-700 dark:text-amber-300" : undefined
+              }
+            >
+              {t("Would deny")}: {nf.format(shadow.would_deny)}
+            </span>
+            <span data-testid={`${testId}-shadow-indeterminate`}>
+              {t("Indeterminate")}: {nf.format(shadow.indeterminate)}
+            </span>
+
+          </div>
+          {shadowRows.length > 0 ? (
+            <ul className="mt-2 space-y-1 text-xs text-neutral-600 dark:text-neutral-300">
+              {shadowRows.map((row, index) => (
+                <li
+                  key={`${row.created_at}-${row.dimension}-${index}`}
+                  data-testid={`${testId}-shadow-row-${index}`}
+                  className="flex flex-wrap items-baseline justify-between gap-2 border-t border-neutral-100 pt-1 first:border-t-0 dark:border-neutral-800"
+                >
+                  <span>{row.dimension ? t(row.dimension) : t("Capability")}</span>
+                  <span className="tabular-nums text-neutral-500 dark:text-neutral-400">
+                    {row.dimension === ""
+                      ? t("No verified native unit")
+                      : row.projected === null
+                        ? `${t("No bounded estimate")} / ${nf.format(row.threshold ?? 0)} ${t(row.unit)}`
+                        : `${nf.format(row.projected)} / ${nf.format(row.threshold ?? 0)} ${t(row.unit)}`}
+                    <span className="ml-2 text-amber-700 dark:text-amber-300">
+                      {t(
+                        row.verdict === "would_admit"
+                          ? "Within threshold"
+                          : row.verdict === "would_deny"
+                            ? "Projected over threshold"
+                            : row.verdict === "not_enforceable"
+                              ? "Not enforceable"
+                              : "Indeterminate",
+                      )}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

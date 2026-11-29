@@ -6707,6 +6707,8 @@
   "Attempts": "Attempts",
   "Attempts recorded": "Attempts recorded",
   "Audience eligibility unresolved": "Audience eligibility unresolved",
+  "No eligibility determination is recorded for this provider. Its terms must be confirmed to cover this product's audience — which includes users under 18 — before this route may narrate.": "Для цього постачальника не зафіксовано рішення про відповідність. Його умови мають підтверджувати охоплення аудиторії цього продукту — зокрема користувачів віком до 18 років — перш ніж цей маршрут зможе озвучувати.",
+  "The provider's terms were determined not to cover this product's audience, so this route may not narrate.": "Встановлено, що умови цього постачальника не охоплюють аудиторію цього продукту, тому цей маршрут не може озвучувати.",
   "Back to study plan": "Back to study plan",
   "Back to visual": "Back to visual",
   "Based on your learning records": "Based on your learning records",

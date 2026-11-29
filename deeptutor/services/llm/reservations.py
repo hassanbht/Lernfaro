@@ -52,13 +52,13 @@ never silently zero — so a timeout or cancellation cannot look free.
 from __future__ import annotations
 
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
 import sqlite3
-from typing import Any, Literal
+from typing import Any, Literal, Mapping
 
 AdmissionMode = Literal["audit_only", "enforced"]
 TerminalStatus = Literal[
@@ -284,6 +284,12 @@ class ReservationRequest:
     idempotency_key: str = ""
     attempt_index: int = 0
     external_id: str = ""
+    #: The request's own claim in **native** non-token units (images, video
+    #: jobs, characters of text). A token bound cannot express these, and
+    #: inventing a token count for them is exactly the confusion the media and
+    #: speech accounting modules forbid. Used only by the shadow evaluator; never
+    #: written to ``ai_reservations``.
+    units: Mapping[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -632,6 +638,18 @@ def reserve(request: ReservationRequest, *, policy: AdmissionPolicy | None = Non
             conn.execute("ROLLBACK")
             raise
 
+    # Shadow policy evaluation: the answer a future admission gate would have
+    # given for this exact dispatch, recorded and otherwise ignored. It runs after
+    # the reservation is committed and excludes that reservation, so the numbers
+    # it reads are the ledger *before* this request and never contain it twice.
+    _record_shadow_decision(
+        request=request,
+        path=path,
+        reservation_id=reservation_id,
+        owner=owner,
+        scope=scope,
+    )
+
     return Admission(
         admitted=True,
         reservation_id=reservation_id,
@@ -641,6 +659,75 @@ def reserve(request: ReservationRequest, *, policy: AdmissionPolicy | None = Non
         used_tokens=used,
         limit_tokens=limit[1] if limit else None,
     )
+
+
+def _record_shadow_decision(
+    *,
+    request: ReservationRequest,
+    path: Path,
+    reservation_id: str,
+    owner: str,
+    scope: str,
+) -> None:
+    """Evaluate the usage policy in shadow mode for this dispatch.
+
+    Never raises and never refuses: shadow verdicts exist to show what an
+    admission gate *would* decide. An unconfigured policy costs one file check.
+    """
+    try:
+        from . import shadow_policy
+        from .usage_policy import SCOPE_INSTALLATION, SCOPE_USER
+        from .usage_policy import load_policy as load_usage_policy
+
+        policy = load_usage_policy()
+        if not policy.configured:
+            return
+
+        def installation_ledgers():
+            from .usage_reporting import installation_ledgers as every_ledger
+
+            return every_ledger()
+
+        decisions = shadow_policy.decide(
+            capability=request.capability,
+            now=datetime.now(timezone.utc).timestamp(),
+            owner_ledgers=[path],
+            installation_ledgers=installation_ledgers,
+            policy=policy,
+            provider=request.provider,
+            model=request.model,
+            bound_input=float(request.bound.input_tokens or 0),
+            bound_output=(
+                None
+                if request.bound.output_tokens is None
+                else float(request.bound.output_tokens)
+            ),
+            units=dict(request.units or {}),
+            owner_id=owner,
+            # The decision's scope states how wide the numbers behind it reach:
+            # installation-wide when a configured limit is, and otherwise the
+            # owner's own ledger. An unowned operation is labelled installation
+            # scope because it is accounted in the deployment ledger.
+            scope=(
+                SCOPE_INSTALLATION
+                if owner == UNOWNED_OWNER
+                or any(item.scope == SCOPE_INSTALLATION for item in policy.limits)
+                else SCOPE_USER
+            ),
+            exclude=[reservation_id],
+        )
+        shadow_policy.record(
+            path=path,
+            reservation_id=reservation_id,
+            decisions=decisions,
+            installation_scope=scope,
+            user_id=owner,
+            capability=request.capability,
+            provider=request.provider,
+            model=request.model,
+        )
+    except Exception:  # noqa: BLE001 - diagnostics must never fail a dispatch
+        logger.debug("Unable to record a shadow policy decision", exc_info=True)
 
 
 class AccountingUnavailable(RuntimeError):

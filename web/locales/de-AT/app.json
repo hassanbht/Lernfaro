@@ -6093,6 +6093,7 @@
   "Saved. The next narration job uses these routes; finished audio is unchanged.": "Gespeichert. Der nächste Sprechauftrag verwendet diese Routen; fertige Audiodateien bleiben unverändert.",
   "Eligibility determined": "Berechtigung bestätigt",
   "Audience eligibility unresolved": "Zielgruppenberechtigung ungeklärt",
+  "No eligibility determination is recorded for this provider. Its terms must be confirmed to cover this product's audience — which includes users under 18 — before this route may narrate.": "Für diesen Anbieter ist keine Zulässigkeitsentscheidung dokumentiert. Seine Bedingungen müssen bestätigen, dass sie die Zielgruppe dieses Produkts abdecken – einschließlich Personen unter 18 Jahren –, bevor diese Route sprechen darf.",
   "The provider's terms were determined not to cover this product's audience, so this route may not narrate.": "Es wurde festgestellt, dass die Bedingungen dieses Anbieters die Zielgruppe dieses Produkts nicht abdecken; diese Route darf daher nicht sprechen.",
   "Before this route can narrate": "Bevor diese Route sprechen kann",
   "A recorded determination is set on the server, not on this page: it cannot be granted by a setting here.": "Eine hinterlegte Entscheidung wird am Server gesetzt, nicht auf dieser Seite: Hier lässt sie sich durch keine Einstellung erteilen.",

@@ -87,6 +87,48 @@ export interface PolicyDimension {
   enforced: boolean;
 }
 
+/** One shadow policy verdict, recorded at a real dispatch boundary. */
+export interface ShadowDecision {
+  created_at: string;
+  dimension: string;
+  unit: string;
+  capability: string;
+  provider: string;
+  model: string;
+  verdict: string;
+  reason_code: string;
+  threshold: number | null;
+  projected: number | null;
+  confirmed: number;
+  estimated: number;
+  reserved: number;
+  held_conservative: number;
+  unsplit: number;
+  enforcement_eligible: boolean;
+  policy_version: number;
+  window_start: string;
+  window_end: string;
+}
+
+/**
+ * How a future admission gate would have treated each dispatch.
+ *
+ * `enforced` is always false: these counts describe decisions that did not
+ * change request admission.
+ */
+export interface ShadowSummary {
+  evaluations: number;
+  verdicts: Record<string, number>;
+  would_admit: number;
+  would_deny: number;
+  indeterminate: number;
+  not_enforceable: number;
+  by_dimension: Record<string, { total: number; verdicts: Record<string, number> }>;
+  recent: ShadowDecision[];
+  enforced: boolean;
+  statement: string;
+}
+
 /** The audit-only view of the organization's configured thresholds. */
 export interface PolicyAudit {
   version: number;
@@ -119,6 +161,7 @@ export interface UsageSummary {
   coverage: Coverage;
   media?: MediaSummary;
   policy?: PolicyAudit;
+  shadow?: ShadowSummary;
 }
 
 export interface UsageRequestRow {

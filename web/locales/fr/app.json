@@ -7525,6 +7525,8 @@
   "Attempts": "Attempts",
   "Attempts recorded": "Attempts recorded",
   "Audience eligibility unresolved": "Audience eligibility unresolved",
+  "No eligibility determination is recorded for this provider. Its terms must be confirmed to cover this product's audience — which includes users under 18 — before this route may narrate.": "Aucune décision d'éligibilité n'est enregistrée pour ce fournisseur. Ses conditions doivent être confirmées comme couvrant le public de ce produit — y compris les utilisateurs de moins de 18 ans — avant que cette route puisse narrer.",
+  "The provider's terms were determined not to cover this product's audience, so this route may not narrate.": "Il a été établi que les conditions de ce fournisseur ne couvrent pas le public de ce produit ; cette route ne peut donc pas narrer.",
   "Back to study plan": "Back to study plan",
   "Back to visual": "Back to visual",
   "Based on limited evidence: fewer than two recorded attempts.": "Based on limited evidence: fewer than two recorded attempts.",

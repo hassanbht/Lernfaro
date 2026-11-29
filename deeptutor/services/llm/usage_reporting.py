@@ -577,8 +577,36 @@ def summary(request: ReportRequest) -> dict[str, Any]:
         )
     report["media"] = _media_section(ledgers, request.window)
     report["policy"] = _policy_section(ledgers, request, now)
+    report["shadow"] = _shadow_section(ledgers, request)
     report["coverage"] = coverage()
     return report
+
+
+def _shadow_section(ledgers: Iterable[LedgerFile], request: "ReportRequest") -> dict[str, Any]:
+    """Shadow policy verdicts recorded for this window.
+
+    Read from the same ledgers the report already opened, so a learner sees only
+    their own decisions (their ledger is the only one read) and an administrator
+    sees the installation's. Nothing here can refuse a request; the counts exist
+    so an operator can see how a future gate would have behaved.
+    """
+
+    try:
+        from . import shadow_policy
+
+        return shadow_policy.summary(
+            ledgers=ledgers,
+            since=float(request.window.start),
+            limit=20,
+        )
+    except Exception:
+        logger.exception("Unable to read shadow policy decisions")
+        return {
+            "evaluations": 0,
+            "verdicts": {},
+            "recent": [],
+            "enforced": False,
+        }
 
 
 def _policy_section(ledgers: Iterable[LedgerFile], request: "ReportRequest", now: float) -> dict[str, Any]:

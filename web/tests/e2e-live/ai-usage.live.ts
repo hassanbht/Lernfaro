@@ -401,6 +401,66 @@ test("C4 the usage policy is presented as audit only", async ({ page }) => {
   await shot(page, "C4-admin-policy-audit");
 });
 
+test("C9 shadow verdicts are shown and enforce nothing", async ({ page }) => {
+  await loginThroughForm(
+    page,
+    WEB,
+    F.accounts.admin.username,
+    F.accounts.admin.password,
+  );
+  await page.goto(`${WEB}/admin/ai-usage`, { waitUntil: "domcontentloaded" });
+
+  const shadow = page.getByTestId("admin-policy-audit-shadow");
+  await expect(shadow).toBeVisible();
+  // The one sentence that must never go missing: a verdict is not a rejection.
+  await expect(page.getByTestId("admin-policy-audit-shadow-status")).toContainText(
+    /no request was refused/i,
+  );
+  await expect(
+    page.getByTestId("admin-policy-audit-shadow-evaluations"),
+  ).toContainText(/\d/);
+  // The fixture's two-image dispatch crosses a limit of one, and a narration
+  // request has no bounded audio duration before it is generated.
+  await expect(page.getByTestId("admin-policy-audit-shadow-would-deny")).toContainText(
+    /[1-9]/,
+  );
+  await expect(
+    page.getByTestId("admin-policy-audit-shadow-indeterminate"),
+  ).toContainText(/[1-9]/);
+  // Native units stay native in a verdict, and no ceiling is promised.
+  await expect(shadow).toContainText(/images|characters|seconds|tokens/i);
+  // The page may say a threshold is *not* a ceiling; it must never promise one.
+  await expect(page.locator("body")).not.toContainText(
+    /remaining guaranteed|guaranteed tokens|your remaining limit/i,
+  );
+  await shot(page, "C9-admin-shadow-verdicts");
+});
+
+test("C9 a learner sees only their own evaluation, in Persian", async ({ page }) => {
+  await loginThroughForm(
+    page,
+    WEB,
+    F.accounts.learner_a.username,
+    F.accounts.learner_a.password,
+  );
+  await page.goto(`${WEB}/settings/ai-usage`, { waitUntil: "domcontentloaded" });
+
+  await expect(page.getByTestId("policy-audit-shadow")).toBeVisible();
+  await expect(page.getByTestId("policy-audit-shadow-status")).toContainText(
+    /no request was refused/i,
+  );
+  // A learner never receives installation-wide aggregation.
+  await expect(page.locator("body")).not.toContainText(new RegExp(F.accounts.learner_b.id));
+
+  await page.evaluate(() => {
+    window.localStorage.setItem("deeptutor-language", "fa-IR");
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("policy-audit-shadow")).toContainText(/ارزیابی سایه/);
+  await expect(page.getByTestId("policy-audit-shadow-status")).toContainText(/رد نشد/);
+  await shot(page, "C9-learner-shadow-persian");
+});
+
 test("C3 administrator sees media units and they stay out of token totals", async ({
   page,
 }) => {

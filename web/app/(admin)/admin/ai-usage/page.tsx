@@ -798,6 +798,7 @@ export default function AdminAiUsagePage() {
       {summary?.policy ? (
         <PolicyAuditCard
           policy={summary.policy}
+          shadow={summary.shadow}
           locale={locale}
           testId="admin-policy-audit"
           t={t}

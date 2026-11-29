@@ -312,6 +312,7 @@ def test_an_unpriced_production_job_sends_nothing():
     assert error.value.code == "budget_unconfigured"
 
 
+@pytest.mark.asyncio
 async def test_a_disabled_gate_refuses_before_any_socket_is_opened():
     """The gate is a pre-request check: the transport is never even constructed."""
 
@@ -330,6 +331,7 @@ async def test_a_disabled_gate_refuses_before_any_socket_is_opened():
     assert error.value.code == "pilot_disabled"
 
 
+@pytest.mark.asyncio
 async def test_the_route_reaches_the_wire_body_unchanged():
     """MOCKED transport: asserts the request we would send, not real speech.
 
@@ -478,6 +480,7 @@ def _admin(monkeypatch, *, is_admin: bool) -> None:
     )
 
 
+@pytest.mark.asyncio
 async def test_reading_the_routes_is_admin_only(monkeypatch):
     from fastapi import HTTPException
 
@@ -489,6 +492,7 @@ async def test_reading_the_routes_is_admin_only(monkeypatch):
     assert error.value.status_code == 403
 
 
+@pytest.mark.asyncio
 async def test_writing_the_routes_is_admin_only(monkeypatch):
     from fastapi import HTTPException
 
@@ -548,6 +552,7 @@ def test_the_api_response_never_contains_a_credential(monkeypatch):
     assert isinstance(gemini["credential_present"], bool)
 
 
+@pytest.mark.asyncio
 async def test_validation_is_a_pure_check_without_a_network_call(monkeypatch):
     from deeptutor.api.routers import settings as settings_router
 
@@ -567,6 +572,7 @@ async def test_validation_is_a_pure_check_without_a_network_call(monkeypatch):
     assert result["results"][0]["reason_key"] == "unsupportedVoice"
 
 
+@pytest.mark.asyncio
 async def test_saving_through_the_api_persists_only_valid_table(monkeypatch, tmp_path):
     from deeptutor.api.routers import settings as settings_router
 
@@ -638,6 +644,7 @@ def test_a_saved_route_is_the_configured_route_the_readiness_report_resolves(mon
     assert stage["voice_source"] == "configured"
 
 
+@pytest.mark.asyncio
 async def test_the_stored_voice_and_style_reach_the_wire_body(monkeypatch, tmp_path):
     """MOCKED transport: the request is asserted, not the speech.
 

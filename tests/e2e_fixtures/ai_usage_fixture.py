@@ -458,10 +458,16 @@ def _seed_usage_policy() -> dict[str, Any]:
         {
             "version": 1,
             "mode": "audit_only",
+            # Deliberately shaped so the four shadow verdicts all occur from the
+            # fixture's own dispatches, without writing a verdict by hand:
+            # characters fits, two images cross a limit of one, audio tokens are
+            # derived (never enforceable), and audio seconds have no bound before
+            # the audio exists (indeterminate).
             "limits": [
                 {"dimension": "tts_input_characters", "limit": 5000, "window": "daily"},
-                {"dimension": "images_requested", "limit": 3, "window": "daily"},
+                {"dimension": "images_requested", "limit": 1, "window": "daily"},
                 {"dimension": "tts_audio_tokens", "limit": 1000, "window": "daily"},
+                {"dimension": "tts_audio_seconds", "limit": 60, "window": "daily"},
             ],
         }
     )
@@ -490,11 +496,14 @@ def seed() -> dict[str, Any]:
         dispatch_result = {"unavailable": f"{type(exc).__name__}: {exc}"[:300]}
     completed = dispatch_result.get("completed")
     timed_out = dispatch_result.get("timed_out")
+    # Configured *before* the dispatches below, so each one is evaluated in shadow
+    # mode as it reserves. The dashboard then reads verdicts the accounting path
+    # really produced rather than rows written for the occasion.
+    policy = _seed_usage_policy()
     cases = _seed_accounting_cases(LEARNER_A, learner_id)
     embedding_cases = _seed_embedding_cases(LEARNER_A, learner_id)
     media_cases = _seed_media_cases(LEARNER_A, learner_id)
     narration_cases = _seed_narration_cases(LEARNER_A, learner_id)
-    policy = _seed_usage_policy()
 
     # Totals are the ledger's, not this call's delta: the browser reads the whole
     # ledger, and a second seed must not make the dashboard disagree with it.

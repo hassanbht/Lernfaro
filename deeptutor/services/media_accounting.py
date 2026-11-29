@@ -294,6 +294,13 @@ def begin_media_dispatch(
     The reservation exists for the lifecycle (admission, dispatch intent,
     idempotent settlement), while the media row carries the native unit.
     """
+    # The native unit this dispatch is known to involve, carried to the shadow
+    # policy evaluator on the reservation request. It never becomes a token
+    # count: an image is not 1000 tokens, and a job is not zero.
+    native = dict(units or {})
+    if not native and unit_name and units_requested:
+        native = {str(unit_name): float(units_requested)}
+
     request = reservations.ReservationRequest(
         capability=capability,
         provider=provider,
@@ -308,6 +315,7 @@ def begin_media_dispatch(
             kind="media_units",
         ),
         idempotency_key=dispatch_key or f"media:{uuid.uuid4().hex}",
+        units=native,
     )
     try:
         admission = reservations.reserve(request)

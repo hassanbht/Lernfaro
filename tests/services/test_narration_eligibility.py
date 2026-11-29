@@ -255,6 +255,7 @@ def test_the_report_repeats_no_credential_value():
 # --- the adapter refuses too ------------------------------------------------
 
 
+@pytest.mark.asyncio
 async def test_a_production_request_is_refused_without_a_determination():
     """No transport is supplied, so a network attempt would raise a different error."""
 
@@ -267,6 +268,7 @@ async def test_a_production_request_is_refused_without_a_determination():
     assert error.value.code == "provider_not_eligible"
 
 
+@pytest.mark.asyncio
 async def test_eligibility_reads_the_map_the_settings_came_from(monkeypatch):
     """A developer's shell must not be able to approve a test's route.
 
@@ -285,6 +287,7 @@ async def test_eligibility_reads_the_map_the_settings_came_from(monkeypatch):
     assert error.value.code == "provider_not_eligible"
 
 
+@pytest.mark.asyncio
 async def test_a_recorded_determination_moves_the_refusal_past_eligibility():
     """With the determination present, the *next* gate is the one that refuses.
 
@@ -303,6 +306,7 @@ async def test_a_recorded_determination_moves_the_refusal_past_eligibility():
     assert error.value.code == "budget_unconfigured"
 
 
+@pytest.mark.asyncio
 async def test_an_unresolved_determination_sends_nothing_at_all():
     """Not "refused with an error" as a proxy — the transport is counted."""
 
@@ -328,6 +332,7 @@ async def test_an_unresolved_determination_sends_nothing_at_all():
     assert requests == []
 
 
+@pytest.mark.asyncio
 async def test_a_prohibited_determination_sends_nothing_at_all():
     """ "Somebody decided no" must be as hard a stop as "nobody has decided"."""
 
@@ -485,9 +490,13 @@ def test_every_locale_bundle_carries_the_eligibility_copy():
         "Eligibility determined",
         "Audience eligibility unresolved",
         (
+            # The wording the settings section actually renders. It states the
+            # audience includes people under 18, which is the fact a prompt
+            # approving this route has to consider; the copy is asserted against
+            # the component below so the bundle cannot drift from it again.
             "No eligibility determination is recorded for this provider. Its terms "
-            "must be confirmed to cover this product's audience before this route "
-            "may narrate."
+            "must be confirmed to cover this product's audience — which includes "
+            "users under 18 — before this route may narrate."
         ),
         (
             "The provider's terms were determined not to cover this product's "
@@ -502,6 +511,21 @@ def test_every_locale_bundle_carries_the_eligibility_copy():
     en = json.loads((web / "en" / "app.json").read_text(encoding="utf-8"))
     assert required <= set(en)
 
+    # The reason copy is looked up as ``t(REASON_COPY[issueKey])``: the sentence
+    # is the key. A sentence the section renders but no bundle holds is therefore
+    # untranslatable by construction, which is what let the two long messages
+    # reach administrators in English only. Pin the bundle to the component.
+    section = (
+        Path(__file__).resolve().parents[2]
+        / "web"
+        / "features"
+        / "settings"
+        / "sections"
+        / "NarrationProvidersSettingsSection.tsx"
+    ).read_text(encoding="utf-8")
+    for key in required:
+        assert key in section, f"the bundle carries copy the settings section never renders: {key!r}"
+
     for locale in ("zh", "fa-IR", "de", "de-AT", "uk", "pl", "fr"):
         bundle = json.loads((web / locale / "app.json").read_text(encoding="utf-8"))
         assert required <= set(bundle), f"{locale} is missing the eligibility copy"
@@ -510,6 +534,7 @@ def test_every_locale_bundle_carries_the_eligibility_copy():
         )
 
 
+@pytest.mark.asyncio
 async def test_an_adult_only_deployment_still_sends_no_request():
     """The product decision changes the audience, not the transport's answer.
 
