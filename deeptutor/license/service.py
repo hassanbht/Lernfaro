@@ -146,6 +146,19 @@ class LicenseService:
                 seats_available=0,
                 verified_at=moment,
             )
+        except LicenseError as exc:
+            # A stored license that cannot be read is not a licensed
+            # installation. This is a status, not an exception: the admin
+            # surface must be able to say what is wrong instead of failing with
+            # a 500 while a corrupt file sits on disk.
+            return LicenseRecord(
+                claims=None,
+                status="unlicensed",
+                reason=f"The installed license cannot be read: {exc}",
+                seats_used=self.count_seats(),
+                seats_available=0,
+                verified_at=moment,
+            )
 
         # Cryptographic verification (fail closed).
         try:

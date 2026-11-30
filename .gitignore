@@ -313,3 +313,18 @@ web/.swarm/*
 .vscode/*
 .swarm/*
 tests/local_harness.py
+
+# ============================================
+# Local product-phase scratch and evidence (never committed)
+# ============================================
+/.tmp-*
+/tmp_debug_*.py
+/seed_*.py
+/create_*.py
+/clear_path.py
+/start_backend_*.ps1
+/start-next.bat
+/git_status.txt
+/.cloud-attachments/
+web/.tmp-*
+docs-for-user/e2e-evidence/

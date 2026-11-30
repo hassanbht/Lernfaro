@@ -238,3 +238,29 @@ def test_concurrent_enforce_seat_no_spurious_rejection(
         thread.join()
 
     assert errors == [], errors
+
+
+def test_an_unreadable_stored_license_is_a_status_not_a_crash(
+    license_service, make_artifact, fixed_clock
+):
+    """A corrupt license.json must read as unlicensed, never raise a 500.
+
+    The admin status route turns ``verify()`` straight into JSON; an uncaught
+    parse error there is an HTTP 500 while a broken file sits on disk, which is
+    the worst of both worlds: the operator sees an error and learns nothing.
+    """
+
+    from deeptutor.license.paths import license_path
+
+    license_service.activate(make_artifact(), now=fixed_clock.now())
+    assert license_service.verify().status == "valid"
+
+    license_path().write_text("{not json", encoding="utf-8")
+    record = license_service.verify()
+    assert record.status == "unlicensed"
+    assert record.claims is None
+    assert "cannot be read" in record.reason
+
+    # A valid artifact can still replace the broken file.
+    restored = license_service.activate(make_artifact(), now=fixed_clock.now())
+    assert restored.status == "valid"

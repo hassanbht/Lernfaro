@@ -63,6 +63,7 @@ from deeptutor.multi_user.device_credentials import (
     list_device_credentials,
     revoke_device_credential,
 )
+from deeptutor.license.service import SeatLimitReached
 from deeptutor.multi_user.identity import get_user_by_id
 from deeptutor.multi_user.learning_access import learning_policy_for_user
 from deeptutor.multi_user.models import AccountPreset
@@ -2129,7 +2130,16 @@ def _create_admin_user(
 
     _refuse_child_oriented_preset(body.preset)
 
-    add_user(body.username, body.password, preset=body.preset)
+    try:
+        add_user(body.username, body.password, preset=body.preset)
+    except SeatLimitReached as exc:
+        # A full licence is a client-visible refusal, not a server fault. The
+        # identity layer raises this inside the store lock, so translating it
+        # here keeps the message and leaves the lock semantics untouched.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "seat_limit_reached", "message": str(exc)},
+        ) from exc
     created = next(
         (item for item in list_users() if item.get("username") == body.username),
         None,
