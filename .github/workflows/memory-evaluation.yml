@@ -20,6 +20,12 @@ on:
 permissions:
   contents: read
 
+# Isolated runtime home: the guard in tests/_home_guard.py refuses to run a
+# test suite that would fall back to the checkout's real data/ tree.
+env:
+  DEEPTUTOR_TEST_ROOT: ${{ runner.temp }}
+  DEEPTUTOR_HOME: ${{ runner.temp }}/memory-evaluation-home
+
 jobs:
   offline:
     runs-on: ${{ matrix.os }}

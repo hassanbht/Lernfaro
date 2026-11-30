@@ -299,7 +299,7 @@ export default function AdminUsersPage() {
     );
 
   return (
-    <div className="h-screen overflow-y-auto bg-[var(--background)] px-4 py-10 [scrollbar-gutter:stable]">
+    <div className="h-screen overflow-y-auto overflow-x-hidden bg-[var(--background)] px-4 py-10 [scrollbar-gutter:stable]">
       <div className="mx-auto max-w-3xl">
         {/* Header */}
         <div className="mb-8">
@@ -310,7 +310,10 @@ export default function AdminUsersPage() {
             <ArrowLeft size={16} />
             {t("Back")}
           </Link>
-          <div className="flex items-start justify-between gap-4">
+          {/* Stack on a phone, side by side from sm up: the action group is
+              `shrink-0` deliberately (its labels must not squeeze), so the row
+              itself has to wrap instead of pushing the page sideways. */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
             <div>
               <h1 className="font-serif text-xl font-semibold text-[var(--foreground)]">
                 {t("User Management")}
@@ -319,7 +322,7 @@ export default function AdminUsersPage() {
                 {t("Manage registered accounts")}
               </p>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
               <Link
                 href="/admin/ai-usage"
                 data-testid="admin-ai-usage-link"
@@ -499,7 +502,13 @@ export default function AdminUsersPage() {
               </button>
             </div>
           ) : (
-            <table className="w-full text-sm">
+            <div
+              className="overflow-x-auto"
+              role="region"
+              aria-label={t("Users")}
+              tabIndex={0}
+            >
+              <table className="w-full min-w-[42rem] text-sm">
               <thead>
                 <tr className="border-b border-[var(--border)] text-left text-xs text-[var(--muted-foreground)] uppercase tracking-wider">
                   <th className="w-12 px-5 py-3">
@@ -713,7 +722,8 @@ export default function AdminUsersPage() {
                   );
                 })}
               </tbody>
-            </table>
+              </table>
+            </div>
           )}
         </div>
 

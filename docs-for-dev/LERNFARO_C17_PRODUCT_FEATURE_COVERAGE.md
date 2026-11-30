@@ -68,10 +68,10 @@ Evidence root: `D:\AI\release-validation\c17\evidence`
 
 | Feature | Source | Test ID | Level | Expected | Actual | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| Student home / assigned course | `web/app/(workspace)/learning` | sweep `learning` | L1 | page renders for a learner | rendered, no error boundary | PARTIAL |
-| Adaptive practice surface | `web/app/(workspace)/learning/adaptive-practice`, `routers/adaptive.py` | sweep `adaptive-practice` | L1 | page renders | rendered | PARTIAL |
-| Answer submission, correct/incorrect, progress update, adaptive next step | `learning/practice.py`, `routers/mastery_practice.py` | — | — | mastery changes only through the learning service | **not driven in C17** (no attempt lifecycle) | NOT_TESTED |
-| Restart-safe progress | `learning/*` | J2–J4 (course state only) | L3 | progress survives | course/lesson state survived; learner progress not asserted | PARTIAL |
+| Student home / assigned course | `web/app/(workspace)/learning` | sweep `learning`; C17-R1 L1 | L1 | page renders for a learner; real objective offered | rendered; `course_22447a540b67443e / m0_kp0` offered to the learner | PASS (C17-R1) |
+| Adaptive practice surface | `web/app/(workspace)/learning/adaptive-practice`, `routers/adaptive.py` | sweep `adaptive-practice`; C17-R1 L3–L12 | L1+L2 | page renders; a real attempt can be started | rendered; session `status: awaiting_answer` | PASS (C17-R1) |
+| Answer submission, correct/incorrect, progress update, adaptive next step | `learning/practice.py`, `routers/mastery_practice.py` | C17-R1 L7–L15 | L2 | mastery changes only through the learning service, exactly as reported | wrong: graded, truth revealed, **no mastery claim**; correct: mastery advanced by the product-reported delta; adaptive next returned | PASS (C17-R1) |
+| Restart-safe progress | `learning/*` | C17-R1 V1–V3 | L3 | session, attempt and grade survive a restart | all three retained after backend restart; learner B still denied | PASS (C17-R1) |
 | No unauthorized mastery updates | `learning/tests/test_policy.py` | `pytest deeptutor/learning/tests` | unit | mastery authority enforced | **1441 passed** | PASS |
 
 ## E — Guided practice and Visual Tutor
@@ -79,10 +79,11 @@ Evidence root: `D:\AI\release-validation\c17\evidence`
 | Feature | Source | Test ID | Level | Expected | Actual | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | Permitted lesson opens | `routers/course_factory.py` learner | C5 | L2 | readable without keys | 200, no keys | PASS |
-| Guided learning surface renders | `web/app/(workspace)/learning/mastery` | sweep `mastery` | L1 | renders | rendered | PARTIAL |
-| Visual tutor surface renders | `web/app/(utility)/tutor` | sweep `tutor` | L1 | renders | rendered | PARTIAL |
-| Guided assistance / visual explanation / source-linked help | `capabilities/mastery`, `routers/tutor.py` | — | — | grounded answer with citations | **not driven** (would need a live learner turn) | NOT_TESTED |
-| Invalid generation handling | `routers/tutor.py` | — | — | sanitized refusal | not driven | NOT_TESTED |
+| Guided learning surface renders | `web/app/(workspace)/learning/mastery` | sweep `mastery`; C17-R1 T5/T9 | L1+L2 | renders; a guided turn and guided practice can start | guided turn answered; guided practice started from an element | PASS (C17-R1) |
+| Visual tutor surface renders | `web/app/(utility)/tutor` | sweep `tutor`; C17-R1 T7/T8 | L1+L2 | renders; visual explanation produced | rendered; visual produced by local rendering | PASS (C17-R1) |
+| Guided assistance / visual explanation / source-linked help | `capabilities/mastery`, `routers/tutor.py` | C17-R1 T3–T6, T11–T12 | L2 | grounded answer with citations, no claim of source scope when none exists | context carried the seeded `photosynthesis.pdf`; `no_source_scope` reported honestly; learner B `404` | PASS (C17-R1) |
+| Invalid generation handling | `routers/tutor.py` | — | — | sanitized refusal | not driven (deterministic fake upstream could emit invalid output) | NOT_TESTED |
+| Turn timeout / cancellation during tutoring | `routers/tutor.py`, session runtime | — | — | cancelled turn leaves no mastery change | not driven | NOT_TESTED |
 | No media-generation claim | — | — | — | do not claim generated media | visual tutor is a local visualization; no media generation was claimed | PASS (statement only) |
 
 ## F — Provider and model management
@@ -106,7 +107,7 @@ Evidence root: `D:\AI\release-validation\c17\evidence`
 | Unknown / held / released usage | `usage_ledger.py` | G5 | L2 | 0 unknown, 0 held on success | 0 / 0 | PASS |
 | Learner usage report + privacy | `routers/ai_usage.py` | G6, G7, G8 | L2 | own numbers only | learner sees 0, no author data | PASS |
 | Administrator installation report | `routers/ai_usage.py` | dashboard pass | L1+L2 | real settled numbers | 288 tokens / 16 requests, by model and provider | PASS |
-| Reconciliation surface | `web/app/(admin)/admin/ai-usage` | screenshot | L1 | tab exists | "Reconciliation" tab rendered | PARTIAL (tab not driven) |
+| Reconciliation surface | `web/app/(admin)/admin/ai-usage` | C17-R1 B9, R5/R6/R8 | L1+L2 | review is idempotent; unsafe release unavailable; learners refused | review applied once, no duplicate effect; release unavailable; learner 403/404 | PASS (C17-R1) |
 | Embedding / image / video / narration units | `services/embedding`, `services/media_accounting.py` | — | — | separate units | not exercised (no such dispatch in scope) | NOT_TESTED |
 | Timeout holds, cancellation, restart recovery, idempotency | `usage_ledger.py`, `session/usage_recovery.py` | — | — | conservative hold, no double settle | covered by unit suites (`tests/services/llm`, 952 passed); not driven end to end in C17 | PARTIAL |
 
@@ -175,10 +176,17 @@ Evidence root: `D:\AI\release-validation\c17\evidence`
 
 | Status | Groups |
 | --- | --- |
-| PASS (whole group) | A (one NOT_TESTED row: logout), B, C (one PARTIAL), G (core), H (core), L |
-| PASS with PARTIAL sub-features | F, J |
-| PARTIAL | D (surfaces render, attempt lifecycle not driven), E (surfaces render, tutoring not driven), I (seat limit yes, install ID/profile no), K (isolation yes, concurrency no) |
-| NOT_TESTED | adaptive attempt lifecycle, guided/visual tutoring turns, licence issuing, upgrade path |
+| PASS (whole group) | A (one NOT_TESTED row: logout), B, C (one PARTIAL), **D (C17-R1: attempt lifecycle driven)**, **H (core, C17-R1)**, L |
+| PASS with PARTIAL sub-features | F, G (all core rows now driven), J |
+| PARTIAL | **E (guided/visual turns driven; invalid provider output and timeout/cancellation not)**, I (seat limit yes, install ID/profile no), K (isolation yes, concurrency no) |
+| NOT_TESTED | tutor invalid-output / timeout-cancellation paths, licence issuing, upgrade path |
+
+The **C17-R1** markers above are the rows this phase actually drove, with evidence
+in `D:\AI\release-validation\c17r1\evidence` (`learner-attempt.json`,
+`learner-verify.json`, `tutor-journey.json`, `ai-usage-suite.log`). C17's PARTIAL
+rows were not upgraded on the strength of rendering; each was re-run against the
+real backend and an isolated home, and the rows that still lack a real interaction
+remain NOT_TESTED.
 
 No group is marked PASS on the strength of a single representative test: every
 PASS row above names the request that produced it. The NOT_TESTED rows are the

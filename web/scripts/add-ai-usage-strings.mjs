@@ -65,6 +65,14 @@ const en = {
   held: "conservatively held",
   reserved: "reserved (in flight)",
   released: "released",
+  // Outsider statuses the ledger can report; without these the Persian page
+  // fell back to English for every value in the status distribution (C17-R1).
+  failed: "failed",
+  ambiguous: "ambiguous",
+  cancelled: "cancelled",
+  "timed out": "timed out",
+  "released undispatched": "released undispatched",
+  "not attempted": "not attempted",
   "No requests in this period.": "No requests in this period.",
   "No requests recorded yet.": "No requests recorded yet.",
   "No requests recorded for this filter.": "No requests recorded for this filter.",
@@ -179,6 +187,12 @@ const de = {
   held: "vorsichtig einbehalten",
   reserved: "reserviert (in Bearbeitung)",
   released: "freigegeben",
+  failed: "fehlgeschlagen",
+  ambiguous: "uneindeutig",
+  cancelled: "storniert",
+  "timed out": "Zeitüberschreitung",
+  "released undispatched": "freigegeben ohne Versand",
+  "not attempted": "nicht versucht",
   "No requests in this period.": "Keine Anfragen in diesem Zeitraum.",
   "No requests recorded yet.": "Noch keine Anfragen erfasst.",
   "No requests recorded for this filter.": "Keine Anfragen für diesen Filter.",
@@ -251,6 +265,8 @@ const fa = {
   Previous: "قبلی",
   Next: "بعدی",
   Overview: "نمای کلی",
+  completed: "تکمیل‌شده",
+  Capability: "قابلیت",
   "Request history": "تاریخچه درخواست‌ها",
   Reconciliation: "تطبیق",
   "Confirmed input tokens": "توکن ورودی تأییدشده",
@@ -292,6 +308,12 @@ const fa = {
   held: "نگه‌داشته‌شده محتاطانه",
   reserved: "رزروشده (در جریان)",
   released: "آزادشده",
+  failed: "ناموفق",
+  ambiguous: "مبهم",
+  cancelled: "لغوشده",
+  "timed out": "زمان‌منقضی",
+  "released undispatched": "آزادشده بدون ارسال",
+  "not attempted": "تلاش‌نشده",
   "No requests in this period.": "در این بازه درخواستی نیست.",
   "No requests recorded yet.": "هنوز درخواستی ثبت نشده است.",
   "No requests recorded for this filter.": "برای این فیلتر درخواستی ثبت نشده است.",
@@ -350,23 +372,50 @@ const fa = {
   "{{from}}–{{to}} of {{total}}": "{{from}}–{{to}} از {{total}}",
 };
 
-const LOCALES = { en, de, "fa-IR": fa };
+// Parity is strict for zh (missing keys fail the check) and de-AT inherits the
+// German wording, so both get the new status tokens too.
+const zh = {
+  failed: "失败",
+  ambiguous: "不确定",
+  cancelled: "已取消",
+  "timed out": "已超时",
+  "released undispatched": "已释放未发送",
+  "not attempted": "未尝试",
+};
+
+const deAT = {
+  failed: "fehlgeschlagen",
+  ambiguous: "uneindeutig",
+  cancelled: "storniert",
+  "timed out": "Zeitüberschreitung",
+  "released undispatched": "freigegeben ohne Versand",
+  "not attempted": "nicht versucht",
+};
+
+const LOCALES = { en, de, "fa-IR": fa, zh, "de-AT": deAT };
 
 let changed = 0;
 for (const [lng, strings] of Object.entries(LOCALES)) {
   const file = path.join(ROOT, "locales", lng, `${NS}.json`);
   const data = JSON.parse(fs.readFileSync(file, "utf8"));
   let added = 0;
+  let repaired = 0;
   for (const [key, value] of Object.entries(strings)) {
     if (!(key in data)) {
       data[key] = value;
       added += 1;
+    } else if (data[key] === en[key] && value !== en[key]) {
+      // A key that exists with its English value is an untranslated placeholder,
+      // not a deliberate choice. Skipping those is how "Overview" and "completed"
+      // shipped in English on the Persian dashboard (C17-R1).
+      data[key] = value;
+      repaired += 1;
     }
   }
-  if (added > 0) {
+  if (added + repaired > 0) {
     fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, "utf8");
-    changed += added;
-    console.log(`${lng}: +${added}`);
+    changed += added + repaired;
+    console.log(`${lng}: +${added} added, ${repaired} repaired`);
   } else {
     console.log(`${lng}: up to date`);
   }

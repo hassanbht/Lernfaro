@@ -43,6 +43,16 @@ permissions:
   contents: read
 
 # Keep Linux runners on the LTS supported by the pinned browser toolchain.
+#
+# Every test run must declare an isolated runtime home. Without one DeepTutor
+# falls back to the working directory and uses the checkout's data/ tree, which
+# is how the C17 acceptance run wrote test rows into a developer's real store.
+# tests/_home_guard.py refuses a missing or unsafe home; these values satisfy it
+# for the whole workflow.
+env:
+  DEEPTUTOR_TEST_ROOT: ${{ runner.temp }}
+  DEEPTUTOR_HOME: ${{ runner.temp }}/pytest-home
+
 jobs:
   desktop:
     name: Desktop Shell (${{ matrix.os }})

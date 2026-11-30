@@ -18,10 +18,17 @@ home. Four courses were created there at `2026-11-30T17:56:46Z`
 (`course_factory.sqlite3`: `c-9f7bbf0b28da`, `c-cdde68f1a8ce`, `c-1517a7d4c594`,
 `c-a463761b5a70`), and `chat_history.db` / `usage.sqlite3` were touched.
 
-**Impact.** 4 synthetic courses in a personal dev install; no user, ledger,
-session or knowledge-base record was created or lost. The same run also inherited
-the home's synthetic licence (`ST-JOURNEY-002`, `max_users: 2`), which turned into
-6 *test* failures — see F6.
+**Impact.** 4 synthetic courses in a personal dev install. The same run also
+inherited the home's synthetic licence (`ST-JOURNEY-002`, `max_users: 2`), which
+turned into 6 *test* failures — see F6.
+
+> **Correction (C17-R1).** The claim that no ledger or session record was lost was
+> wrong. A read-only audit found that `chat_history.db` and `usage.sqlite3` were
+> **replaced** at 17:42Z and 17:44Z — inside the C17 learning-suite run and before
+> the 17:56Z multi-user run — losing 110 sessions / 215 messages / 1,576 turn
+> events and the 174-call November ledger, and leaving a foreign October ledger in
+> its place. The four-course correction still verifies exactly. See
+> `LERNFARO_C17R1_DATA_ISOLATION_AUDIT.md`. Nothing was restored.
 
 **Correction.** Both databases were copied to `evidence/product-db-backup/`
 (`course_factory.sqlite3.bak`, `usage.sqlite3.bak`), exactly those four rows were
@@ -45,10 +52,15 @@ here rather than quietly fixed, because the same mistake is easy to repeat.
   (evidence: `screens/admin-users-narrow.png`).
 - **Impact:** an administrator on a phone must scroll sideways to read a user's
   role; the last column is not reachable without horizontal scrolling.
-- **Not fixed here:** the fix is a layout change in a product UI surface that no
+- **Not fixed in C17:** the fix is a layout change in a product UI surface that no
   other C17 evidence depends on, and choosing between "compact the table" and
-  "stack the row into cards" is a design decision. Recorded for the UI follow-up.
-- **Status:** OPEN (severity: low, mobile-only).
+  "stack the row into cards" is a design decision.
+- **Fixed in C17-R1:** page root contained (`overflow-x-hidden`), table in its own
+  `overflow-x-auto` region with `min-w-[42rem]`, header stacked below `sm`. 0 px of
+  document scroll at 375/402/768/1280, table scrolls internally, all four columns
+  and the Add-user action present. 15/15 browser checks + 2/2 live Playwright
+  regression (`admin-ui.live.ts`); screenshots inspected.
+- **Status:** FIXED (C17-R1).
 
 ### D2 — two Persian strings are not localized on the installation usage page
 
@@ -59,7 +71,11 @@ here rather than quietly fixed, because the same mistake is easy to repeat.
   `screens-gateway/gw-admin-ai-usage-persian.png`).
 - **Impact:** cosmetic but visible in a released language; the layout itself is
   correct, so this is a missing key, not an RTL defect.
-- **Status:** OPEN (severity: low, i18n).
+- **Fixed in C17-R1:** keys added to `locales/fa-IR/app.json` (`Overview` →
+  `نمای کلی`, `completed` → `تکمیل‌شده`) plus the six ledger status values, mirrored
+  into de/de-AT/en/zh; parity exit 0; live RTL check sees no English status token.
+  Long explanatory footnotes on that page remain English (separate backlog).
+- **Status:** FIXED (C17-R1) for status labels and headings.
 
 ---
 
@@ -153,12 +169,23 @@ from 17 to 11 failures (the 6 licence-driven ones disappeared).
 
 | Item | Why | Status |
 | --- | --- | --- |
-| `web/tests/e2e-live/ai-usage.live.ts` (21 tests, green in C16) | Its fixture hardcodes `D:\AI\gateway-r8\state.json`; pointing it at the C17 stack would overwrite another phase's evidence, and editing a product test only to run acceptance was rejected | BLOCKED (C17-native browser sweep used instead) |
-| Adaptive-learning attempt lifecycle (answer → correctness → adaptive next step) | Not driven in this phase; no learner turn was submitted | NOT_TESTED |
-| Guided practice / visual tutor generated answers | Not driven; would need a live learner turn | NOT_TESTED |
+| `web/tests/e2e-live/ai-usage.live.ts` (21 tests, green in C16) | C17: fixture hardcoded `D:\AI\gateway-r8\state.json`. **C17-R1: unblocked** — the fixture now takes env/state-file configuration (no historical path), and `next start` got `NEXT_PUBLIC_API_BASE`; **21 passed, 0 failed, 0 skipped** against the real backend + frontend with an isolated home | PASS (C17-R1) |
+| Adaptive-learning attempt lifecycle (answer → correctness → adaptive next step) | C17: not driven. **C17-R1: driven** — 21/21 attempt checks + 6/6 post-restart verify, including incorrect grading without mastery claim, adaptive next step, correct-answer advancement exactly as reported, and learner-B denial | PASS (C17-R1) |
+| Guided practice / visual tutor generated answers | C17: not driven. **C17-R1: driven** — 13/13 (grounded guided turn, local visual rendering, cross-user denial, no mastery change) | PASS (C17-R1) |
+| Tutor invalid provider output; turn timeout / cancellation | Not driven in either phase; the deterministic fake upstream could produce both | NOT_TESTED (C17-R1 remaining) |
 | Licence issuing / install-ID stability / deployment-profile switching | Out of scope by instruction (never create or modify a customer licence) | NOT_TESTED |
 | Product version upgrade path | No newer product release exists to upgrade to | NOT_TESTED |
 | Concurrent provider dispatch storm | `test_admission_integration` needs POSIX multi-process and fails identically on baseline | NOT_TESTED (environmental) |
+
+## §6a C17-R1 re-test of the eleven multi-user failures
+
+Isolated rerun (`DEEPTUTOR_HOME` under `c17r1\home`): **181 passed, 2 failed**.
+Nine of the eleven pass once the home/licence is isolated (fixture configuration,
+not product behaviour); the two `test_kb_move` cases fail inside `shutil.copy2` /
+`mkdir` with `[WinError 3]` on paths longer than `MAX_PATH` with
+`LongPathsEnabled=0` — environmental and identical on the untouched baseline. No
+licence limit was raised and no test was skipped. Details:
+`LERNFARO_C17R1_CORRECTIVE_ACCEPTANCE.md` §2.7.
 
 ## §7 Environment notes (not defects, recorded so they are not re-discovered)
 

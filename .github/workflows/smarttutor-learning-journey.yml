@@ -50,6 +50,9 @@ concurrency:
 env:
   PYTHONPATH: ${{ github.workspace }}
   PYTHONIOENCODING: utf-8
+  # Each backend step sets its own DEEPTUTOR_HOME below; the root makes those
+  # paths valid for tests/_home_guard.py, which refuses anything outside it.
+  DEEPTUTOR_TEST_ROOT: ${{ runner.temp }}
 
 jobs:
   frontend-quality:

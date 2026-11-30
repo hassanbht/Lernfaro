@@ -8,6 +8,8 @@
 # Runtime data (knowledge bases, partner workspaces, memory, etc.)
 data/
 /multi-user/
+# Isolated pytest homes created by scripts/run_isolated_tests.py (never data/).
+/.pytest-homes/
 # Developer and agent documentation (upstream) is tracked in docs-for-dev/.
 # This product's own documentation is tracked in docs-for-user/ (see
 # docs-for-user/UPSTREAM_SYNC.md); upstream ignores that folder, this fork does not.

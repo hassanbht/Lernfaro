@@ -7883,5 +7883,12 @@
   "llm_input_tokens": "LLM-Eingabe-Tokens",
   "llm_output_tokens": "LLM-Ausgabe-Tokens",
   "embedding_input_tokens": "Embedding-Eingabe-Tokens",
-  "Reporting period filter": "Zeitraumfilter"
+  "Reporting period filter": "Zeitraumfilter",
+  "Users": "Benutzer",
+  "failed": "fehlgeschlagen",
+  "ambiguous": "uneindeutig",
+  "cancelled": "storniert",
+  "timed out": "Zeitüberschreitung",
+  "released undispatched": "freigegeben ohne Versand",
+  "not attempted": "nicht versucht"
 }

@@ -7519,5 +7519,12 @@
   "video_jobs_submitted": "已提交视频任务",
   "llm_input_tokens": "大模型输入 Token",
   "llm_output_tokens": "大模型输出 Token",
-  "embedding_input_tokens": "嵌入输入 Token"
+  "embedding_input_tokens": "嵌入输入 Token",
+  "Users": "用户",
+  "failed": "失败",
+  "ambiguous": "不确定",
+  "cancelled": "已取消",
+  "timed out": "已超时",
+  "released undispatched": "已释放未发送",
+  "not attempted": "未尝试"
 }

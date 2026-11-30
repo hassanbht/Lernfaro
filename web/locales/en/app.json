@@ -7519,5 +7519,12 @@
   "video_jobs_submitted": "Video jobs submitted",
   "llm_input_tokens": "LLM input tokens",
   "llm_output_tokens": "LLM output tokens",
-  "embedding_input_tokens": "Embedding input tokens"
+  "embedding_input_tokens": "Embedding input tokens",
+  "Users": "Users",
+  "failed": "failed",
+  "ambiguous": "ambiguous",
+  "cancelled": "cancelled",
+  "timed out": "timed out",
+  "released undispatched": "released undispatched",
+  "not attempted": "not attempted"
 }

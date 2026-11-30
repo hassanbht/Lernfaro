@@ -37,11 +37,47 @@ SLOW_MODEL = "lernfaro-r8-idle"
 #: turns it into a real timed-out dispatch rather than a fabricated row.
 MODEL_MAPPING = {FLOW_MODEL: FLOW_MODEL, SLOW_MODEL: SLOW_MODEL}
 
-STATE_FILE = Path("D:/AI/gateway-r8/state.json")
+#: The gateway this suite dispatches through is supplied by the harness that
+#: owns the run, never read from a historical project directory. Two forms:
+#: ``E2E_GATEWAY_BASE_URL`` + ``E2E_GATEWAY_KEY``, or ``E2E_GATEWAY_STATE_FILE``
+#: naming a JSON object with ``gateway_base_url`` and ``gateway_key``. There is
+#: deliberately no default path: a missing configuration must fail loudly here
+#: rather than silently target another phase's gateway.
+GATEWAY_URL_ENV = "E2E_GATEWAY_BASE_URL"
+GATEWAY_KEY_ENV = "E2E_GATEWAY_KEY"
+GATEWAY_STATE_ENV = "E2E_GATEWAY_STATE_FILE"
+RECEIPTS_URL_ENV = "E2E_RECEIPTS_URL"
 
 
 def _state() -> dict[str, Any]:
-    return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    """Gateway endpoint and synthetic credential for this run.
+
+    The credential is read from the harness environment and never printed; the
+    only thing that can leak it is a traceback, and nothing here formats it.
+    """
+
+    base = (os.getenv(GATEWAY_URL_ENV) or "").strip()
+    key = (os.getenv(GATEWAY_KEY_ENV) or "").strip()
+    if base and key:
+        return {
+            "gateway_base_url": base,
+            "gateway_key": key,
+            "fake_upstream_receipts": (os.getenv(RECEIPTS_URL_ENV) or "").strip(),
+        }
+    path = (os.getenv(GATEWAY_STATE_ENV) or "").strip()
+    if path:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not data.get("gateway_base_url") or not data.get("gateway_key"):
+            raise SystemExit(
+                f"{path} does not contain gateway_base_url and gateway_key."
+            )
+        return data
+    raise SystemExit(
+        "The AI usage suite dispatches through the pinned gateway and needs its "
+        f"endpoint. Set {GATEWAY_URL_ENV} and {GATEWAY_KEY_ENV}, or "
+        f"{GATEWAY_STATE_ENV} to a JSON file containing gateway_base_url and "
+        "gateway_key."
+    )
 
 
 def _catalog(active: str) -> dict[str, Any]:
@@ -533,6 +569,7 @@ def seed() -> dict[str, Any]:
     return {
         "accounts": accounts,
         "ledger": str(ledger),
+        "receipts_url": str(_state().get("fake_upstream_receipts") or ""),
         "dispatch": {
             "completed": completed,
             "timed_out": timed_out,

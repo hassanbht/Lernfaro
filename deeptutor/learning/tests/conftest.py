@@ -18,6 +18,21 @@ from tests.multi_user.conftest import (  # noqa: F401
     seed_user,
 )
 
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Refuse to run without an isolated runtime home.
+
+    This suite is collected on its own by CI and by developers, so it needs the
+    same policy as ``tests/``: no home means the checkout's real ``data/`` tree.
+    """
+
+    from tests._home_guard import EXIT_REFUSED, HomeIsolationError, enforce_test_home
+
+    try:
+        enforce_test_home()
+    except HomeIsolationError as exc:
+        pytest.exit(f"Refusing to run tests: {exc}", returncode=EXIT_REFUSED)
+
 @pytest.fixture(autouse=True)
 def isolated_license_state(tmp_path, monkeypatch):
     """Keep every learning test independent of the developer's license state.

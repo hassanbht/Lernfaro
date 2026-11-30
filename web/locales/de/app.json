@@ -223,7 +223,7 @@
   "Cream": "Creme",
   "Dark": "Dunkel",
   "Glass": "Glas",
-  "Model": "Model",
+  "Model": "Modell",
   "Provider": "Provider",
   "Port Configuration": "Port-Konfiguration",
   "Backend Port": "Backend-Port",
@@ -7521,5 +7521,12 @@
   "Removed from the course": "Aus dem Kurs entfernt",
   "Needs a decision": "Entscheidung erforderlich",
   "The update was refused. Nothing was changed.": "Die Aktualisierung wurde abgelehnt. Es wurde nichts geändert.",
-  "Reporting period filter": "Zeitraumfilter"
+  "Reporting period filter": "Zeitraumfilter",
+  "Users": "Benutzer",
+  "failed": "fehlgeschlagen",
+  "ambiguous": "uneindeutig",
+  "cancelled": "storniert",
+  "timed out": "Zeitüberschreitung",
+  "released undispatched": "freigegeben ohne Versand",
+  "not attempted": "nicht versucht"
 }

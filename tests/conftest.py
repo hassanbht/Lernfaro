@@ -14,6 +14,24 @@ from deeptutor.core.capability_protocol import CapabilityManifest, TurnCapabilit
 from deeptutor.core.context import Attachment, UnifiedContext
 from deeptutor.runtime.stream_bus import StreamBus
 
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Refuse to run without an isolated runtime home.
+
+    Runs before collection, so a refusal happens before any fixture or worker can
+    open a database. Without ``DEEPTUTOR_HOME`` the runtime home is the working
+    directory, which for ``pytest`` is the checkout — the Product's real
+    ``data/`` tree. That is exactly what happened in C17; the policy lives in
+    ``tests/_home_guard.py`` and is shared with the packaging-level suites.
+    """
+
+    from tests._home_guard import EXIT_REFUSED, HomeIsolationError, enforce_test_home
+
+    try:
+        enforce_test_home()
+    except HomeIsolationError as exc:
+        pytest.exit(f"Refusing to run tests: {exc}", returncode=EXIT_REFUSED)
+
 # ---------------------------------------------------------------------------
 # Multi-user legacy migration guard
 # ---------------------------------------------------------------------------
