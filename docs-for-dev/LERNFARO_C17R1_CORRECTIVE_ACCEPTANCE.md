@@ -13,7 +13,8 @@ Repository: `D:\Project\DeepTutor-Product`, branch
 | --- | --- |
 | Starting commit (C17 final) | `0f2887741b2953a2010475bed0acae5db7e650cd` |
 | C17 source commit (security patches) | `aeae180214595aa09d2afc5b70ce4c59f551500d` — reachable, ancestor of HEAD |
-| C17-R1 final commit | `a86595f299738ef0024304801c1ae61416f52513` (local only, not pushed) |
+| C17-R1 corrective commit | `de3d3638cd6b51946a50033646d7399cbb27a97f` (local only, not pushed) |
+| C17-R1 documentation commit | the commit that records this line, one ahead of the corrective commit; it changes no source, only this SHA |
 
 Evidence root: `D:\AI\release-validation\c17r1\evidence`, isolated homes under
 `D:\AI\release-validation\c17r1\home`.
