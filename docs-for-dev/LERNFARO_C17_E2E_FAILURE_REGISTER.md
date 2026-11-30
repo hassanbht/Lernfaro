@@ -1,0 +1,184 @@
+# Phase 1J.3-C17 — Failure register
+
+Every entry is something that did not go as intended in this phase. They are kept
+separate by cause, because "the test was wrong", "the product is wrong" and "this
+machine cannot run it" call for different work.
+
+Evidence root: `D:\AI\release-validation\c17\evidence`.
+
+---
+
+## §1 Phase incidents (caused by this acceptance run)
+
+### F3 — test records written into the product's real data home
+
+**What happened.** The first `pytest tests/multi_user` run was started without
+`DEEPTUTOR_HOME`, so the suite resolved the product's default (repository) data
+home. Four courses were created there at `2026-11-30T17:56:46Z`
+(`course_factory.sqlite3`: `c-9f7bbf0b28da`, `c-cdde68f1a8ce`, `c-1517a7d4c594`,
+`c-a463761b5a70`), and `chat_history.db` / `usage.sqlite3` were touched.
+
+**Impact.** 4 synthetic courses in a personal dev install; no user, ledger,
+session or knowledge-base record was created or lost. The same run also inherited
+the home's synthetic licence (`ST-JOURNEY-002`, `max_users: 2`), which turned into
+6 *test* failures — see F6.
+
+**Correction.** Both databases were copied to `evidence/product-db-backup/`
+(`course_factory.sqlite3.bak`, `usage.sqlite3.bak`), exactly those four rows were
+deleted (125 → 121 courses), `PRAGMA integrity_check` = `ok`, and zero rows from
+that time window remain. Every subsequent run used `c17\home-pytest`, verified by
+re-running `tests/multi_user` in isolation (F6).
+
+**Prevention.** Never run this product's pytest suite without an explicit
+`DEEPTUTOR_HOME`; the C17 scripts now pass one for every invocation. Documented
+here rather than quietly fixed, because the same mistake is easy to repeat.
+
+---
+
+## §2 Product defects found (open)
+
+### D1 — administrator users page overflows at a 402 px viewport
+
+- **Where:** `web/app/(admin)/admin/users`, measured at 402×874.
+- **Measured:** `documentElement.scrollWidth` 571 px vs viewport 402 px → **169 px
+  of horizontal overflow**; the role column and row actions are pushed off-screen
+  (evidence: `screens/admin-users-narrow.png`).
+- **Impact:** an administrator on a phone must scroll sideways to read a user's
+  role; the last column is not reachable without horizontal scrolling.
+- **Not fixed here:** the fix is a layout change in a product UI surface that no
+  other C17 evidence depends on, and choosing between "compact the table" and
+  "stack the row into cards" is a design decision. Recorded for the UI follow-up.
+- **Status:** OPEN (severity: low, mobile-only).
+
+### D2 — two Persian strings are not localized on the installation usage page
+
+- **Where:** `web/app/(admin)/admin/ai-usage`, locale `fa-IR`.
+- **Observed:** the active tab renders as **"Overview"** in Latin script, and the
+  request-status line renders as **"16 completed"** — only the number is Persian.
+  Everything else on the page is correctly RTL Persian (evidence:
+  `screens-gateway/gw-admin-ai-usage-persian.png`).
+- **Impact:** cosmetic but visible in a released language; the layout itself is
+  correct, so this is a missing key, not an RTL defect.
+- **Status:** OPEN (severity: low, i18n).
+
+---
+
+## §3 Defects found and corrected during the phase
+
+### D3 — adopting the replay fix broke the product's SDK client stubs
+
+- **What happened.** The first version of `_sanitize_chat_client()` read
+  `client.chat.completions.create` unconditionally, as upstream does. Three
+  existing product tests stub the SDK with objects that have no `chat` attribute,
+  so `_build_openai_client` raised `AttributeError`:
+  `test_agentic_client_does_not_force_responses_for_azure`,
+  `test_agentic_client_forced_chat_completions_beats_auto_responses`,
+  `test_agentic_client_passes_disable_ssl_http_client`.
+- **Why it matters.** This is exactly the class of regression a blind cherry-pick
+  introduces: the upstream commit is correct in upstream's test world and wrong in
+  this product's.
+- **Correction.** The wrapper now resolves the chain defensively and returns the
+  client untouched when it has no callable `chat.completions.create`, so client
+  construction semantics never change. Re-verified: those files plus both new test
+  files pass (24/24), and the affected suite dropped from 18 to 16 failures with
+  no new ones.
+
+### D4 — the storage fix alone still failed under concurrent renames on Windows
+
+- **What happened.** With upstream's unique-staging-file change applied, 24
+  concurrent writes to one attachment target still raised
+  `PermissionError: [WinError 5]` from `os.replace`.
+- **Why it matters.** The upstream fix removes the *staging-file collision* but
+  assumes the final rename is a wait-and-swap. It is not on Windows, and this
+  product runs on Windows.
+- **Correction.** Added a bounded retry (40 × 10 ms) around `os.replace` for
+  `PermissionError` only; every other `OSError` still propagates. The test that
+  found it now passes for the right reason.
+
+---
+
+## §4 Harness corrections (the test was wrong, not the product)
+
+| # | Harness assumption | Reality | Fix |
+| --- | --- | --- | --- |
+| H1 | Citations sit inline on each concept (`concept["evidence"]`) | Evidence is a revision-level collection referenced by `evidence_ids` | Read `revision["evidence"]` |
+| H2 | A practice draft answers `{id, status, questions}` | It answers `{batch: {status, generation.validation}, drafts: [...]}` | Read the envelope; assert `accepted == proposed == len(drafts)` |
+| H3 | Malformed output returns an HTTP error | The product records a **failed batch** and answers 201 with `error_code` | Assert `batch.status: generation_failed` and that no draft was added |
+| H4 | A ledger count for "today" equals this run's dispatches | The window is the whole UTC day and includes earlier runs | Compare the **delta** against receipts (3 == 3) |
+| H5 | Receipts carry a correlation id | get-tok forwards the request but not the correlation header, so `request_id` is null | Assert `auth: present`, `response_format: json_object`, `prompt_chars > 0` instead |
+| H6 | Changing the *product's* active model could test invalid output | That trips the approval gate (`approved_model_mismatch`) and proves nothing about validation | Keep the approved model and route the **gateway key** to a misbehaving fixture |
+| H7 | `pytest --timeout=300` is available | `pytest-timeout` is not installed | Drop the flag |
+| H8 | A fresh isolated home is enough to run `tests/multi_user` | Two modules need `data/user/settings/main.yaml` | Copy settings into the isolated home |
+
+---
+
+## §5 Pre-existing failures (baseline-identical, not caused here)
+
+Established by running the same tests in a **disposable worktree at the
+authoritative HEAD** (`f2df331b9`), then removing that worktree.
+
+| Suite | Baseline (`f2df331b9`, unmodified) | Patched tree | Classification |
+| --- | --- | --- | --- |
+| `tests/multi_user` (6 affected modules) | **11 failed, 172 passed** | identical 11 failures, 943 passed overall in the isolated full run | pre-existing |
+| `tests/services/llm` | not re-run in full at baseline | **16 failed, 952 passed, 21 errors** — 8 admission-integration, 2 enforcement-readiness, 2 copilot, 1 claude-code, 2 provider-pool | environmental (see below) |
+| `deeptutor/learning/tests` | — | **1441 passed** | green |
+| `tests/core` | — | **3 failed** (`test_exec_tool_runs_python_via_sandbox`, `test_exec_tool_compiles_cpp`, one more exec case), 386 passed | environmental: no sandbox/compiler toolchain on this machine; matches the C16 known-failure list |
+| `tests/services/storage` | — | green | green |
+
+The 11 `tests/multi_user` failures: `test_account_presets` (3), `test_audience`
+(2), `test_kb_move` (2), `test_learning_surface_map` (1), `test_owner_path_service`
+(2), `test_partner_access` (1). One representative traceback is
+`MissingIdentityError: No authenticated identity is bound to this operation` —
+these fixtures expect an identity/home wiring that this machine's environment
+does not supply. They reproduce byte-for-byte on the untouched HEAD, so they are
+not C17 regressions and were **not** "fixed" by weakening them.
+
+The `tests/services/llm` errors are
+`ValueError: the admission authority must not live inside an owner ledger tree` at
+fixture setup — an installation-authority path guard interacting with the test
+home on this machine, not with the code paths C17 changed.
+
+### F6 — the repository's synthetic licence constrained the tests
+
+The repository data home carries `ST-JOURNEY-002` (`max_users: 2`, features
+course_factory/adaptive_learning/visual_tutor, signed, `kid: journey-key-2`).
+Tests that inherit that home hit `generation_not_licensed` when creating a third
+account. **This is licensing working correctly**; the C17 homes carry no licence
+and are unlimited. Re-running with an isolated home reduced `tests/multi_user`
+from 17 to 11 failures (the 6 licence-driven ones disappeared).
+
+---
+
+## §6 Blocked / not executed, with reasons
+
+| Item | Why | Status |
+| --- | --- | --- |
+| `web/tests/e2e-live/ai-usage.live.ts` (21 tests, green in C16) | Its fixture hardcodes `D:\AI\gateway-r8\state.json`; pointing it at the C17 stack would overwrite another phase's evidence, and editing a product test only to run acceptance was rejected | BLOCKED (C17-native browser sweep used instead) |
+| Adaptive-learning attempt lifecycle (answer → correctness → adaptive next step) | Not driven in this phase; no learner turn was submitted | NOT_TESTED |
+| Guided practice / visual tutor generated answers | Not driven; would need a live learner turn | NOT_TESTED |
+| Licence issuing / install-ID stability / deployment-profile switching | Out of scope by instruction (never create or modify a customer licence) | NOT_TESTED |
+| Product version upgrade path | No newer product release exists to upgrade to | NOT_TESTED |
+| Concurrent provider dispatch storm | `test_admission_integration` needs POSIX multi-process and fails identically on baseline | NOT_TESTED (environmental) |
+
+## §7 Environment notes (not defects, recorded so they are not re-discovered)
+
+| Note | Detail |
+| --- | --- |
+| E1 | `next start` warns that the build uses `output: standalone`. The served frontend works (307 → `/login`, pages render, all checks above). Same note as C16. |
+| E2 | The historical `deeptutor` container is `unhealthy` (its environment predates the production security gate). Owned by another project; **not** stopped, not pruned, and not used by this product's native runtime. |
+| E3 | The model-approval contract requires `DEEPTUTOR_COURSE_FACTORY_APPROVED_MODEL` **and** `DEEPTUTOR_COURSE_FACTORY_LANGUAGES` in addition to the provider: an approval is an operator declaration, not just an active catalog model. The first gateway run failed with `approved_model_missing` because of this — correct behaviour, wrong harness config. |
+| E4 | A port collision during setup produced two backends on 8418 (one failed to bind inside its own log). Resolved by killing only the recorded PID and restarting through `start-backend.sh`; the final listener is owned by the script's pidfile. |
+| E5 | Docker was not running at the start of the phase. It was started (Docker Desktop) to run the pinned get-tok stack, and its pre-existing `deeptutor*` containers came up with it. They were left untouched. |
+
+## §8 Remaining unsupported capabilities (unchanged by C17)
+
+1. **Hard quota enforcement** — the shadow layer is audit-only; nothing in this
+   phase enabled or weakened it.
+2. **Commercial billing guarantees** — a local fake upstream proves routing,
+   settlement and accounting, not commercial provider semantics or price accuracy.
+3. **Desktop packaging** — not built, not evaluated, not required by this
+   deployment profile; this is why the v1.7.4 signing rotation does not apply.
+4. **MCP OAuth grant refresh** — upstream improved it; the product does not use it
+   in its release path, so adopting it would be unverified change.
+5. **`v1.7.2`–`v1.7.4` feature migration** — deferred as a scoped phase; see
+   `LERNFARO_C17_UPSTREAM_COMPARISON.md` §7.

@@ -33,6 +33,8 @@ import logging
 import os
 from pathlib import Path
 import shutil
+import tempfile
+import time
 from typing import Protocol, runtime_checkable
 from urllib.parse import quote
 
@@ -100,6 +102,26 @@ class AttachmentStore(Protocol):
         Used by the static router to serve files; remote-storage backends can
         return ``None`` and the router will then fall back to a redirect.
         """
+
+
+def _replace_with_retry(source: Path, target: Path, *, attempts: int = 40) -> None:
+    """Rename into place, tolerating a concurrent replacement of the same target.
+
+    Two uploads of one attachment id are allowed and the last writer wins, but on
+    Windows a rename onto a destination another thread is replacing at that moment
+    fails with a sharing/permission error rather than waiting. Retry briefly so a
+    concurrent write is not reported as a failed upload; any other OSError (a full
+    disk, a missing parent, a lock held by another process) still propagates.
+    """
+
+    for attempt in range(attempts):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.01)
 
 
 class LocalDiskAttachmentStore:
@@ -176,17 +198,21 @@ class LocalDiskAttachmentStore:
     @staticmethod
     def _write_sync(target: Path, data: bytes) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
-        # Atomic-ish write: write to .tmp then rename. Avoids exposing a
-        # half-written file via the static handler.
-        tmp = target.with_suffix(target.suffix + ".tmp")
+        # Atomic-ish write: write to a staging file then rename, so a concurrent
+        # reader never sees a half-written attachment through the static handler.
+        # The staging name must be unique per call: a fixed ".tmp" suffix let two
+        # uploads of the same target replace or delete each other's staging file,
+        # which could persist a truncated attachment or fail the write outright.
+        tmp: Path | None = None
         try:
-            with tmp.open("wb") as fh:
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as fh:
+                tmp = Path(fh.name)
                 fh.write(data)
-            os.replace(tmp, target)
+            _replace_with_retry(tmp, target)
         finally:
-            if tmp.exists():
+            if tmp is not None:
                 try:
-                    tmp.unlink()
+                    tmp.unlink(missing_ok=True)
                 except OSError:
                     pass
 
