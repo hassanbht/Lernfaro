@@ -23,6 +23,7 @@ Nothing was pushed. No paid provider was called. Hard quotas remain off.
 | --- | --- |
 | Branch | `product/phase-0.5-preserve-product-layer` |
 | Starting HEAD | `f2df331b9f4e758e4cb8becbd955b4a278ff106b` (verified before any work) |
+| Final HEAD | the tip of this branch, a docs-only commit on top of **`aeae180214595aa09d2afc5b70ce4c59f551500d`** — the code commit that carries the two adopted fixes, their tests and these reports. Both local only, not pushed; `git log --oneline -2` shows the pair. |
 | Tracked tree at start | clean (0 modified) |
 | Preserved untracked files | **875** at start, **877** at end (the 2 new test files are the only addition) |
 | Restore/backup tags | untouched (`product-pre-c13-0f4e2629e`) |
