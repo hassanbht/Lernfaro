@@ -74,3 +74,36 @@ or claiming commercial billing accuracy.
 **C16 verdict:** the release candidate can be opened, operated and walked by its owner.
 One capability moved from BLOCKED to READY_WITH_LIMITATIONS without touching any
 authorization rule. Manual acceptance remains the owner's evidence, not this matrix's.
+
+---
+
+# C18 — product audit, licence acceptance and GitHub synchronization
+
+Status vocabulary for this section is the C18 one: **PASS**, **PARTIAL**,
+**BLOCKED**, **NOT_TESTED**. Source: `D:\Project\DeepTutor-Product` at
+`5151478fc` (C17-R2 head), evidence under `D:\AI\release-validation\c18`.
+
+| Gate | Verdict | Basis |
+| --- | --- | --- |
+| A. Product history preserved | **PASS** | 4,587 commits intact, no reset/rebase/force; pre-push bundle verified complete |
+| B. Existing Product user data untouched | **PASS** | tests ran on isolated homes; the live store hashes are unchanged since the C17-R2 snapshot |
+| C. Licence management verified end to end | **PASS** | `tests/license` 96/96; live L1–L18 run (see `LERNFARO_C18_LICENSE_ACCEPTANCE.md`); one real defect found and fixed (corrupt `license.json` produced a 500 instead of a fail-closed status) |
+| D. Sub2API status established accurately | **PASS (classification)** | **PLANNED**: only a `gateway_type` label exists, no adapter, no compliance gate (`LERNFARO_C18_SUB2API_COMPATIBILITY.md`) |
+| E. Gateway integration functional | **PASS** | `tests/services/test_ai_gateway.py` 9/9; C16/C17 live gateway runs unchanged |
+| F. Product learning capabilities retain acceptance | **PASS** | C17-R2 evidence stands: AI Usage 21/21, admin UI 2/2, tutor error paths 29/29, multi-user 954/954, security 6/6; C18 smoke re-reads course, practice, adaptive, usage and licence on one backend |
+| G. Pre-push security/history audit | **PASS** | 35,392 blobs scanned: 0 private keys, 0 PAT/AWS/Slack/Google tokens; 3 `sk-` matches are upstream-public example values; `HEAD` tree clean; `.gitignore` extended |
+| H. Correct GitHub repository identified | **PASS** | `https://github.com/hassanbht/Lernfaro` (private, empty) authorised by the owner; historical `origin` = `hassanbht/SmartTutor` (private, SSH alias broken) |
+| I. GitHub synchronization completed safely | **PASS** | fast-forward-only push of the Product branch and `main` to an empty private repository; no force, no default-branch overwrite |
+| J. Local and remote history verified | **PASS** | remote HEAD equals the local SHA for both branches; local `origin/*` refs untouched |
+| K. Prohibited actions avoided | **PASS** | no paid provider, no hard quota, no licence change, no Sub2API consent, no push to HKUDS/DeepTutor |
+
+New status rows for the capability table above: `Sub2API` is **PLANNED**;
+`Existing licensing functionality` moves from **READY_WITH_LIMITATIONS** to
+**READY** for the verified scope (activation, verification, entitlements, seats,
+restart, backup/restore, admin display, refusal paths), with commercial
+enforcement still off by design.
+
+**C18 verdict:** the Product is auditable, its licence engine is verified, its
+custom features are intact, and the authoritative history can be synchronized to
+its private GitHub destination without secrets or history loss. Normal Product
+development may continue on this branch.
