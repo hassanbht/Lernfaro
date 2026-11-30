@@ -269,8 +269,12 @@ def _rebase_llamaindex_paths(
             or any(part.is_symlink() for part in path_parts)
         ):
             raise WorkspaceError("An indexed image cannot be copied safely.")
+        # A 64-character directory name costs 63 characters of every moved asset
+        # path. Windows still uses MAX_PATH by default, and a realistic workspace
+        # path plus this digest overflows it, so the staging directory uses a
+        # 16-character prefix — the image file name still disambiguates.
         digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
-        asset = Path(".index_assets") / digest / image.name
+        asset = Path(".index_assets") / digest[:16] / image.name
         _snapshot(image, stage / asset.parent)
         copied_images[value] = str(target / asset)
         return copied_images[value]

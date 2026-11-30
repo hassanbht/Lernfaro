@@ -197,6 +197,87 @@ licence limit was raised and no test was skipped. Details:
 | E4 | A port collision during setup produced two backends on 8418 (one failed to bind inside its own log). Resolved by killing only the recorded PID and restarting through `start-backend.sh`; the final listener is owned by the script's pidfile. |
 | E5 | Docker was not running at the start of the phase. It was started (Docker Desktop) to run the pinned get-tok stack, and its pre-existing `deeptutor*` containers came up with it. They were left untouched. |
 
+## §9 C17-R2 corrective pass
+
+### F7 — the Product data home was rolled back to the C13 archive
+
+The C17-R1 audit could prove the replacement and its window but not its content.
+C17-R2 identified it: the live `chat_history.db`, `usage.sqlite3`, the 121
+courses and 15 of the 17 mastery paths are **the `product-data-c13.tar.gz`
+archive state**, the same artifact restored into `D:\AI\tmp\c14-restore` on
+2026-11-29. All 50 ledger rows are value-identical, and the course id set is
+121/121. The home was rolled back, apparently through a supported restore
+routine, in the 2026-11-29 15:25Z → 2026-11-30 17:42Z window; the executing
+command is still unidentified. Nothing was restored. Full evidence and the
+three owner decisions: `LERNFARO_C17R2_DATA_RECOVERY_AUDIT.md` and
+`LERNFARO_C17R2_RECOVERY_DECISION_FA.md`.
+
+### D4 — the admission-authority path guard rejected every Windows temp path
+
+`admission_authority._validated_path` refused any path containing a `users`
+component, which on Windows is `C:\Users\<name>\…` — i.e. every pytest temporary
+directory. It failed closed, but it made 30 `tests/services/llm` cases
+unrunnable and it did not express the actual invariant ("not inside
+`data/users/<owner>/user`").
+
+Fixed narrowly: the guard now matches the ledger shape structurally, checks both
+the given and the resolved path (so a symlink/junction into a ledger tree is
+still refused), and keeps the `.sqlite3` suffix rule. New tests:
+`tests/services/llm/test_admission_authority_path.py` — profile temp paths
+allowed, product owner tree refused with no file created, `..` traversal
+refused, symlink refused, lookalike names allowed, suffix enforced.
+
+Result: `tests/services/llm` **996 passed, 3 failed** (from 2 428 passed / 13
+failed / 21 errors). The three remaining failures are provider CLI state
+(`claude_code` login, two `github_copilot` model-availability cases), unchanged
+and unrelated.
+
+### D5 — `test_kb_move` overflowed `MAX_PATH` through a 64-character digest
+
+The two failures were real: `kb_move` staged indexed images under
+`.index_assets/<sha256-hex>/<file>`, and a realistic workspace path plus 63
+characters of digest exceeded Windows' default 260-character limit
+(`[WinError 3]`).
+
+Fixed minimally: the staging directory uses a 16-character digest prefix (the
+file name still disambiguates). `tests/multi_user/test_kb_move.py` — **14 passed**
+with a short `--basetemp`. The machine's default pytest temp root
+(`C:\Users\Adak\AppData\Local\Temp\pytest-…`) is still too deep for these two
+fixtures on its own, so the suite is run with a short basetemp; the test itself
+was not weakened or skipped.
+
+### F8 — one AI Usage status label was still English on the Persian dashboard
+
+The C17-R1 localisation added keys for the statuses we knew about. The live
+browser test showed a sixth: the distribution renders `t(status.replace(/_/g,
+" "))`, and `failed_before_dispatch` had no key, so it printed as
+"failed before dispatch" inside an otherwise Persian card.
+
+Fixed in `web/scripts/add-ai-usage-strings.mjs` (+1 key, all five locales) and
+regenerated. `admin-ui.live.ts` is now 2/2 and `i18n:parity` is OK.
+
+### E6 — the Tutor error-path harness was passing for the wrong reason
+
+The first runs reported 19/29 and then 25/29 with T2/T4/T5/T8 green. They were
+not: `start-backend.sh stop` used a pidfile that named an already-exited wrapper
+while the server child kept port 8430, so the "restarted" backend was still on
+the previous model and `/practice/status` answered
+`approved_model_mismatch`. Every failed request was therefore refused before
+dispatch — which the checks read as the expected failure.
+
+The harness now resolves the real listener from `netstat`, kills it, waits for
+the port, and asserts `practice/status.model` equals the scenario model before
+running that scenario. Result: **29/29**, and the review target is real.
+
+### F9 — `test_learning_video` clip test depended on ambient provider settings
+
+The clip-fallback test fabricated a readiness report from
+`probe_readiness()` and then overrode narration, visuals and assembly — but not
+`text_to_video`, which is what `_clip_available()` reads. On a machine whose
+settings hold no text-to-video provider the job was correctly recorded as
+blocked, and the test failed. The fixture now states the entry it mocks; the
+module is 21/21 and `tests/multi_user` is 954/954.
+
 ## §8 Remaining unsupported capabilities (unchanged by C17)
 
 1. **Hard quota enforcement** — the shadow layer is audit-only; nothing in this

@@ -72,6 +72,7 @@ const en = {
   cancelled: "cancelled",
   "timed out": "timed out",
   "released undispatched": "released undispatched",
+  "failed before dispatch": "failed before dispatch",
   "not attempted": "not attempted",
   "No requests in this period.": "No requests in this period.",
   "No requests recorded yet.": "No requests recorded yet.",
@@ -192,6 +193,7 @@ const de = {
   cancelled: "storniert",
   "timed out": "Zeitüberschreitung",
   "released undispatched": "freigegeben ohne Versand",
+  "failed before dispatch": "fehlgeschlagen vor dem Versand",
   "not attempted": "nicht versucht",
   "No requests in this period.": "Keine Anfragen in diesem Zeitraum.",
   "No requests recorded yet.": "Noch keine Anfragen erfasst.",
@@ -313,6 +315,7 @@ const fa = {
   cancelled: "لغوشده",
   "timed out": "زمان‌منقضی",
   "released undispatched": "آزادشده بدون ارسال",
+  "failed before dispatch": "ناموفق پیش از ارسال",
   "not attempted": "تلاش‌نشده",
   "No requests in this period.": "در این بازه درخواستی نیست.",
   "No requests recorded yet.": "هنوز درخواستی ثبت نشده است.",
@@ -380,6 +383,7 @@ const zh = {
   cancelled: "已取消",
   "timed out": "已超时",
   "released undispatched": "已释放未发送",
+  "failed before dispatch": "发送前失败",
   "not attempted": "未尝试",
 };
 
@@ -389,6 +393,7 @@ const deAT = {
   cancelled: "storniert",
   "timed out": "Zeitüberschreitung",
   "released undispatched": "freigegeben ohne Versand",
+  "failed before dispatch": "fehlgeschlagen vor dem Versand",
   "not attempted": "nicht versucht",
 };
 

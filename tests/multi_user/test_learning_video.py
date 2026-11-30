@@ -263,6 +263,11 @@ def test_a_generated_clip_is_published_only_after_validation_and_served_to_its_o
         "narration": {"configured": False, "approved": False, "reason_key": "x"},
         "visuals": {"configured": False, "approved": False, "reason_key": "x"},
         "assembly": {"available": False, "missing": ["ffmpeg", "ffprobe"]},
+        # The clip route gates on this readiness entry, not on the videogen
+        # settings the test also mocks; without it the fallback reads as absent
+        # and the job is blocked, which made the test depend on whatever
+        # provider the machine's settings happened to hold.
+        "text_to_video": {"configured": True, "approved": True, "reason_key": ""},
     }
     monkeypatch.setattr(lv, "probe_readiness", lambda: ready)
     real_validate = lv.validate_generation

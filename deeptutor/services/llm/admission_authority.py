@@ -192,6 +192,22 @@ def installation_authority_path() -> Path:
     )
 
 
+def _inside_owner_ledger_tree(parts: tuple[str, ...]) -> bool:
+    """True for ``…/users/<owner>/user/…`` — the per-owner ledger tree.
+
+    The check is structural, not a search for the word ``users`` anywhere in the
+    path. Windows profile directories (``C:\\Users\\<name>\\AppData\\…``) contain
+    a ``users`` component that has nothing to do with an owner ledger, and
+    refusing those made every temporary database unusable on that platform.
+    """
+
+    lowered = tuple(part.lower() for part in parts)
+    for index, part in enumerate(lowered[:-2]):
+        if part == "users" and lowered[index + 2] == "user" and lowered[index + 1]:
+            return True
+    return False
+
+
 def _validated_path(path: Path | str) -> Path:
     """Refuse a path that points into an owner's ledger tree.
 
@@ -200,11 +216,21 @@ def _validated_path(path: Path | str) -> Path:
     ``data/users/<owner>/user``: those files are the consumption ledger, and an
     admission counter written there would be a second, contradicting record of
     the same thing.
+
+    Both the path as given and its resolved form are checked, so a symlink or
+    junction pointing back into a ledger tree cannot slip past the guard.
     """
 
     target = Path(path)
-    lowered = {part.lower() for part in target.parts}
-    if "users" in lowered:
+    if _inside_owner_ledger_tree(target.parts):
+        raise ValueError(
+            "the admission authority must not live inside an owner ledger tree"
+        )
+    try:
+        resolved = target.resolve()
+    except OSError:  # pragma: no cover - unreadable roots are handled by the OS
+        resolved = target
+    if _inside_owner_ledger_tree(resolved.parts):
         raise ValueError(
             "the admission authority must not live inside an owner ledger tree"
         )

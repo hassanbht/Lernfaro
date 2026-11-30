@@ -7888,5 +7888,6 @@
   "timed out": "زمان‌منقضی",
   "released undispatched": "آزادشده بدون ارسال",
   "failed": "ناموفق",
-  "not attempted": "تلاش‌نشده"
+  "not attempted": "تلاش‌نشده",
+  "failed before dispatch": "ناموفق پیش از ارسال"
 }

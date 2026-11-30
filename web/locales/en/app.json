@@ -7526,5 +7526,6 @@
   "cancelled": "cancelled",
   "timed out": "timed out",
   "released undispatched": "released undispatched",
-  "not attempted": "not attempted"
+  "not attempted": "not attempted",
+  "failed before dispatch": "failed before dispatch"
 }

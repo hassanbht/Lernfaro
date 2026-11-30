@@ -7526,5 +7526,6 @@
   "cancelled": "已取消",
   "timed out": "已超时",
   "released undispatched": "已释放未发送",
-  "not attempted": "未尝试"
+  "not attempted": "未尝试",
+  "failed before dispatch": "发送前失败"
 }

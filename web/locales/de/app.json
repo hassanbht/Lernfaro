@@ -7528,5 +7528,6 @@
   "cancelled": "storniert",
   "timed out": "Zeitüberschreitung",
   "released undispatched": "freigegeben ohne Versand",
-  "not attempted": "nicht versucht"
+  "not attempted": "nicht versucht",
+  "failed before dispatch": "fehlgeschlagen vor dem Versand"
 }
