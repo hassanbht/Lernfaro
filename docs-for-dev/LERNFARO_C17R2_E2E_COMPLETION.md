@@ -6,6 +6,7 @@ live recovery was applied.
 - Repository: `D:\Project\DeepTutor-Product`
 - Branch: `product/phase-0.5-preserve-product-layer`
 - Starting SHA (C17-R1 head): `f1960c7bd971c126ae937ed40bdf96d42e684301`
+- Corrective commit: `3a454d718` (code, tests, locales, this report)
 - Evidence (outside Git): `D:\AI\release-validation\c17r2\evidence`
 - Isolated homes: `D:\AI\release-validation\c17r2\home\{learner,ai-usage,multiuser-fixed,video-fresh2}`
 - Ports owned by C17-R2: backend 8430 / 8431, frontend 3431 (the pre-existing
