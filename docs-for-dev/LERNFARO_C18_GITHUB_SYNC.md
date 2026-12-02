@@ -21,8 +21,10 @@ history.
 Local state before the push:
 
 - branch `product/phase-0.5-preserve-product-layer`, HEAD `5151478fc` at the
-  start of C18 (`0687d9787`/`19094ce05` added by this phase);
-- **48 commits ahead of `origin/main`, 0 behind**;
+  start of C18; this phase added `0687d9787` (licence fixes, README,
+  `.gitignore`), `19094ce05` (inventory, licence acceptance, Sub2API record) and
+  `2faf266ea` (workflow inventory, pushed as the publication point);
+- **51 commits ahead of `origin/main`, 0 behind**;
 - 1,019 commits across all local refs are not reachable from any `origin/*`
   ref — the month of unpushed Product work the owner described;
 - 4,587 commits total, no local tags beyond the upstream release tags and
@@ -95,11 +97,49 @@ perform (the repository was empty). `origin` and `upstream` were not modified.
 
 ### Result
 
-<!--PUSH_RESULT-->
+Both refs were created non-destructively into the empty repository. No
+`--force`, no `--mirror`, no tag push, no deletion.
+
+| Ref | Command | Exit | Result |
+| --- | --- | --- | --- |
+| `refs/heads/product/phase-0.5-preserve-product-layer` | `git push lernfaro product/…:refs/heads/product/…` | 0 | `* [new branch]` |
+| `refs/heads/main` | `git push lernfaro 2faf266ea:refs/heads/main` | 0 | `* [new branch]` (same commit, so `main` matches the product tip exactly) |
+| tags | — | — | **not pushed**: the 93 local tags are upstream release tags plus a pre-C13 recovery tag; none is a Lernfaro release |
+
+`main` is a mirror, not a second line of development: it only ever
+fast-forwards to the product-branch tip, so it can never diverge.
+
+The first attempt was rejected because the `gh` OAuth token lacked the
+`workflow` scope (`refusing to allow an OAuth App to create or update workflow
+’.github/workflows/desktop-notarization-diagnostics.yml’ without ‘workflow’
+scope`). The owner approved the added scope through GitHub’s device flow; the
+same command then succeeded unchanged. No history was rewritten to work around
+the rejection, and no workflow file was altered.
 
 ## 5. Verification after the push
 
-<!--VERIFY_RESULT-->
+Read from the remote, not inferred from the push exit code:
+
+```
+git ls-remote lernfaro
+2faf266ea5d87bf38bec23980c3e4aa483cfd51e	HEAD
+2faf266ea5d87bf38bec23980c3e4aa483cfd51e	refs/heads/main
+2faf266ea5d87bf38bec23980c3e4aa483cfd51e	refs/heads/product/phase-0.5-preserve-product-layer
+```
+
+| Check | Result |
+| --- | --- |
+| Repository | `hassanbht/Lernfaro`, `isPrivate: true`, `isEmpty: false` |
+| Branch SHAs | `main` and the product branch both at `2faf266ea5d87bf38bec23980c3e4aa483cfd51e`, equal to the local HEAD at publication |
+| Default branch | `main` (set explicitly after the push; GitHub had initially adopted the first branch pushed) |
+| Tags on the remote | 0 (`git ls-remote --tags` empty) |
+| README | server-side blob `f5c5f264709f8b53e1274144343d6152d03ae0f5` is byte-identical to the local `README.md` blob |
+| Secrets | `GET /contents/.env` → 404; no database, key or credential file in the tree |
+| Actions | repository Actions enabled; `GET /actions/workflows` still returned `total_count: 0` and `gh run list` was empty at verification time, so no workflow executed on the push. Neither desktop pipeline can trigger from this push shape; they must be disabled once GitHub registers them (§7) |
+
+This record is committed after the publication above, so the tip that follows
+it is the record commit itself (`git log -1` on either branch); the SHAs in the
+table are the reviewed publication point that was verified.
 
 ## 6. Future synchronization
 
@@ -155,9 +195,18 @@ Why nothing fires unintentionally:
 Owner step after publication (no file change, reversible):
 
 ```bash
-gh workflow disable .github/workflows/desktop-release.yml --repo hassanbht/Lernfaro
-gh workflow disable .github/workflows/desktop-notarization-diagnostics.yml --repo hassanbht/Lernfaro
+gh workflow disable "Desktop Release" --repo hassanbht/Lernfaro
+gh workflow disable "Desktop Notarization Diagnostics" --repo hassanbht/Lernfaro
 ```
+
+Status at verification time: **not yet applied.** The workflow files are
+published (the contents API lists all seven), but GitHub's Actions registry for
+the new repository still answered `total_count: 0`, and `gh workflow disable`
+refuses an unregistered workflow (`HTTP 404: workflow … not found on the default
+branch`). The two commands above succeed as soon as GitHub indexes the files;
+running them is the last owner action of this phase. Until then nothing can
+fire from a `main`/product push, because neither desktop workflow is triggered
+by those branches.
 
 Note for the next push: GitHub refuses an OAuth/`gh` credential without the
 `workflow` scope to create or update any file under `.github/workflows/`, which
