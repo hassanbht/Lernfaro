@@ -4,7 +4,7 @@
 
 **A self-hosted, Persian-first learning platform for turning course material into reviewable, adaptive teaching.**
 
-Built on [DeepTutor](https://github.com/HKUDS/DeepTutor) · Private product repository · Python 3.11+ / Node.js 22 LTS
+ Private product repository · Python 3.11+ / Node.js 22 LTS
 
 </div>
 
