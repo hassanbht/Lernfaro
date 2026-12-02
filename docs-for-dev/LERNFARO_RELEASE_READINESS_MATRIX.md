@@ -177,3 +177,36 @@ tests; authenticated discovery on the live install is blocked by that account's
 zero balance rather than by credentials; and browser plus full Course Factory
 acceptance remain open with the exact reason recorded. This is **not** a claim
 of complete Sub2API readiness.
+
+# C19-R2 — Browser E2E, retry safety and deployment readiness
+
+Status vocabulary unchanged (**PASS**, **PARTIAL**, **BLOCKED**,
+**NOT_TESTED**). Baseline `7df350542`; sources
+`LERNFARO_C19R2_SUB2API_BROWSER_E2E.md`,
+`LERNFARO_C19R2_RETRY_ACCOUNTING_AUDIT.md`,
+`LERNFARO_C19R2_TEAM_DEPLOYMENT_READINESS.md`.
+
+| Gate | Verdict | Basis |
+| --- | --- | --- |
+| A. Product source and data preserved | **PASS** | no reset/revert; all runs used isolated homes under `D:\AI\release-validation\c19r2`; live Sub2API row counts unchanged (1/2/2/4) |
+| B. Team build identity verified | **PASS** | team HEAD `8f47de2ca…` unchanged; image `sub2api-team-c19r1:8f47de2ca` still serving `127.0.0.1:18081` (121-table synthetic DB) |
+| C. Administrator browser configuration | **PARTIAL** | real UI: `/settings/connections` → `Add provider` → `Sub2API (Standalone)` → connection form → `POST /api/settings/test-provider` 200 ×3, `PUT /api/settings/draft` 200, `POST /api/settings/apply` 200, `api_key:"***"`; the newly created provider did **not** persist, so model discovery/approval via the form (B8–B11) is **BLOCKED** |
+| D. Full Course Factory E2E | **PARTIAL** | 18 of 20 steps PASS through the real API with a deterministic gateway (create → parse → outline → approve → lesson → publish → practice → ledger → restart); practice-before-publish correctly refused; learner cross-account course access is **BLOCKED** (no such endpoint); reservations attributed to `local-admin` instead of the author |
+| E. Model approval enforced | **PASS** | gate refuses before dispatch with 0 gateway requests; matrix `P19` plus the Course Factory approval path |
+| F. Secret masking and role isolation | **PASS** | `api_key:"***"`, raw key absent from payloads and URLs; learner `GET /api/settings` exposes only `ui` |
+| G. HTTP 429 retry behaviour made safe | **PASS** | root cause `max(2, len(pool))` → one attempt per configured key with no same-key replay; 11 new R1–R9 tests; 67 transport regressions |
+| H. Canonical usage accounting | **PASS** (one gap) | 14/14 provider calls one-per-reservation, `provider_reported`, no duplicate settlement; gap: worker-path attribution (`local-admin`) |
+| I. Licence and Setup Wizard unaffected | **PASS** | `tests/license` + Setup Wizard: **150 passed** this phase; no licence or wizard code touched |
+| J. Backend/frontend/browser regression | **PARTIAL** | backend 11 + 67 + 150 passed; frontend `npm run typecheck` exit 0; production `npm run build` succeeded (58 static pages); ESLint, i18n parity and Playwright **NOT_RUN**; browser journey PARTIAL as above |
+| K. No real OpenAI dispatch | **PASS** | every provider call went to a loopback double or the synthetic team instance; live use limited to a read-only `GET /v1/models` that returns 403 balance |
+| L. No unapproved migration of the live install | **PASS** | live container/image/volumes untouched; synthetic team instance used for all gateway work |
+| M. GitHub Product branch synchronized safely | **PASS** | reviewed diff, secret scan clean, non-force push of `product/phase-0.5-preserve-product-layer`; `main` unchanged; workflows untouched |
+
+**C19-R2 verdict:** the duplicate-dispatch defect is fixed at its cause and
+proven by tests; the Product's real UI can create and test a Sub2API provider
+and keeps its credential masked, but a settings-page commit defect prevents a
+newly added provider from persisting, so the administrator browser journey is
+not complete; the Course Factory path runs end to end through the real API with
+the approved model and conservative accounting, except cross-account course
+access and the worker-path attribution gap. This is **not** a claim of complete
+Sub2API readiness and says nothing about real-provider billing.

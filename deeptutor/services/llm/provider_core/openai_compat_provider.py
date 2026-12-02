@@ -369,7 +369,14 @@ class OpenAICompatProvider(LLMProvider):
         if not self._key_pool:
             return await create(**kwargs)
         api_key = self._key_pool.next()
-        attempts = max(2, len(self._key_pool))
+        # One attempt per configured key. The previous floor of two replayed the
+        # *same* credential after a 429 whenever only one key was configured —
+        # an untracked second dispatch under a single reservation. A 429 does not
+        # prove the upstream did no work, so the Product must not resend on a
+        # key it has already used. Rotating to a *different* key is still
+        # allowed: that key's quota is unrelated to the first, and the rotation
+        # exists for exactly that case.
+        attempts = len(self._key_pool)
         for attempt in range(attempts):
             request = dict(kwargs)
             headers = dict(request.get("extra_headers") or {})
@@ -383,7 +390,12 @@ class OpenAICompatProvider(LLMProvider):
                 self._key_pool.mark_429(api_key)
                 if attempt == attempts - 1:
                     raise
-                api_key = self._key_pool.next()
+                rotated = self._key_pool.next()
+                if rotated == api_key:
+                    # No unused key is left to rotate to; resending the same one
+                    # would be the duplicate dispatch this guard exists to stop.
+                    raise
+                api_key = rotated
         raise RuntimeError("LLM key rotation exhausted")
 
     def _setup_env(self, api_key: str, api_base: str | None) -> None:
