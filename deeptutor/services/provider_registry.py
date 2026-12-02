@@ -151,6 +151,14 @@ PROVIDER_ALIASES = {
     "workbuddy": "codebuddy",
     "claude-code": "claude_code",
     "claudecode": "claude_code",
+    # ``canonical_provider_name`` snake-cases its input before this lookup and
+    # pydantic's generator splits the digits (``sub2api`` -> ``sub_2_api``), so
+    # the spellings an operator types are listed here *and* the compact form is
+    # tried below; no alias table can enumerate every place an underscore can
+    # land.
+    "sub2api": "sub2api_standalone",
+    "sub2api_standalone": "sub2api_standalone",
+    "sub2apistandalone": "sub2api_standalone",
     "lm-studio": "lm_studio",
     "atlas": "atlascloud",
     "atlas_cloud": "atlascloud",
@@ -173,7 +181,12 @@ def canonical_provider_name(name: str | None) -> str | None:
     if not key:
         return None
     key = to_snake(key.replace("-", "_"))
-    return PROVIDER_ALIASES.get(key, key)
+    # The compact form covers the digit splitting ``to_snake`` introduces: the
+    # registry name ``sub2api_standalone`` becomes ``sub_2api_standalone``, and
+    # a stored binding, a URL, and a hand-typed name do not agree on where the
+    # underscores go. Only aliases are listed compactly, so no provider name
+    # resolves differently than it did.
+    return PROVIDER_ALIASES.get(key) or PROVIDER_ALIASES.get(key.replace("_", ""), key)
 
 
 # These Claude families reject explicit temperature and use adaptive thinking.
@@ -235,6 +248,33 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         model_overrides=_OPENAI_REASONING_OVERRIDES,
     ),
     # === Gateways (detected by api_key / api_base, route any model) ========
+    # Sub2API-Standalone (``agent-teams-ai/sub2api-standalone``) is the team's
+    # own subscription-to-API gateway, normally installed beside Lernfaro and
+    # addressed over loopback (``http://127.0.0.1:8080/v1``). It serves the
+    # OpenAI wire protocol on behalf of the upstream accounts it holds, so it
+    # is a gateway for routing and a plain provider for everything else: the
+    # existing ``openai_compat`` transport, the existing model catalog, the
+    # existing approved-model gate and the existing accounting pipeline all
+    # apply unchanged. There is deliberately no Sub2API client, no second
+    # ledger and no get-tok chain in front of it.
+    #
+    # ``is_gateway`` and deliberately *not* ``is_local``, although the default
+    # endpoint is loopback: a request that leaves Lernfaro for this endpoint is
+    # forwarded off the machine to an upstream vendor, so it is not the local
+    # inference that Ollama and llama.cpp perform. Marking it local would let
+    # the production egress allowlist's loopback exemption (see
+    # ``services.security.egress``) approve the data path implicitly. A
+    # production deployment must list ``llm:sub2api_standalone`` explicitly,
+    # which is where its operator acknowledges the upstream terms.
+    ProviderSpec(
+        name="sub2api_standalone",
+        keywords=("sub2api",),
+        env_key="SUB2API_API_KEY",
+        display_name="Sub2API (Standalone)",
+        backend="openai_compat",
+        is_gateway=True,
+        default_api_base="http://127.0.0.1:8080/v1",
+    ),
     ProviderSpec(
         name="openrouter",
         keywords=("openrouter",),

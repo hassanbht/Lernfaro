@@ -107,3 +107,41 @@ enforcement still off by design.
 custom features are intact, and the authoritative history can be synchronized to
 its private GitHub destination without secrets or history loss. Normal Product
 development may continue on this branch.
+
+---
+
+# C19 — Sub2API-Standalone as a native provider
+
+Status vocabulary for this section is the C19 one: **PASS**, **PARTIAL**,
+**BLOCKED**, **NOT_TESTED**. Baseline `cbb6898ea`; sources
+`LERNFARO_C19_SUB2API_ARCHITECTURE.md`,
+`LERNFARO_C19_SUB2API_E2E_ACCEPTANCE.md`,
+`LERNFARO_C19_LOCAL_PROVIDER_READINESS.md`.
+
+| Gate | Verdict | Basis |
+| --- | --- | --- |
+| A. Product source and data preserved | **PASS** | no reset/rebase/force; isolated test homes; no Product data touched |
+| B. Installed Sub2API identity established | **PARTIAL** | container `sub2api`, `weishaw/sub2api:latest` `0.2.26` rev `9494105c…`, published `0.0.0.0:8080`; it is **not** `agent-teams-ai/sub2api-standalone` |
+| C. Native provider on existing infrastructure | **PASS** | one `ProviderSpec` (`sub2api_standalone`) reusing `openai_compat`; no second transport, client or ledger |
+| D. Administrator configuration and masking | **PASS** | provider offered by `_provider_choices()`; catalog save/read; `***` masking |
+| E. Model approval enforced | **PASS** | `resolve_generator()` refuses `approved_model_missing` / `mismatch` / `languages_missing` |
+| F. Deterministic transport acceptance | **PASS** | `tests/services/test_sub2api_provider.py` 22/22; transport proof, not a browser run |
+| G. Adaptive / Guided learning regression | **NOT_TESTED** | no learning-surface change; not rerun in this phase |
+| H. Canonical accounting preserved | **PASS** | no second ledger; provider usage relayed; `reserve → intent → settle` untouched |
+| I. Local Sub2API availability | **BLOCKED** | `/health` 200, `/v1/models` 401; no key available, so authenticated discovery is blocked |
+| J. No unauthorized real OpenAI dispatch | **PASS** | discovery only, unauthenticated; `REAL_UPSTREAM_DISPATCH_ALLOWED = false` |
+| K. Licence system and Setup Wizard intact | **PASS (unchanged)** | neither touched; licence suites not rerun |
+| L. No secrets committed | **PASS** | synthetic test key only, titled test-only; no real key written or printed |
+| M. Push only to the intended branch | **PASS** | non-force push of the Product branch; `main`, `upstream` and `smarttutor` push-protected |
+
+**Superseded status:** the C18 row `D` (`Sub2API is PLANNED`) is superseded for
+provider integration. The old `gateway_type = "sub2api"` label in
+`services/ai_gateway.py` still exists and is still configuration-only, but
+Lernfaro now has a real provider entry, so the capability table row reads
+`Sub2API — READY (provider entry; protocol proof only)`.
+
+**C19 verdict:** the Product can select, configure and verify a Sub2API-Standalone
+endpoint over its own OpenAI-compatible transport, its approved-model gate still
+guards generation, and no real upstream model call, billing claim or compliance
+acceptance was made. A real bounded call and the browser E2E remain open, each
+behind its own authorization.

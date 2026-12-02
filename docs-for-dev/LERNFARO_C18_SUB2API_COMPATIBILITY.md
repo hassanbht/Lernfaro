@@ -1,9 +1,12 @@
 # Lernfaro — C18 Sub2API Compatibility Audit
 
-Status: **PLANNED**. Sub2API is *not* an implemented integration. What exists is a
-single configuration label on the generic OpenAI-compatible gateway; it does not
-constitute a Sub2API adapter, a compliance acknowledgement or a verified
-connection.
+Status: **SUPERSEDED for provider integration by C19**. This audit describes the
+C18 state, where Sub2API was only a configuration label on the generic
+gateway. Since then `deeptutor/services/provider_registry.py` carries a dedicated
+provider entry (`sub2api_standalone`) over the same OpenAI-compatible transport:
+see `docs-for-dev/LERNFARO_C19_SUB2API_ARCHITECTURE.md`. The old
+`gateway_type = "sub2api"` label below still exists and is still
+configuration-only.
 
 Reference: <https://github.com/Wei-Shaw/sub2api>
 

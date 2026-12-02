@@ -26,7 +26,7 @@ This repository is the **authoritative Product**, not a mirror of upstream.
 | --- | --- |
 | Installation & admin | Setup wizard, first-administrator provisioning, organization settings, roles (admin / learner), per-user isolation, bootstrap-token access before the first admin exists |
 | Licence | Ed25519-signed, installation-bound licence (JWS-like artifact), install-id identity, activation/renewal API, deployment profiles, seat ceiling, feature entitlements, grace period, admin UI, fail-closed verification |
-| AI integration | Native OpenAI-compatible providers, installation AI gateway (`direct` / `tokenrouter`; `sub2api` accepted as a gateway type only — the dedicated Sub2API integration is **PLANNED**, not implemented: see `docs-for-dev/LERNFARO_C18_SUB2API_COMPATIBILITY.md`), model catalogue, model approval per purpose, masked installation secrets, structured-output validation |
+| AI integration | Native OpenAI-compatible providers, installation AI gateway (`direct` / `tokenrouter`; legacy `sub2api` gateway label), Sub2API-Standalone as a dedicated provider entry (`sub2api_standalone`) over the same OpenAI-compatible transport: see `docs-for-dev/LERNFARO_C19_SUB2API_ARCHITECTURE.md`, model catalogue, model approval per purpose, masked installation secrets, structured-output validation |
 | Course Factory | Source ingestion (PDF/whole book), outline generation, lesson drafts and approval, revisioned courses, practice authoring, publication |
 | Learning | Adaptive Learning (mastery paths, events, recommendations), Guided Practice, grounded tutor (`/api/tutor/context`), Visual Tutor (provider-independent local rendering), knowledge bases |
 | Accounting | AI usage ledger with reserved / confirmed / estimated / released capacity, reconciliation, admin and learner dashboards, CSV export, no hard-quota enforcement |
@@ -68,8 +68,8 @@ the in-container ports in `data/user/settings/system.json`.
   masked as `********`.
 - **Gateway**: an installation may route model calls through a local or remote
   OpenAI-compatible gateway; the   accepted types are `direct`, `tokenrouter`
-  (get-tok) and `sub2api` (configuration only; the dedicated integration is
-  planned, not implemented). URLs must be HTTPS unless
+  (get-tok), and the dedicated `sub2api_standalone` provider entry (see
+  `docs-for-dev/LERNFARO_C19_SUB2API_ARCHITECTURE.md`). URLs must be HTTPS unless
   loopback, and literal private/link-local IPs are refused.
 - **Licence**: `POST /api/settings/license/activate` with a signed artifact;
   `GET /api/settings/license` reports status and entitlements. Private signing
