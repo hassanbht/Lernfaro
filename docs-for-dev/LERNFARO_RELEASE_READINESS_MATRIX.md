@@ -1,5 +1,42 @@
 # Lernfaro release readiness matrix
 
+## C20-R3B — isolated accepted-image rehearsal
+
+**BLOCKED_DOCKER_BUILD** at the bounded inspection: the existing accepted-source
+build and older recovery build were both alive; no accepted image existed.
+No duplicate build or live replacement was launched. Rehearsal data restore and
+durable backup verify; 16/16 SQLite integrity checks passed on each copied tree.
+Authentication, migrations, native-provider browser acceptance and restart
+remain untested pending build completion. C: disk space was critically low.
+See the three `LERNFARO_C20R3_*` rehearsal/data/runbook documents. Live upgrade
+approval is premature.
+
+## C20 — real Sub2API qualification (2026-12-02)
+
+**BLOCKED** for live model qualification: the observed Product runtime has no
+configured Sub2API connection or credential, and its backend is unhealthy.
+Unauthenticated discovery returned 401 `API_KEY_REQUIRED`; no authenticated
+discovery or live inference was performed. All twelve model IDs remain manual
+owner-reported candidates. The Wei-Shaw gateway is healthy but binds all host
+interfaces. Synthetic transport and accounting evidence does not establish live
+capabilities or billing. The proposed bounded live tests require separate owner
+approval and resolved dispatch/budget controls. See
+`LERNFARO_C20_REAL_SUB2API_READINESS.md`,
+`LERNFARO_C20_MODEL_CAPABILITY_MATRIX.md`, and
+`LERNFARO_C20_BOUNDED_LIVE_TEST_PLAN.md`.
+
+### C20-R2 deployment reconciliation
+
+**BLOCKED** for local credential configuration and authenticated discovery: the
+long-lived `lernfaro-r5` deployment is an older source build, lacks native
+`sub2api_standalone` support and retains the pre-C19-R2 single-key retry policy.
+The authorized local recovery build was still running when inspected; the old
+production-mode container remains unhealthy. Existing data has a twice-verified
+backup and should be rehearsed on a copy before any accepted-Product upgrade.
+No Gateway key, discovery or generation was attempted. See
+`LERNFARO_C20R2_DEPLOYMENT_RECONCILIATION.md` and
+`LERNFARO_C20R2_SAFE_UPGRADE_PLAN.md`.
+
 Status vocabulary, applied strictly: **READY** means implemented, tested from the
 authoritative checkout and exercised end to end. **READY_WITH_LIMITATIONS** means it works
 for the shipped scope with a named gap. **BLOCKED** means a gate or missing contract stops
