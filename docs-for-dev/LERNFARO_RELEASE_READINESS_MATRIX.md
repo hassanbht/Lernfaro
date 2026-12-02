@@ -145,3 +145,35 @@ endpoint over its own OpenAI-compatible transport, its approved-model gate still
 guards generation, and no real upstream model call, billing claim or compliance
 acceptance was made. A real bounded call and the browser E2E remain open, each
 behind its own authorization.
+
+# C19-R1 — Team identity, authenticated discovery and E2E acceptance
+
+Status vocabulary unchanged (**PASS**, **PARTIAL**, **BLOCKED**,
+**NOT_TESTED**). Baseline `ed87c2bf8`; sources
+`LERNFARO_C19R1_TEAM_SUB2API_IDENTITY.md`,
+`LERNFARO_C19R1_PRODUCT_E2E_ACCEPTANCE.md`,
+`LERNFARO_C19R1_LOCAL_SECURITY.md`.
+
+| Gate | Verdict | Basis |
+| --- | --- | --- |
+| A. Product and live data preserved | **PASS** | Product settings untouched (mtimes 2026-10-25 / 2026-11-09); Sub2API row counts identical before/after (1/2/2/4); container digest and start time unchanged; `pg_dump` taken |
+| B. Team Sub2API source identity verified | **PASS** | `D:\Project\sub2api-standalone`, origin `agent-teams-ai/sub2api-standalone`, HEAD `8f47de2ca2b7d1ab7e596188869c8521526dd241`, branch `main`, only `D deploy/.env.example` dirty |
+| C. No unsafe replacement of the live install | **PASS** | live container never restarted or replaced; team build ran in project `c19r1`, port 18081, synthetic DB (121 tables), distinct volumes |
+| D. Authenticated model discovery | **BLOCKED** | auth succeeds (401 → 403), both stored keys refused with `INSUFFICIENT_BALANCE`, owner balance `0.00000000`; model ids unobserved, none invented |
+| E. Administrator configuration end to end | **NOT_TESTED** | provider persistence/masking proven at service and catalog level; no isolated Product web stack was started, so the browser flow was not executed |
+| F. Course Factory workflow | **PARTIAL** | approval gate + provider-routed outline and lesson generation **PASS** with real usage (321/123/444); steps 3–5 and 8, 11–20 NOT_TESTED (need the HTTP/web stack) |
+| G. Accounting and approval rules | **PASS** (with one gap) | 18-case matrix: released/held/estimated/idempotent/attributed outcomes correct; gap: a 429 is issued twice on the wire by key rotation under one reservation (pre-existing transport behaviour) |
+| H. Licence and Setup Wizard intact | **PASS** | `tests/license` 96 passed; Setup Wizard + onboarding 55 passed; no licence code touched |
+| I. Relevant regressions | **PASS** (backend only) | provider bundle 227 passed incl. 40 Sub2API tests; frontend typecheck/lint/i18n/build/Playwright NOT_RUN (no `web/` change) |
+| J. Local network exposure assessed | **PASS** | live binding now `127.0.0.1:8080` (`BIND_HOST`), superseding C19's `0.0.0.0`; auth required on every `/v1` route; no firewall change made |
+| K. No unauthorized real OpenAI dispatch | **PASS** | no request to a real account; `REAL_UPSTREAM_DISPATCH_ALLOWED = false`; live use limited to read-only `GET /v1/models` |
+| L. No secrets committed or exposed | **PASS** | synthetic keys only; the stored key was used without printing, logging or committing it |
+| M. GitHub synchronization safe | **PASS** | commit + non-force push to `product/phase-0.5-preserve-product-layer` only; `main` untouched; workflows unchanged |
+
+**C19-R1 verdict:** the team source identity is established and the team build
+runs in isolation; the Product's Sub2API protocol surface, failure handling and
+accounting are qualified by 40 deterministic tests plus 227 provider-regression
+tests; authenticated discovery on the live install is blocked by that account's
+zero balance rather than by credentials; and browser plus full Course Factory
+acceptance remain open with the exact reason recorded. This is **not** a claim
+of complete Sub2API readiness.
