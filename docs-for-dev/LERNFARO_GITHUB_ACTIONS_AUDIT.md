@@ -37,20 +37,28 @@ gh workflow enable smarttutor-learning-journey.yml --repo hassanbht/Lernfaro
 gh workflow enable memory-evaluation.yml --repo hassanbht/Lernfaro
 ```
 
-## 3. Not yet registered: the four remaining workflows
+## 3. Registration state
 
-At audit time GitHub had registered only the three workflows above. These four
-files are published on `main` but have no workflow record yet, so they cannot run:
+At audit time GitHub had registered only the three workflows above, so the API
+could not touch the rest (`gh workflow disable` answers `HTTP 404: workflow …
+not found on the default branch` for an unregistered file). Registration happens
+lazily, on the triggers GitHub sees.
 
-- `repository-hygiene.yml`
-- `modules.yml`
-- `desktop-release.yml`
-- `desktop-notarization-diagnostics.yml`
+After the C18-R1 push to `main`, GitHub registered the remaining files it could
+see, and the final state is:
 
-Because the API cannot disable an unregistered workflow (it answers
-`HTTP 404: workflow … not found on the default branch`), the two desktop files
-were made fail closed **in source** instead (§4). `repository-hygiene.yml` and
-`modules.yml` are safe to register: both are read-only and neither publishes.
+| Workflow | State | Why |
+| --- | --- |
+| `desktop-release.yml` | `disabled_manually` **and** guarded in source | registered after the push; disabled through the API as soon as it appeared |
+| `desktop-notarization-diagnostics.yml` | `disabled_manually` **and** guarded in source | same |
+| `repository-hygiene.yml` | `active` | read-only, ran successfully on the C18-R1 push |
+| `modules.yml` | not registered | its only automatic trigger is `pull_request`; it registers with the first matching pull request |
+| `tests.yml`, `smarttutor-learning-journey.yml`, `memory-evaluation.yml` | `disabled_manually` | owner choice; enable when wanted |
+
+The desktop pair carries both protections on purpose: the API disable is the
+GitHub-side switch, and the source guard survives workflow re-enabling, a fork,
+or a re-created repository. Neither is sufficient alone to make the pair
+"safe by default" if someone re-enables them without thinking.
 
 ## 4. Desktop pipelines: fail-closed in source
 
@@ -66,8 +74,13 @@ if: vars.LERNFARO_DESKTOP_PIPELINES == 'enabled'
 
 The repository variable does not exist, so every trigger — a published release, a
 tag, or a push to `dev` — skips the job. Nothing is built, signed, attached or
-queried. The files and their history are preserved, and re-enabling is a single
-deliberate command:
+queried. Verified from the remote after the push: the published
+`desktop-release.yml` contains the guard, PyYAML parses both files, and
+`jobs.build`/`jobs.inspect` carry the condition while the workflows keep their
+original `contents: write` / `contents: read` permissions.
+
+Both workflows are additionally `disabled_manually` through the API. The files
+and their history are preserved, and re-enabling is a single deliberate command:
 
 ```bash
 gh variable set LERNFARO_DESKTOP_PIPELINES --body enabled --repo hassanbht/Lernfaro
