@@ -57,6 +57,15 @@ concurrency:
 
 jobs:
   build:
+    # Fail closed on purpose. This inherited pipeline is kept for its history and
+    # for a deliberate future release, but Lernfaro never runs it by accident:
+    # without the repository variable below, every trigger (a published release, a
+    # tag or a push to dev) skips the whole job, so nothing is built, signed or
+    # attached to a release. Re-enable it explicitly when desktop downloads are
+    # actually wanted:
+    #   gh variable set LERNFARO_DESKTOP_PIPELINES --body enabled \
+    #     --repo hassanbht/Lernfaro
+    if: vars.LERNFARO_DESKTOP_PIPELINES == 'enabled'
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false

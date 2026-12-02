@@ -135,7 +135,7 @@ git ls-remote lernfaro
 | Tags on the remote | 0 (`git ls-remote --tags` empty) |
 | README | server-side blob `f5c5f264709f8b53e1274144343d6152d03ae0f5` is byte-identical to the local `README.md` blob |
 | Secrets | `GET /contents/.env` → 404; no database, key or credential file in the tree |
-| Actions | repository Actions enabled; `GET /actions/workflows` still returned `total_count: 0` and `gh run list` was empty at verification time, so no workflow executed on the push. Neither desktop pipeline can trigger from this push shape; they must be disabled once GitHub registers them (§7) |
+| Actions | repository Actions enabled, no release, no workflow run; at verification time GitHub had registered three of the seven workflows and they were already `disabled_manually` (see C18-R1, §7) |
 
 This record is committed after the publication above, so the tip that follows
 it is the record commit itself (`git log -1` on either branch); the SHAs in the
@@ -169,6 +169,44 @@ gate. No workflow was added, deleted or edited in C18: the files stay in the
 reviewed history, and irrelevant ones are switched off in repository settings
 (see the disposition column) rather than removed from the Git graph.
 
+### C18-R1 outcome
+
+C18-R1 added the fail-closed guard described below to the two desktop files
+and changed nothing else in the tree. Audited through the API at
+`bdc8a9e7b`:
+
+- `GET /actions/workflows` → `total_count: 3`: `tests.yml`,
+  `smarttutor-learning-journey.yml`, `memory-evaluation.yml`, all three
+  `disabled_manually` (owner-disabled before the audit; C18-R1 left them as
+  found).
+- `repository-hygiene.yml`, `modules.yml`, `desktop-release.yml` and
+  `desktop-notarization-diagnostics.yml` are published but unregistered, so
+  the API cannot disable them (`HTTP 404: workflow … not found`).
+- `GET /releases` → `[]`; `gh run list --all` → empty. No job has run.
+
+Fail-closed source change (both desktop files):
+
+```yaml
+# desktop-release.yml, jobs.build and
+# desktop-notarization-diagnostics.yml, jobs.inspect
+if: vars.LERNFARO_DESKTOP_PIPELINES == 'enabled'
+```
+
+The repository variable is unset, so every trigger — a published release, a
+tag, a push to `dev` — skips the job; nothing is built, signed, notarized or
+attached. Re-enabling is deliberate and reversible:
+
+```bash
+gh variable set LERNFARO_DESKTOP_PIPELINES --body enabled --repo hassanbht/Lernfaro
+```
+
+This is narrower than deleting the workflows (which needs a history rewrite) and
+narrower than disabling repository Actions (which would also stop the tests).
+
+Full audit: `docs-for-dev/LERNFARO_GITHUB_ACTIONS_AUDIT.md`.
+`YAML validated with PyYAML: build/inspect both carry the guard; the two files
+keep their existing `permissions` (`contents: write` and `contents: read`).
+
 | Workflow | Trigger | Writes | Secrets | Deploys or publishes | Disposition |
 | --- | --- | --- | --- | --- | --- |
 | `tests.yml` | `push` (main/dev/preview, path-filtered), `pull_request`, nightly `schedule`, dispatch | `contents: read` | none | no — uploads test artifacts only | keep: the regression signal is product-relevant |
@@ -192,21 +230,18 @@ Why nothing fires unintentionally:
   "Disabled", nothing in this repository can build, sign, notarize or publish an
   artifact.
 
-Owner step after publication (no file change, reversible):
+Former owner step (superseded by the source guard above):
 
 ```bash
 gh workflow disable "Desktop Release" --repo hassanbht/Lernfaro
 gh workflow disable "Desktop Notarization Diagnostics" --repo hassanbht/Lernfaro
 ```
 
-Status at verification time: **not yet applied.** The workflow files are
-published (the contents API lists all seven), but GitHub's Actions registry for
-the new repository still answered `total_count: 0`, and `gh workflow disable`
-refuses an unregistered workflow (`HTTP 404: workflow … not found on the default
-branch`). The two commands above succeed as soon as GitHub indexes the files;
-running them is the last owner action of this phase. Until then nothing can
-fire from a `main`/product push, because neither desktop workflow is triggered
-by those branches.
+C18 planned this API step, but at that time GitHub's Actions registry for the
+new repository answered `total_count: 0`, and `gh workflow disable` refuses an
+unregistered workflow (`HTTP 404: workflow … not found on the default branch`).
+C18-R1 replaced it with the source-controlled guard, which works whether or not
+GitHub ever registers the files.
 
 Note for the next push: GitHub refuses an OAuth/`gh` credential without the
 `workflow` scope to create or update any file under `.github/workflows/`, which

@@ -14,6 +14,11 @@ permissions:
 
 jobs:
   inspect:
+    # Fail closed like the desktop release pipeline: reading Apple notarization
+    # history is only useful together with desktop publishing, and it needs
+    # Apple credentials. The job is skipped unless the owner enables desktop
+    # pipelines explicitly (see desktop-release.yml).
+    if: vars.LERNFARO_DESKTOP_PIPELINES == 'enabled'
     runs-on: macos-15
     timeout-minutes: 10
     steps:
