@@ -210,3 +210,26 @@ not complete; the Course Factory path runs end to end through the real API with
 the approved model and conservative accounting, except cross-account course
 access and the worker-path attribution gap. This is **not** a claim of complete
 Sub2API readiness and says nothing about real-provider billing.
+
+# C19-R3 — Model catalog, provider persistence, attribution
+
+| Gate | Status | Evidence |
+| --- | --- | --- |
+| A. Product and live data preserved | **PASS** | isolated home under `D:\AIelease-validation\c19r3`; no Product/live/team data changed |
+| B. New provider persists after reload/restart | **PASS (backend), NOT_TESTED (browser)** | service + endpoint repro: draft, apply, fresh read keep `conn-c19r3-*` |
+| C. Admin UI reflects saved state | **NOT_TESTED** | no production browser run in this phase |
+| D. No credential leakage | **PASS** | synthetic keys only; stored live key never printed; `/v1/models` 401 with no body echoed |
+| E. Twelve owner models as candidates | **PASS** | `deeptutor/services/config/sub2api_model_candidates.py` + 3 passing tests |
+| F. Capabilities honestly qualified | **PASS** | every unverified capability is `unknown`; no pricing/limits invented |
+| G. Model approval enforced | **NOT_TESTED this phase** | C19-R2 gate PASS unchanged |
+| H. Authenticated owner attribution | **BLOCKED** | ledger still resolves `local-admin` in the generation worker path |
+| I. Course Factory E2E | **NOT_TESTED this phase** | C19-R2 20-step API run unchanged; learner cross-account BLOCKED |
+| J. Retry / canonical accounting | **PASS (preserved)** | no change to the C19-R2 429 one-attempt repair |
+| K. License / Setup Wizard | **PASS (preserved)** | unchanged |
+| L. Browser/backend regressions | **PARTIAL** | candidate-catalog tests 3 passed; web/backend suites not re-run |
+| M. No unauthorized real OpenAI dispatch | **PASS** | `REAL_UPSTREAM_DISPATCH_ALLOWED=false`; read-only discovery only |
+| N. GitHub Product branch | **PASS** | committed and pushed non-force; remote SHA verified |
+
+**C19-R3 verdict: PARTIAL.** Provider promotion is verified at the endpoint
+layer; browser administrator acceptance and owner attribution remain open. The
+phase deliberately does not report those as passing.
