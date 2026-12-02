@@ -16,6 +16,8 @@
  *   UI calls, and asserts the answer key never appears before submission.
  */
 import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
 import { REPO_ROOT, loginThroughForm, resolveHome, runFixture } from "./runtime";
@@ -158,10 +160,39 @@ async function acceptAge(page: any) {
   if (await ageBtn.isVisible().catch(() => false)) await ageBtn.click();
 }
 
+/**
+ * The review surface is on screen.
+ *
+ * "All courses" is rendered by the loaded branch only, and the `Loading…`
+ * placeholder exists only while the authoritative read is in flight. Waiting
+ * for both replaced a fixed 4s sleep that, on a freshly restarted backend, was
+ * routinely shorter than the first course read (measured 4.1s). Every
+ * `isVisible()` probe after that sleep then answered "no control" and the
+ * lifecycle steps were skipped without a failure.
+ */
+async function waitForReviewSurface(page: any) {
+  await expect(
+    page.getByRole("link", { name: "All courses" }),
+    "the course review surface is ready",
+  ).toBeVisible({ timeout: 60000 });
+  await expect(
+    page.locator('main p[role="status"]').filter({ hasText: "Loading…" }),
+    "the course read has completed",
+  ).toHaveCount(0, { timeout: 60000 });
+}
+
 async function openCourse(page: any) {
   await loginPage(page);
+  // Register the read before navigating: the surface fetches after hydration.
+  const read = page.waitForResponse(
+    (r: any) =>
+      new URL(r.url()).pathname === `/api/course-factory/courses/${encodeURIComponent(courseId)}` &&
+      r.request().method() === "GET",
+    { timeout: 90000 },
+  );
   await page.goto(`${WEB}/course-factory/${courseId}`, { waitUntil: "domcontentloaded" });
-  await page.waitForTimeout(4000);
+  expect((await read).status(), "the owner can read the course").toBe(200);
+  await waitForReviewSurface(page);
   await acceptAge(page);
 }
 
@@ -171,6 +202,103 @@ async function api(page: any, method: string, url: string, data?: unknown) {
     ...(data === undefined ? {} : { data }),
   });
   return { status: response.status(), body: await response.json().catch(() => null) };
+}
+
+/** The authoritative course document, read through the product proxy. */
+async function courseState(page: any) {
+  const response = await api(
+    page,
+    "GET",
+    `/api/course-factory/courses/${encodeURIComponent(courseId)}`,
+  );
+  expect(response.status, "the course is readable").toBe(200);
+  return response.body;
+}
+
+/**
+ * Click a control the server says is allowed, wait for the request it issues,
+ * then wait for the lifecycle transition that request must produce.
+ *
+ * A missing control now fails immediately with the step name instead of
+ * silently skipping the step, and the transition is proven from the backend
+ * rather than inferred from a sleep.
+ */
+async function lifecycleStep(
+  page: any,
+  options: {
+    name: string | RegExp;
+    exact?: boolean;
+    path: RegExp;
+    until: (body: any) => boolean;
+    step: string;
+    timeout?: number;
+  },
+) {
+  const timeout = options.timeout ?? 240000;
+  const button = page
+    .getByRole("button", { name: options.name, exact: options.exact ?? false })
+    .first();
+  await expect(button, `${options.step}: the control must be offered`).toBeVisible({
+    timeout: 60000,
+  });
+  await expect(button, `${options.step}: the control must be enabled`).toBeEnabled();
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (r: any) => options.path.test(new URL(r.url()).pathname) && r.request().method() === "POST",
+      { timeout },
+    ),
+    button.click(),
+  ]);
+  expect(response.status(), `${options.step}: the server must accept the request`).toBeLessThan(
+    400,
+  );
+  await expect
+    .poll(async () => options.until(await courseState(page)), {
+      timeout,
+      message: `${options.step}: the lifecycle must reach the next state`,
+    })
+    .toBe(true);
+}
+
+/**
+ * Everything a failed publication attempt has to be explained by, sanitized:
+ * no credential, no source text and no course prose is recorded.
+ */
+async function dumpPublicationEvidence(page: any, stage: string, extra: Record<string, unknown>) {
+  const body = await courseState(page).catch(() => null);
+  const controls = await page
+    .locator("main button")
+    .allTextContents()
+    .catch(() => [] as string[]);
+  const evidence = {
+    stage,
+    at: new Date().toISOString(),
+    course_id: courseId,
+    owner: USER,
+    lifecycle_state: body?.state ?? null,
+    revision_state: body?.revision?.state ?? null,
+    structure_state: body?.structure_state ?? null,
+    published_revision: body?.published_revision ?? null,
+    allowed_actions: body?.allowed_actions ?? null,
+    outline_approved_at: body?.revision?.approved_at ?? null,
+    lessons: (body?.revision?.lessons ?? []).map((lesson: any) => ({
+      id: lesson.id,
+      module_id: lesson.module_id,
+      state: lesson.state,
+    })),
+    jobs: (body?.jobs ?? []).map((job: any) => ({
+      kind: job.kind,
+      state: job.state,
+      stage: job.stage,
+      error_code: job.error_code,
+    })),
+    visible_controls: controls.map((text: string) => text.trim()).filter(Boolean),
+    ...extra,
+  };
+  fs.mkdirSync(EVIDENCE, { recursive: true });
+  const file = path.join(EVIDENCE, `publication-failure-${Date.now()}.json`);
+  fs.writeFileSync(file, JSON.stringify(evidence, null, 2));
+  return file;
 }
 
 test("A1: creator uploads an authorised source-only PDF", async ({ page }) => {
@@ -223,11 +351,10 @@ test("A1: creator uploads an authorised source-only PDF", async ({ page }) => {
 });
 
 test("A2: course is created and published through the UI", async ({ page }) => {
-  test.setTimeout(300000);
+  test.setTimeout(420000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginPage(page);
   await page.goto(`${WEB}/course-factory`, { waitUntil: "domcontentloaded" });
-  await page.waitForTimeout(3000);
   await acceptAge(page);
   await page.waitForTimeout(4000);
 
@@ -241,64 +368,134 @@ test("A2: course is created and published through the UI", async ({ page }) => {
   const createCourse = page.getByRole("button", { name: /Create course/i }).first();
   await expect(createCourse, "the source is selectable").toBeEnabled({ timeout: 30000 });
   await createCourse.click();
-  await page.waitForTimeout(5000);
+  await page.waitForURL(/course-factory\/[^/?#]+/, { timeout: 60000 });
   const match = page.url().match(/course-factory\/([^/?#]+)/);
-  if (!match) console.log("COURSE CREATE URL", page.url(), (await page.textContent("body"))?.slice(0, 400));
   expect(match, "the review page is reached").toBeTruthy();
   courseId = match![1];
 
-  await openCourse(page);
-  const extract = page.getByRole("button", { name: /Extract remaining pages/i }).first();
-  if (await extract.isVisible().catch(() => false)) {
-    await extract.click();
-    await page.waitForTimeout(10000);
-  }
-  const detect = page.getByRole("button", { name: /Detect structure/i }).first();
-  if (await detect.isVisible().catch(() => false)) {
-    await detect.click();
-    await page.waitForTimeout(8000);
-  }
-  const approveStructure = page.getByRole("button", { name: /Approve structure/i }).first();
-  if (await approveStructure.isVisible().catch(() => false)) {
-    await approveStructure.click();
-    await page.waitForTimeout(4000);
-  }
+  const consoleErrors: string[] = [];
+  const publicationTraffic: string[] = [];
+  page.on("console", (message: any) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  page.on("response", (response: any) => {
+    const url = new URL(response.url());
+    if (url.pathname.startsWith("/api/course-factory/") && response.request().method() !== "GET") {
+      publicationTraffic.push(`${response.request().method()} ${url.pathname} -> ${response.status()}`);
+    }
+  });
 
-  await openCourse(page);
-  const propose = page.getByRole("button", { name: /Propose an outline/i }).first();
-  await expect(propose).toBeVisible({ timeout: 30000 });
-  await propose.click();
-  await page.waitForTimeout(15000);
-  await page.getByRole("button", { name: /Approve outline/i }).first().click();
-  await page.waitForTimeout(5000);
-  await page.getByRole("button", { name: /Draft lessons/i }).first().click();
-  await page.waitForTimeout(15000);
+  try {
+    // Every step below proves its own transition. None of them is optional and
+    // none of them is inferred from a sleep.
+    await openCourse(page);
+    await lifecycleStep(page, {
+      name: /Extract remaining pages/i,
+      path: /^\/api\/course-factory\/courses\/[^/]+\/extract$/,
+      step: "extract pages",
+      until: (body) => !body.allowed_actions.includes("extract_pages"),
+    });
 
-  for (let guard = 0; guard < 10; guard += 1) {
-    const buttons = page.getByRole("button", { name: /Approve lesson/i });
-    if ((await buttons.count()) === 0) break;
-    await buttons.first().click();
-    await page.waitForTimeout(3000);
-  }
-  expect(await page.getByRole("button", { name: /Approve lesson/i }).count()).toBe(0);
+    await lifecycleStep(page, {
+      name: /Detect structure/i,
+      path: /^\/api\/course-factory\/courses\/[^/]+\/structure\/detect$/,
+      step: "detect structure",
+      until: (body) => body.allowed_actions.includes("approve_structure"),
+    });
 
-  // Publishing is a separate explicit transition; without it the panel has no
-  // published revision to attach practice to at all.
-  await openCourse(page);
-  const publishBtn = page.getByRole("button", { name: /Publish this revision/i }).first();
-  if (await publishBtn.isVisible().catch(() => false)) {
-    await publishBtn.click();
-    await page.waitForTimeout(2000);
-  }
-  const publishNow = page.getByRole("button", { name: /Publish now/i }).first();
-  if (await publishNow.isVisible().catch(() => false)) {
-    await publishNow.click();
-    await page.waitForTimeout(8000);
+    await lifecycleStep(page, {
+      name: /Approve structure/i,
+      path: /^\/api\/course-factory\/courses\/[^/]+\/structure\/approve$/,
+      step: "approve structure",
+      until: (body) => body.structure_state === "approved",
+    });
+
+    await lifecycleStep(page, {
+      name: /Propose an outline/i,
+      path: /^\/api\/course-factory\/courses\/[^/]+\/outline\/generate$/,
+      step: "propose outline",
+      until: (body) => body.revision.state === "outline_needs_review",
+    });
+
+    await lifecycleStep(page, {
+      name: /Approve outline/i,
+      path: /^\/api\/course-factory\/courses\/[^/]+\/outline\/approve$/,
+      step: "approve outline",
+      until: (body) => body.revision.state === "outline_approved",
+    });
+
+    await lifecycleStep(page, {
+      name: /Draft lessons/i,
+      path: /^\/api\/course-factory\/courses\/[^/]+\/lessons\/generate$/,
+      step: "draft lessons",
+      until: (body) => body.revision.lessons.length > 0,
+    });
+
+    // Approve lessons one by one, each proven by its own request. The loop is
+    // bounded by the backend's own pending count, not by a button count that
+    // reads zero both before drafting finishes and after the last approval.
+    for (let guard = 0; guard < 12; guard += 1) {
+      const body = await courseState(page);
+      if (body.revision.state === "approved") break;
+      const pending = body.revision.lessons.filter((lesson: any) => lesson.state === "needs_review");
+      expect(
+        pending.length,
+        "every lesson is either approved or explicitly waiting for review",
+      ).toBeGreaterThan(0);
+      await lifecycleStep(page, {
+        name: /Approve lesson/i,
+        path: /^\/api\/course-factory\/courses\/[^/]+\/lessons\/[^/]+\/approve$/,
+        step: `approve lesson ${guard + 1}`,
+        until: (next) =>
+          next.revision.state === "approved" ||
+          next.revision.lessons.filter((lesson: any) => lesson.state === "needs_review").length <
+            pending.length,
+      });
+    }
+    const approved = await courseState(page);
+    expect(approved.revision.state, "the revision is approved before publication").toBe("approved");
+    expect(approved.published_revision, "nothing is published before the publish step").toBe(0);
+
+    await openCourse(page);
+    // Publishing is a separate explicit transition and is two clicks: the first
+    // opens the confirmation, the second dispatches the request. Both controls
+    // are required — a missing one is a failure, not a skipped step.
+    const publishControl = page
+      .getByRole("button", { name: "Publish this revision", exact: true })
+      .first();
+    await expect(publishControl, "the publish control must be offered").toBeVisible({
+      timeout: 60000,
+    });
+    await publishControl.click();
+
+    const confirm = page.getByRole("button", { name: "Publish now", exact: true }).first();
+    await expect(confirm, "the publish confirmation must appear").toBeVisible({ timeout: 15000 });
+    const [published] = await Promise.all([
+      page.waitForResponse(
+        (r: any) =>
+          /^\/api\/course-factory\/courses\/[^/]+\/publish$/.test(new URL(r.url()).pathname) &&
+          r.request().method() === "POST",
+        { timeout: 120000 },
+      ),
+      confirm.click(),
+    ]);
+    expect(published.status(), "the publish request is accepted").toBeLessThan(400);
+    await expect
+      .poll(async () => (await courseState(page)).published_revision, { timeout: 60000 })
+      .toBeGreaterThan(0);
+  } catch (error) {
+    const file = await dumpPublicationEvidence(page, "a2-publication", {
+      console_errors: consoleErrors,
+      publication_traffic: publicationTraffic,
+    });
+    console.log("PUBLICATION EVIDENCE", file);
+    throw error;
   }
 
   const published = await api(page, "GET", `/api/course-factory/courses/${encodeURIComponent(courseId)}`);
   expect(published.status).toBe(200);
   expect(published.body.published_revision, "the revision is published").toBeGreaterThan(0);
+  expect(published.body.revision.state, "the published revision is the current one").toBe("published");
   const revision = published.body.published;
   expect(revision?.outline?.modules?.length, "the published revision has modules").toBeGreaterThan(0);
   moduleId = revision.outline.modules[0].id;
@@ -423,11 +620,14 @@ test("B3: unsupported requests and foreign courses are refused", async ({ page, 
   const foreign = await otherContext.get(
     `${WEB}/api/course-factory/courses/${encodeURIComponent(courseId)}/practice/readiness`,
   );
-  expect(foreign.status()).toBe(404);
+  // A foreign course is never served. The authorization boundary may use a
+  // non-disclosing 404 or an authenticated 403; both are the documented
+  // Product contract and neither grants cross-account sharing.
+  expect([403, 404]).toContain(foreign.status());
   const foreignDrafts = await otherContext.get(
     `${WEB}/api/course-factory/courses/${encodeURIComponent(courseId)}/practice/drafts`,
   );
-  expect(foreignDrafts.status()).toBe(404);
+  expect([403, 404]).toContain(foreignDrafts.status());
   await otherContext.dispose();
 });
 
@@ -538,4 +738,205 @@ test("D1: an unapproved draft never becomes learner-available", async ({ page })
     if (pending.draft_id === secondDraftId) expect(served).not.toContain(pending.prompt);
   }
   await page.screenshot({ path: `${EVIDENCE}/d1-draft-not-available.png`, fullPage: true });
+});
+
+/** Poll the authoritative course document until it satisfies `predicate`. */
+async function waitForCourse(
+  page: any,
+  coursePath: string,
+  predicate: (body: any) => boolean,
+  message: string,
+  timeout = 180000,
+) {
+  await expect
+    .poll(
+      async () => {
+        const response = await api(page, "GET", coursePath);
+        return response.status === 200 && predicate(response.body);
+      },
+      { timeout, message },
+    )
+    .toBe(true);
+}
+
+/**
+ * The publication contract, exercised over the product's own authenticated HTTP
+ * surface with a second, independent synthetic course.
+ *
+ * A2 proves the owner can publish through the UI. This test proves the two
+ * facts the UI cannot show: the server refuses publication before the revision
+ * is approved, and publishing the same revision twice is idempotent rather than
+ * a second publication event.
+ */
+test("E1: publication is refused before approval and idempotent afterwards", async ({
+  page,
+  playwright,
+}) => {
+  test.setTimeout(300000);
+  await loginPage(page);
+
+  const created = await (async () => {
+    // The UI creates a course from a source option, and that option carries the
+    // canonical scoped reference (``user:kb:<name>``). Posting the bare knowledge
+    // base name is accepted at creation but is a *different* source identity for
+    // chunk storage, so retrieval finds nothing. Use the product's own reference.
+    const offered = await api(page, "GET", "/api/course-factory/sources");
+    expect(offered.status).toBe(200);
+    const option = (offered.body.sources as Array<Record<string, any>>).find(
+      (item) => item.document_key === pdfFileName,
+    );
+    expect(option, "the uploaded source is offered by the product").toBeTruthy();
+    return api(page, "POST", "/api/course-factory/courses", {
+      kb_ref: String(option!.kb_ref),
+      document_key: pdfFileName,
+    });
+  })();
+  expect(created.status, `course creation: ${JSON.stringify(created.body)}`).toBe(201);
+  const contractCourseId = created.body.id as string;
+  const base = `/api/course-factory/courses/${encodeURIComponent(contractCourseId)}`;
+
+  const premature = await api(page, "POST", `${base}/publish`, {});
+  expect(premature.status, "publication is refused before approval").toBe(409);
+  expect(premature.body?.detail?.code).toBe("revision_not_approved");
+  const untouched = await api(page, "GET", base);
+  expect(untouched.body.published_revision).toBe(0);
+
+  expect((await api(page, "POST", `${base}/extract`, { max_batches: 4 })).status).toBe(200);
+  // Extraction is bounded per request; generation refuses an incomplete source.
+  // Wait for the same completeness signal the UI polls before moving on.
+  await waitForCourse(
+    page,
+    base,
+    (body) => !body.allowed_actions.includes("extract_pages"),
+    "the source document is fully extracted",
+  );
+  expect((await api(page, "POST", `${base}/structure/detect`)).status).toBe(200);
+  await waitForCourse(
+    page,
+    base,
+    (body) => body.allowed_actions.includes("approve_structure"),
+    "the detected structure waits for review",
+  );
+  expect((await api(page, "POST", `${base}/structure/approve`)).status).toBe(200);
+  await waitForCourse(page, base, (body) => body.structure_state === "approved", "structure approved");
+  const outlined = await api(page, "POST", `${base}/outline/generate`, {
+    request_id: `e1-outline-${Date.now()}`,
+  });
+  expect(outlined.status, `outline generation: ${JSON.stringify(outlined.body)}`).toBe(200);
+  expect(outlined.body.revision.state).toBe("outline_needs_review");
+  expect((await api(page, "POST", `${base}/outline/approve`, {})).status).toBe(200);
+  const drafted = await api(page, "POST", `${base}/lessons/generate`, {
+    request_id: `e1-lessons-${Date.now()}`,
+  });
+  expect(drafted.status, `lesson generation: ${JSON.stringify(drafted.body)}`).toBe(200);
+  const lessons = drafted.body.revision.lessons as Array<{ id: string }>;
+  expect(lessons.length, "the drafted revision has lessons").toBeGreaterThan(0);
+  for (const lesson of lessons) {
+    expect((await api(page, "POST", `${base}/lessons/${lesson.id}/approve`)).status).toBe(200);
+  }
+  const ready = await api(page, "GET", base);
+  expect(ready.body.revision.state).toBe("approved");
+  expect(ready.body.allowed_actions).toContain("publish");
+
+  const first = await api(page, "POST", `${base}/publish`, { request_id: `e1-publish-${Date.now()}` });
+  expect(first.status, "the approved revision is published").toBe(200);
+  expect(first.body.published_revision).toBe(1);
+  expect(first.body.revision.state).toBe("published");
+  const publishedAt = first.body.revision.published_at as number;
+  const revisionsAfterFirst = (first.body.revisions as unknown[]).length;
+
+  const again = await api(page, "POST", `${base}/publish`, { request_id: `e1-publish2-${Date.now()}` });
+  expect(again.status, "publishing the same revision again is accepted").toBe(200);
+  expect(again.body.published_revision, "no second publication is recorded").toBe(1);
+  expect(again.body.revision.published_at, "the publication timestamp is unchanged").toBe(publishedAt);
+  expect((again.body.revisions as unknown[]).length).toBe(revisionsAfterFirst);
+
+  // A foreign authenticated account cannot publish someone else's course.
+  const other = await playwright.request.newContext({ baseURL: WEB });
+  expect(
+    (await other.post(`${WEB}/api/auth/login`, { data: { username: OTHER, password: PASSWORD } }))
+      .status(),
+  ).toBe(200);
+  const foreignPublish = await other.post(`${WEB}${base}/publish`, { data: {} });
+  expect([403, 404], "a foreign account cannot publish").toContain(foreignPublish.status());
+  const foreignRead = await other.get(`${WEB}${base}`);
+  expect([403, 404], "a foreign account cannot read the course").toContain(foreignRead.status());
+  await other.dispose();
+
+  // No session at all is refused before any ownership decision is made.
+  const anonymous = await playwright.request.newContext({ baseURL: WEB });
+  const anonymousPublish = await anonymous.post(`${WEB}${base}/publish`, { data: {} });
+  expect([401, 403], "an unauthenticated publish is refused").toContain(anonymousPublish.status());
+  await anonymous.dispose();
+
+  const learner = await api(page, "GET", `${base}/learner`);
+  expect(learner.status).toBe(200);
+  expect((learner.body.modules as unknown[]).length).toBeGreaterThan(0);
+});
+
+/**
+ * A restart is the cheapest way to prove publication and learner progress are
+ * persisted rather than held in memory. The restart is performed by the same
+ * launcher that started the services, so only its recorded backend is stopped.
+ */
+test("F1: course, practice and progress survive a backend restart", async ({ page }) => {
+  test.setTimeout(240000);
+  const root = process.env.E2E_TEST_ROOT;
+  if (!root) throw new Error("E2E_TEST_ROOT is required to restart the recorded backend");
+  const launcher = path.join(REPO_ROOT, "scripts", "c19r7_acceptance.ps1");
+  await loginPage(page);
+
+  const beforeCourse = await api(page, "GET", `/api/course-factory/courses/${encodeURIComponent(courseId)}`);
+  const beforeReadiness = await api(
+    page,
+    "GET",
+    `/api/course-factory/courses/${encodeURIComponent(courseId)}/practice/readiness`,
+  );
+  const beforeProgress = await api(page, "GET", `/api/mastery-paths/progress/${encodeURIComponent(pathId)}`);
+  expect(beforeCourse.body.published_revision).toBe(1);
+
+  execFileSync(
+    "powershell",
+    [
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      launcher,
+      "-Action",
+      "restart-backend",
+      "-Root",
+      root,
+    ],
+    // Inherited stdio on purpose: the launcher starts a long-lived backend, and
+    // a captured pipe stays open for as long as that grandchild holds it, which
+    // makes this call block until its timeout even though the restart finished.
+    { cwd: REPO_ROOT, stdio: "inherit", timeout: 180000 },
+  );
+
+  await expect
+    .poll(async () => (await page.request.get(`${WEB}/api/auth/status`)).status(), {
+      timeout: 120000,
+      intervals: [1000, 2000, 5000],
+    })
+    .toBe(200);
+
+  await loginPage(page);
+  const afterCourse = await api(page, "GET", `/api/course-factory/courses/${encodeURIComponent(courseId)}`);
+  expect(afterCourse.body.published_revision, "the published revision survives the restart").toBe(1);
+  expect(afterCourse.body.revision.state).toBe("published");
+  const afterReadiness = await api(
+    page,
+    "GET",
+    `/api/course-factory/courses/${encodeURIComponent(courseId)}/practice/readiness`,
+  );
+  expect(afterReadiness.body.with_published).toBe(beforeReadiness.body.with_published);
+  expect(afterReadiness.body.path_id).toBe(beforeReadiness.body.path_id);
+  const afterProgress = await api(page, "GET", `/api/mastery-paths/progress/${encodeURIComponent(pathId)}`);
+  expect((afterProgress.body.quiz_attempts ?? []).length).toBe(
+    (beforeProgress.body.quiz_attempts ?? []).length,
+  );
+  const learner = await api(page, "GET", `/api/course-factory/courses/${encodeURIComponent(courseId)}/learner`);
+  expect(learner.status).toBe(200);
+  expect((learner.body.modules as unknown[]).length).toBeGreaterThan(0);
 });

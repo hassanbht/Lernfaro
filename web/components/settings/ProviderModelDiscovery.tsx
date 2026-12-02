@@ -58,7 +58,7 @@ function DiscoveryForm({
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<{
     status: string;
-    models: { id: string }[];
+    models: { id: string; qualification?: string }[];
   } | null>(null);
   const [error, setError] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
@@ -195,6 +195,11 @@ function DiscoveryForm({
                         <span className="min-w-0 flex-1 break-all font-mono">
                           {model.id}
                         </span>
+                        {model.qualification === "owner_reported" && (
+                          <span className="text-[var(--muted-foreground)]">
+                            {t("Owner-reported candidate")}
+                          </span>
+                        )}
                         {added && (
                           <span className="text-[var(--muted-foreground)]">
                             {t("Added")}
@@ -235,7 +240,7 @@ function DiscoveryForm({
                 <option value="">{t("Select a model...")}</option>
                 {models.map((model) => (
                   <option key={model.id} value={model.id}>
-                    {model.id}
+                    {model.id}{model.qualification === "owner_reported" ? ` — ${t("owner-reported candidate")}` : ""}
                   </option>
                 ))}
               </select>
@@ -243,7 +248,7 @@ function DiscoveryForm({
           </div>
           <p className="text-xs text-[var(--muted-foreground)]">
             {t(
-              "You can also enter a model ID manually. Listing a model does not guarantee access to every feature.",
+              "You can also enter a model ID manually. Owner-reported candidates are not live-discovered or verified; listing a model does not guarantee access to every feature.",
             )}
           </p>
         </div>

@@ -187,6 +187,41 @@ async def test_http_errors_are_not_successful_connections(monkeypatch, status, e
 
 
 @pytest.mark.asyncio
+async def test_sub2api_auth_block_keeps_owner_reported_candidates_scoped_to_the_picker(monkeypatch):
+    """A 401 does not manufacture discovery, but must not hide manual candidates."""
+
+    install(monkeypatch, Response(401, {"error": "not exposed"}))
+    result = await provider_probe.probe_provider(
+        "sub2api_standalone", "http://127.0.0.1:8080/v1", "synthetic-key"
+    )
+    assert result["status"] == "auth_error"
+    assert result["http_status"] == 401
+    assert [item["id"] for item in result["models"]] == [
+        "gpt-6",
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-6.1-sol",
+        "gpt-6.1-terra",
+        "gpt-6.2-sol",
+        "gpt-6.2-astra",
+        "gpt-5.6",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+    ]
+    assert {item["qualification"] for item in result["models"]} == {"owner_reported"}
+    assert {item["discovery"] for item in result["models"]} == {"not_verified"}
+
+
+@pytest.mark.asyncio
+async def test_other_provider_catalogs_do_not_gain_sub2api_candidates(monkeypatch):
+    install(monkeypatch, Response(payload={"data": []}))
+    result = await provider_probe.probe_provider("openai", "https://example.test/v1", "key")
+    assert result == {"status": "connected", "models": []}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "payload,expected",
     [

@@ -206,6 +206,38 @@ async def probe_provider(
     """
     if binding == "volcengine_speech":
         return {"status": "unavailable", "models": []}
+
+    def with_sub2api_candidates(result: dict) -> dict:
+        """Expose manual candidates only in the Sub2API settings picker.
+
+        A blocked ``/v1/models`` read must not erase the operator's documented
+        candidate list or turn it into a global OpenAI catalog.  Candidate
+        metadata says exactly what is known and remains separate from discovery.
+        """
+
+        if binding != "sub2api_standalone":
+            return result
+        from deeptutor.services.config.sub2api_model_candidates import sub2api_model_candidates
+
+        observed = {
+            str(item.get("id") or "")
+            for item in result.get("models", [])
+            if isinstance(item, dict)
+        }
+        candidates = [
+            {
+                "id": candidate.model,
+                "qualification": candidate.qualification,
+                "discovery": candidate.discovery,
+                "source": "owner_reported",
+            }
+            for candidate in sub2api_model_candidates()
+            if candidate.model not in observed
+        ]
+        if candidates:
+            result = {**result, "models": [*result.get("models", []), *candidates]}
+            result["candidate_models"] = candidates
+        return result
     base_url = base_url.strip().rstrip("/")
     try:
         parsed = urlsplit(base_url)
@@ -215,7 +247,7 @@ async def probe_provider(
     except ValueError:
         valid = False
     if not valid:
-        return {"status": "invalid_url", "models": []}
+        return with_sub2api_candidates({"status": "invalid_url", "models": []})
     # Other services store the full inference endpoint. Discovery lives beside it.
     for suffix in (
         "/embeddings",
@@ -253,29 +285,31 @@ async def probe_provider(
                     url, headers=headers, params=dict(params) or None, allow_redirects=False
                 ) as response:
                     if response.status in {401, 403}:
-                        return {
+                        return with_sub2api_candidates({
                             "status": "auth_error",
                             "models": [],
                             "http_status": response.status,
-                        }
+                        })
                     if response.status in {404, 405, 501}:
-                        return {
+                        return with_sub2api_candidates({
                             "status": "unavailable",
                             "models": [],
                             "http_status": response.status,
-                        }
+                        })
                     if response.status == 429:
-                        return {"status": "rate_limited", "models": [], "http_status": 429}
+                        return with_sub2api_candidates(
+                            {"status": "rate_limited", "models": [], "http_status": 429}
+                        )
                     if response.status != 200:
-                        return {
+                        return with_sub2api_candidates({
                             "status": "http_error",
                             "models": [],
                             "http_status": response.status,
-                        }
+                        })
                     try:
                         payload = await response.json()
                     except (ValueError, aiohttp.ContentTypeError):
-                        return {"status": "unavailable", "models": []}
+                        return with_sub2api_candidates({"status": "unavailable", "models": []})
                     output = payload.get("output") if isinstance(payload, dict) else None
                     native = isinstance(output, dict) and isinstance(output.get("models"), list)
                     items = (
@@ -292,7 +326,7 @@ async def probe_provider(
                     if not isinstance(items, list) or (
                         isinstance(payload, dict) and payload.get("success") is False
                     ):
-                        return {"status": "unavailable", "models": []}
+                        return with_sub2api_candidates({"status": "unavailable", "models": []})
                     normalized = [
                         {**item, "id": item.get("id") or item.get("model")}
                         if isinstance(item, dict)
@@ -301,7 +335,7 @@ async def probe_provider(
                     ]
                     names = list(dict.fromkeys(collect_model_names(normalized)))
                     if items and not names:
-                        return {"status": "unavailable", "models": []}
+                        return with_sub2api_candidates({"status": "unavailable", "models": []})
                     if items and all(name in seen for name in names):
                         warning = "partial_models"
                         break
@@ -346,8 +380,8 @@ async def probe_provider(
                 result["capabilities"] = capabilities
             if warning:
                 result["warning"] = warning
-            return result
+            return with_sub2api_candidates(result)
     except (asyncio.TimeoutError, TimeoutError):
-        return {"status": "timeout", "models": []}
+        return with_sub2api_candidates({"status": "timeout", "models": []})
     except (aiohttp.ClientError, ValueError, OSError):
-        return {"status": "unreachable", "models": []}
+        return with_sub2api_candidates({"status": "unreachable", "models": []})

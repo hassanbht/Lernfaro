@@ -29,7 +29,7 @@ from deeptutor.learning import practice_authoring, question_drafting
 from deeptutor.learning.course_factory import practice as course_practice
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
-from deeptutor.multi_user.context import user_from_token_payload
+from deeptutor.multi_user.context import get_current_user, user_from_token_payload
 from deeptutor.multi_user.paths import user_context
 
 router = APIRouter()
@@ -113,10 +113,21 @@ def _check(value: str) -> str:
 
 
 async def _run(func, *args, **kwargs) -> Any:
-    """Run a blocking service call off the event loop and map its refusals."""
+    """Run a blocking call under the authenticated request owner.
+
+    Course Factory work is moved off the event loop.  Bind the principal again
+    in that worker so a reservation and settlement cannot become ``local-admin``
+    merely because execution crossed an asynchronous boundary.
+    """
+
+    owner = get_current_user()
+
+    def work() -> Any:
+        with user_context(owner):
+            return func(*args, **kwargs)
 
     try:
-        return await asyncio.to_thread(func, *args, **kwargs)
+        return await asyncio.to_thread(work)
     except service.CourseFactoryError as exc:
         raise HTTPException(
             status_code=exc.status,
@@ -135,7 +146,8 @@ async def _run_coro(coro):
     """The same refusal mapping for an async service call."""
 
     try:
-        return await coro
+        with user_context(get_current_user()):
+            return await coro
     except service.CourseFactoryError as exc:
         raise HTTPException(
             status_code=exc.status,

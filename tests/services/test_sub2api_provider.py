@@ -337,7 +337,12 @@ def test_discovery_rejects_a_wrong_credential(gateway: str) -> None:
     )
 
     assert result["status"] == "auth_error"
-    assert result["models"] == []
+    # A refused discovery request never claims a discovery result. The settings
+    # picker still exposes the owner-reported manual candidates, explicitly
+    # marked as unverified, so an administrator can configure them without
+    # guessing an identifier.
+    assert {item["qualification"] for item in result["models"]} == {"owner_reported"}
+    assert {item["discovery"] for item in result["models"]} == {"not_verified"}
 
 
 @pytest.mark.parametrize(

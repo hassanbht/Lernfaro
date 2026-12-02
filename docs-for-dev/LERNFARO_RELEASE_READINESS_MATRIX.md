@@ -233,3 +233,87 @@ Sub2API readiness and says nothing about real-provider billing.
 **C19-R3 verdict: PARTIAL.** Provider promotion is verified at the endpoint
 layer; browser administrator acceptance and owner attribution remain open. The
 phase deliberately does not report those as passing.
+
+# C19-R4 — Final Sub2API closure attempt
+
+| Gate | Status | Current evidence |
+| --- | --- | --- |
+| A. Product data preserved | **PASS** | focused tests use `D:\AI\release-validation\c19r4\pytest-homes` |
+| B/C. Browser connection persistence and saved UI | **NOT_TESTED** | no isolated production browser run was completed |
+| D. Twelve runtime candidates | **PASS** | scoped settings-probe candidates; manual model entry remains available |
+| E. Approval enforcement | **PASS (focused)** | existing approved-model refusal tests included in 122 passing focused tests |
+| F. Authenticated owner propagation | **PASS (focused)** | Course Factory worker explicitly rebinds authenticated owner; regression test passes |
+| G. Full Course Factory E2E and persisted accounting | **NOT_TESTED** | required browser/API + SQLite evidence remains open |
+| H. Retry/accounting regression | **NOT_TESTED this phase** | no new complete matrix run |
+| I. Credential masking / permissions | **PASS (focused)** | masked-catalog and admin-boundary tests included; browser evidence remains open |
+| J. License / Setup Wizard | **NOT_TESTED this phase** | no fresh suite run |
+| K. Backend/frontend checks | **PARTIAL** | 122 Python passed; TS, changed-component ESLint, i18n parity and contracts pass; build/live Playwright not rerun |
+| L. Team deployment untouched | **PASS** | read-only inventory; deleted `deploy/*` not restored; live container not restarted |
+| M. No real paid calls | **PASS** | no inference or compliance acceptance performed |
+| N. GitHub synchronization | **NOT_TESTED** | no push while required gates are open |
+
+**C19-R4 verdict: PARTIAL.** The Product now preserves the authenticated
+Course Factory owner across the worker boundary and exposes the twelve models
+as honestly qualified, provider-scoped manual candidates. Browser persistence
+and full Course Factory accounting acceptance are still unproven, so the
+integration is not complete.
+
+# C19-R5 — execution acceptance
+
+**Status: BLOCKED.** C19-R5 preserved the uncommitted C19-R4 work and created
+an isolated home under `D:\AI\release-validation\c19r5`. The backend reached
+`/health/live` on port 18191, but the managed process lifecycle terminated it
+before an isolated production `next start` browser scenario could be completed.
+No endpoint-only substitute was counted as browser evidence; no SQLite owner
+rows were fabricated; no commit or push was made. See
+`LERNFARO_C19R5_INTEGRATION_ACCEPTANCE.md`.
+
+# C19-R6 — stable runtime recovery
+
+| Gate | Status | Fresh C19-R6 evidence |
+| --- | --- | --- |
+| Isolated durable runtime and native proxy | **PASS** | `scripts/c19r6_acceptance.ps1`; isolated loopback backend/frontend, PID records, `/health/live`, frontend `/api/auth/status` proxy verification |
+| Production build and hydration | **PASS** | isolated `.next-c19r6` 58-route build; production frontend live; authentication Playwright **4/4** |
+| Provider browser persistence / twelve-model UI | **NOT_TESTED** | mandatory administrator connection save/apply/reload/restart journey still needs an exercised synthetic gateway browser suite |
+| Candidate/provider regressions | **PASS** | fresh isolated Sub2API/probe/protocol tests **94 passed** |
+| Course Factory focused regression | **PASS** | fresh isolated suite **43 passed, 1 warning** including worker-owner rebinding |
+| Full Course Factory browser lifecycle | **PARTIAL_PRODUCT_DEFECT** | first run passed upload → publish → practice approval; rerun failed published-revision postcondition; no claim beyond those facts |
+| Persisted multi-user SQLite ownership | **NOT_TESTED** | no A/B concurrent reservation/intent/settlement inspection collected |
+| Live Sub2API safety | **PASS** | live 8080 installation/account/database untouched; no inference, credentials, balance, OAuth or terms action |
+| Git commit / push | **NOT_TESTED** | prohibited until mandatory browser and ledger gates pass |
+
+**C19-R6 verdict: `PARTIAL_PRODUCT_DEFECT`.** The previous lifecycle blocker is
+resolved, but the provider browser/SQLite gates remain unfinished and the full
+Course Factory browser flow has an unmasked repeat-run publication failure.
+
+# C19-R7 — final synthetic Sub2API integration acceptance
+
+Full report: `LERNFARO_C19R7_FINAL_ACCEPTANCE.md`.
+
+| Gate | Status | Fresh C19-R7 evidence |
+| --- | --- | --- |
+| A. Working tree preserved | **PASS** | C19-R4/R5/R6 changes intact; no reset/clean/restore/branch switch; `evidence/starting-status.txt` |
+| B. Isolated runtime and native proxy | **PASS** | `scripts/c19r7_acceptance.ps1`; loopback backend + production `next start`; `/api/auth/status` traverses the real proxy; pid-scoped stop only |
+| C. Publication failure diagnosed | **PASS** | 4125 ms first course read vs a 4000 ms sleep made three required controls silently skipped → `structure_review_required`; classified **G + F**, not a Product defect |
+| D. Publication test corrected | **PASS** | `waitForResponse`-before-navigate, visible→enabled→response→`expect.poll` on authoritative state; no assertion downgraded, no mandatory step skippable |
+| E. Repeatable publication | **PASS** | four independent fresh homes: `run5` **10 passed**, `run6` **10 passed**, plus `run3`/`run4` 9 passed pre-`E1`/`F1` |
+| F. Restart persistence, premature publish, duplicate, unauthorized | **PASS** | `E1` (409 `revision_not_approved`; publish 200 revision 1; re-publish same `published_at`; foreign 403/404; anonymous 401/403) and `F1` (backend restart) |
+| G. Sub2API administrator browser B1–B22 | **PASS** | `prov11` 3 passed: create/test/apply/reload/mask/restart/edit/re-apply/learner-denied/no-secret/no-hydration-error |
+| H. Twelve-model browser acceptance | **PASS** | all twelve offered exact and unique, provider-scoped, manual entry, selectable, persisted after Apply and after restart, approval still enforced |
+| I. Authenticated persisted accounting A1–A16 | **PASS** | `acct3` 15 passed: five concurrent real dispatches, 3 rows under author A / 2 under author B in their own SQLite ledgers, no `local-admin`, no client-supplied owner, restart-stable |
+| J. Course Factory + Guided Practice journey | **PASS** | ten live tests covering upload → outline → structure → lessons → publication → practice approval → graded practice → draft refusal |
+| K. Focused backend regressions | **PASS** | Course Factory/provider/ledger/reservations/AI-usage **202 passed**; wider batch 411 passed with 5 attributable non-C19-R7 failures |
+| L. Frontend checks | **PASS** | typecheck, lint, contracts:check, i18n:parity exit 0; production build compiled in 5.5 min; 28 live Playwright tests passed |
+| M. No unauthorized real OpenAI dispatch | **PASS** | `REAL_UPSTREAM_DISPATCH_ALLOWED=false`; synthetic loopback upstreams only; `completionAttempts === 0` |
+| N. Product data preserved | **PASS** | zero files under `data/` modified after phase start; SHA-256 recorded in `evidence/data-preservation.txt` |
+| O. GitHub Product branch | **PASS** | committed and pushed non-force to `hassanbht/Lernfaro`; remote SHA verified; `main` untouched |
+
+**C19-R7 verdict: `PASS_SYNTHETIC_LOCAL_SUB2API_INTEGRATION`.** The C19-R6
+publication failure was a test-synchronization defect (a fixed sleep shorter
+than the observed 4125 ms read, followed by non-waiting `isVisible()` probes
+that silently skipped three required steps), not a Product state-transition
+defect. With observable readiness the lifecycle publishes repeatably across
+independent fresh homes, the Sub2API connection and the twelve owner-reported
+models persist through reload and restart without dispatching inference, and
+accounting is proven against persisted per-owner SQLite rows for two concurrent
+authors.

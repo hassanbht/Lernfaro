@@ -26,6 +26,9 @@ from deeptutor.api.routers.course_factory import router
 from deeptutor.learning.course_factory import generator as gen
 from deeptutor.learning.course_factory import service, sources
 from deeptutor.learning.course_factory.store import CourseConflict, CourseNotFound, CourseStore
+from deeptutor.multi_user.context import reset_current_user, set_current_user
+from deeptutor.multi_user.models import CurrentUser
+from deeptutor.multi_user.paths import current_owner_id, scope_for_user
 
 PAGE_ONE = (
     "Glycolysis\n"
@@ -705,6 +708,24 @@ def test_status_never_claims_a_model_when_there_is_none(client, monkeypatch):
     body = client.get(f"{BASE}/status").json()
     assert body["enabled"] is False
     assert body["test_provider"] is False
+
+
+def test_http_worker_rebinds_the_authenticated_owner_before_work_runs():
+    """The blocking generation path must not fall back to local-admin."""
+
+    import asyncio
+
+    author = CurrentUser(
+        id="author-c19r4",
+        username="author-c19r4",
+        role="user",
+        scope=scope_for_user("author-c19r4", is_admin=False),
+    )
+    token = set_current_user(author)
+    try:
+        assert asyncio.run(router_module._run(current_owner_id)) == "author-c19r4"
+    finally:
+        reset_current_user(token)
 
 
 def test_the_http_boundary_carries_a_course_from_creation_to_publication(
