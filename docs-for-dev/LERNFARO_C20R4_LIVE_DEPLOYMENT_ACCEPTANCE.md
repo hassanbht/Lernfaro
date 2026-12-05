@@ -208,9 +208,14 @@ modal on first sign-in and must accept it themselves.
 - The API key input renders as `type=password` with `***`; the typed value never
   appears in the DOM or in any API response.
 - Save and Apply persist, and survive both a page reload and a container restart.
-- Model approval is still enforced: `/api/tutor/provider-status` reports
-  `unconfigured` ("No approved AI provider is configured in this build") even
-  with a provider saved, and Course Factory reports generation disabled.
+- **Corrected in C21.** `/api/tutor/provider-status` returns a constant
+  `unconfigured` from `deeptutor/learning/tutor.py`; it is *not* evidence that
+  model-approval enforcement is active, and Course Factory does not use it. The
+  real generation gate is `resolve_generator()` in
+  `deeptutor/learning/course_factory/generator.py`, which reports
+  `provider_not_approved` because no operator approval variables are set; behind
+  it, the seat-limited licence also blocks licensed generation. See
+  `LERNFARO_C21_AI_GENERATION_AVAILABILITY.md`.
 - Learners cannot modify administrator provider settings. `journey-learner`
   receives **403** on both `POST /api/settings/apply/provider` and
   `GET /api/settings/catalog`; the guard is `_require_settings_admin()`, which

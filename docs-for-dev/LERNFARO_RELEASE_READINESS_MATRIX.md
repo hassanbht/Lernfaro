@@ -1,5 +1,34 @@
 # Lernfaro release readiness matrix
 
+## C21 — AI generation availability resolved as a configuration gate (2026-12-05)
+
+**NO_CODE_CHANGE_REQUIRED_CONFIGURATION_GATE.** Course Factory refuses generation
+for two independent, intentional reasons, and neither is an implementation
+defect. First, `resolve_generator()` in
+`deeptutor/learning/course_factory/generator.py` is an explicit operator gate: it
+requires `DEEPTUTOR_COURSE_FACTORY_PROVIDER` (plus `…_APPROVED_MODEL` and
+`…_LANGUAGES` on the real `configured-llm` path), and all were unset, so the
+status endpoint reports `provider_not_approved`. Second, and behind it, the
+licence gate: `verify()` downgrades the valid `ST-JOURNEY-002` to
+`seat_limit_reached` because 3 accounts exceed 2 seats, and `_LICENSED_STATUSES`
+admits only `valid` and `expired_grace_period`, so
+`can_generate("course_factory")` is false for every account — behaviour already
+recorded in the C20-R3 runbook before the upgrade. Setting the three approval
+variables in a per-process override inside the running container, with no
+container change and no network, flips the gate to `enabled=True`,
+`ConfiguredLLMGenerator`, `structured_output=True`, which proves the mechanism
+works and that the only missing pieces are operator approval and the seat
+condition. The `/api/tutor/provider-status` constant stub has exactly one
+production caller (its own route) and is the placeholder for the standalone
+Visual Tutor page; Course Factory reads `/api/course-factory/status` instead, so
+the stub is not implicated. No source change was made — accepting
+`seat_limit_reached` as licensed would be a seat-limit bypass — and no new image
+is needed. This also corrects the C20-R4 claim that the stub's constant output
+proved model-approval enforcement, and the C20-R4 claim that only adding a fourth
+account was refused (licensed generation is also blocked). Fresh evidence: 158
+learning tests and 96 licence tests passed. Full report:
+`LERNFARO_C21_AI_GENERATION_AVAILABILITY.md`.
+
 ## C20-R4 — live replacement executed and locally accepted (2026-12-05)
 
 **PARTIAL_LOCAL_DEPLOYMENT_WITH_OPERATOR_ACTION.** With explicit owner approval
