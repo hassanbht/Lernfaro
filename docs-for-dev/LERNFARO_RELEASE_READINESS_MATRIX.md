@@ -1,15 +1,31 @@
 # Lernfaro release readiness matrix
 
-## C20-R3B — isolated accepted-image rehearsal
+## C20-R3C — accepted-image rehearsal complete (2026-12-05)
 
-**BLOCKED_DOCKER_BUILD** at the bounded inspection: the existing accepted-source
-build and older recovery build were both alive; no accepted image existed.
-No duplicate build or live replacement was launched. Rehearsal data restore and
-durable backup verify; 16/16 SQLite integrity checks passed on each copied tree.
-Authentication, migrations, native-provider browser acceptance and restart
-remain untested pending build completion. C: disk space was critically low.
-See the three `LERNFARO_C20R3_*` rehearsal/data/runbook documents. Live upgrade
-approval is premature.
+**PASS_REHEARSAL_READY_FOR_LIVE_UPGRADE_APPROVAL.** The C20-R3B blocker was not
+storage: both build clients had already exited, the accepted image
+`lernfaro-c20r3:94fc5b9` (`sha256:42a7775c1aaa…`) existed, and Docker's data-root,
+build cache, images and volumes were already on `D:`
+(`D:\Project\DockerData\DockerDesktopWSL\disk\docker_data.vhdx`, 49 GiB; the
+Docker filesystem reports 917 GiB available). `C:` had recovered from ~660 MiB to
+17.67 GiB with no cleanup action; the transient pressure was build-side staging,
+not image storage, so no migration or prune was performed. Image provenance is
+verified, not inferred: all 1308 `deeptutor/**/*.py` files are byte-identical to
+the authoritative tree (manifest `ab858c74…`), and HEAD differs from `94fc5b9`
+only in `docs-for-dev/`. The obsolete build produced an image that nothing
+references and did not displace the live container. The copied-data rehearsal
+now passes **R1–R20** against that image: health, native proxy, existing-admin
+login, native auth, installation identity, licence, courses, mastery, chat,
+usage, Setup Wizard recognition, model catalog, native `Sub2API (Standalone)`,
+twelve candidates, synthetic save, restart persistence, C19-R2 retry safety
+(11 passed) and 19/19 database integrity, with **zero product migrations**. R20
+confirms the live data is unchanged. Two carried conditions: no existing account
+had accepted the `adults_only` declaration, and the licence already exceeds its
+seat limit. Also observed: the live backend is crash-looping on
+`ProductionSecurityError` under `ENVIRONMENT=production`, so the first-start step
+of the upgrade must use the local-development profile. See the three
+`LERNFARO_C20R3_*` documents; live upgrade still requires owner approval and a
+fresh backup.
 
 ## C20 — real Sub2API qualification (2026-12-02)
 
