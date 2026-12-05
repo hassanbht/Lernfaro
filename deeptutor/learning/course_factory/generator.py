@@ -50,6 +50,70 @@ MAX_OUTPUT_TOKENS = 8000
 GENERATION_TIMEOUT_SECONDS = 120.0
 PROVIDER_MAX_RETRIES = 1
 
+#: Optional operator overrides. Absent variables keep the constants above, so
+#: an installation that configures nothing behaves exactly as before. An
+#: explicitly supplied value that cannot be honoured is refused rather than
+#: replaced by a default: a bound an operator believed they had set must never
+#: silently become a larger one.
+MAX_OUTPUT_TOKENS_ENV = "LERNFARO_COURSE_FACTORY_MAX_OUTPUT_TOKENS"
+TIMEOUT_SECONDS_ENV = "LERNFARO_COURSE_FACTORY_TIMEOUT_SECONDS"
+MAX_RETRIES_ENV = "LERNFARO_COURSE_FACTORY_MAX_RETRIES"
+
+#: Inclusive bounds. The ceiling exists so a typo cannot remove the limit.
+MAX_OUTPUT_TOKENS_BOUNDS = (64, 32000)
+TIMEOUT_SECONDS_BOUNDS = (5, 600)
+MAX_RETRIES_BOUNDS = (0, 3)
+
+#: ASCII digits only: Python's ``\d`` also matches non-ASCII digits, and
+#: ``int()`` would then accept a bound written in another numbering system.
+_INTEGER = re.compile(r"[+-]?[0-9]+\Z")
+
+
+class InferenceBoundsError(ValueError):
+    """An explicitly configured course-generation bound is unusable."""
+
+
+def _env_bound_int(
+    name: str, default: int, bounds: tuple[int, int]
+) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    text = raw.strip()
+    # \d+ rather than int(): int() also accepts "1_000" and non-ASCII digits,
+    # and a bound should be exactly the decimal number an operator wrote.
+    if not _INTEGER.match(text):
+        raise InferenceBoundsError(f"{name}={text!r} is not a whole number")
+    value = int(text)
+    low, high = bounds
+    if not low <= value <= high:
+        raise InferenceBoundsError(
+            f"{name}={value} is outside the supported range {low}..{high}"
+        )
+    return value
+
+
+def inference_bounds() -> tuple[int, float, int]:
+    """``(max_output_tokens, timeout_seconds, max_retries)`` for this call.
+
+    Read per resolution so a changed environment is honoured without a restart
+    of anything but the process, and so the value visible in the status is the
+    value the generator will use.
+    """
+
+    max_tokens = _env_bound_int(
+        MAX_OUTPUT_TOKENS_ENV, MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS_BOUNDS
+    )
+    timeout_seconds = _env_bound_int(
+        TIMEOUT_SECONDS_ENV,
+        int(GENERATION_TIMEOUT_SECONDS),
+        TIMEOUT_SECONDS_BOUNDS,
+    )
+    max_retries = _env_bound_int(
+        MAX_RETRIES_ENV, PROVIDER_MAX_RETRIES, MAX_RETRIES_BOUNDS
+    )
+    return max_tokens, float(timeout_seconds), max_retries
+
 #: Present in the instructions only. Output that echoes it leaked the prompt and
 #: is refused rather than stored.
 _POLICY_CANARY = "DT-COURSE-POLICY-9c41"
@@ -193,7 +257,22 @@ def resolve_generator() -> tuple[CourseGenerator | None, str]:
         languages = _approved_languages()
         if not languages:
             return None, "approved_languages_missing"
-        return ConfiguredLLMGenerator(model_id=approved, languages=languages), ""
+        try:
+            max_tokens, timeout_seconds, max_retries = inference_bounds()
+        except InferenceBoundsError:
+            # Fail closed: an unusable explicit bound must not fall back to the
+            # default ceiling and dispatch anyway.
+            return None, "invalid_inference_bounds"
+        return (
+            ConfiguredLLMGenerator(
+                model_id=approved,
+                languages=languages,
+                max_output_tokens=max_tokens,
+                timeout_seconds=timeout_seconds,
+                max_retries=max_retries,
+            ),
+            "",
+        )
 
     return None, "provider_unknown"
 
@@ -234,12 +313,26 @@ class ConfiguredLLMGenerator:
     tools, no fallback to another model.
     """
 
-    def __init__(self, *, model_id: str, languages: tuple[str, ...]) -> None:
+    def __init__(
+        self,
+        *,
+        model_id: str,
+        languages: tuple[str, ...],
+        max_output_tokens: int = MAX_OUTPUT_TOKENS,
+        timeout_seconds: float = GENERATION_TIMEOUT_SECONDS,
+        max_retries: int = PROVIDER_MAX_RETRIES,
+    ) -> None:
         self.info = GeneratorInfo(
             provider_id=CONFIGURED_LLM_PROVIDER_ID,
             model_id=model_id,
             languages=languages,
         )
+        #: Bounds for every completion this generator issues. ``max_retries`` is
+        #: the Product transport retry budget: 0 means exactly one attempt, so
+        #: a failure is never replayed automatically.
+        self.max_output_tokens = max_output_tokens
+        self.timeout_seconds = timeout_seconds
+        self.max_retries = max_retries
 
     @property
     def capabilities(self) -> contract.ProviderCapabilities:
@@ -264,14 +357,14 @@ class ConfiguredLLMGenerator:
         # A course call is bounded like a draft call. Before this, an outline
         # could wait on the provider indefinitely; the service's synchronous
         # wrapper had no timeout of its own.
-        async with asyncio.timeout(GENERATION_TIMEOUT_SECONDS):
+        async with asyncio.timeout(self.timeout_seconds):
             text = await complete_with_config(
                 config,
                 user_prompt,
                 system_prompt=system_prompt,
-                max_retries=PROVIDER_MAX_RETRIES,
+                max_retries=self.max_retries,
                 response_format={"type": "json_object"},
-                max_tokens=MAX_OUTPUT_TOKENS,
+                max_tokens=self.max_output_tokens,
                 outcome=outcome,
             )
         #: Token counts the provider reported for the last call (empty if none).
