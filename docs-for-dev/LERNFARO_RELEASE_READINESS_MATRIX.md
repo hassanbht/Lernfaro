@@ -1,5 +1,34 @@
 # Lernfaro release readiness matrix
 
+## C20-R4 — live replacement executed and locally accepted (2026-12-05)
+
+**PARTIAL_LOCAL_DEPLOYMENT_WITH_OPERATOR_ACTION.** With explicit owner approval
+and an independently verified 88-entry backup, the crash-looping live
+`deeptutor` container (project `lernfaro-r5`, image `sha256:9dde2c5b…`) was
+replaced by the accepted image `lernfaro-c20r3:94fc5b9`
+(`sha256:42a7775c1aaa…`) using `--no-build --no-deps` and a two-file compose
+invocation that leaves the owner's `compose.yaml` untouched. It became healthy in
+18 s. The outage had a single cause: the container was created 2026-11-28, before
+`compose.yaml` gained `ENVIRONMENT=${ENVIRONMENT:-development}`, so the image's
+baked-in `production` profile kept triggering `ProductionSecurityError`; the file
+was already correct and only a recreation was needed. Installation identity,
+three accounts, four published courses, two mastery paths, chat history and the
+usage ledger are unchanged, with zero product migrations and no writes to Redis,
+PocketBase or the Gateway stack. A1–A20, the restart-persistence check and the
+real-browser pass (login/logout, declaration, Learning, Course Factory, course
+detail, Guided Practice surface, Connections, the twelve provider-scoped models,
+masked credential field, AI usage, licence, Setup Wizard, Run Status) all pass;
+192 focused tests pass. The licence remains `LICENSE_VALID_SEAT_LIMIT_REACHED`
+(3 of 2 seats, pre-existing) and only `journey-admin` has accepted
+`2026-10-adults-only`, by design. The Gateway is proven Docker-reachable
+(`host.docker.internal:8080/v1/models` → 401) but the owner has not yet entered
+the API-user key, so discovery is `AWAITING_OWNER_CREDENTIAL_CONFIGURATION` and
+no live model qualification is claimed. Synthetic acceptance state was fully
+reverted: `model_catalog.json` is byte-identical to baseline and the three
+synthetic ledger reservations were deleted after a backup. Rollback stays
+**DOWNGRADE_REQUIRES_BACKUP_RESTORE**. Full report:
+`LERNFARO_C20R4_LIVE_DEPLOYMENT_ACCEPTANCE.md`.
+
 ## C20-R3C — accepted-image rehearsal complete (2026-12-05)
 
 **PASS_REHEARSAL_READY_FOR_LIVE_UPGRADE_APPROVAL.** The C20-R3B blocker was not

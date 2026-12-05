@@ -1,9 +1,9 @@
-# C20-R3C — live replacement approval gate
+# C20-R3C — live replacement runbook (executed as C20-R4)
 
-**READY FOR OWNER APPROVAL — NOT EXECUTED.** The copied-data rehearsal passed all
+**EXECUTED 2026-12-05 AS C20-R4 — see `LERNFARO_C20R4_LIVE_DEPLOYMENT_ACCEPTANCE.md`. The procedure below was followed; the owner approved it explicitly and the replacement is healthy and accepted.** The copied-data rehearsal passed all
 of R1–R20 against a provenance-verified image, so this runbook is now executable.
 It is still not authorised: the owner must approve downtime, backup retention and
-the seat/declaration consequences below. No live upgrade was performed.
+the seat/declaration consequences below. That approval was granted, and the replacement was performed and verified. Note that the running compose project is `lernfaro-r5` (a `-p` flag recorded in the container labels); `compose.yaml` declares `name: deeptutor`, so every command must pass `-p lernfaro-r5` explicitly. The actual invocation used a second override file (`D:/AI/release-validation/c20r4/compose.c20r4.yaml`, carrying only the image pin and `ENVIRONMENT=development`) rather than editing the owner's `compose.yaml`.
 
 ## Images
 
